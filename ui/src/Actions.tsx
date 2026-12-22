@@ -9,13 +9,15 @@ interface Props {
   onDone: (message: string) => void;
   /** Opens the form on the task. */
   onForm: (mode: 'edit' | 'copy') => void;
+  /** Shows what is wrong with the setup. */
+  onFix: () => void;
   /** A button chosen somewhere else, in the row's menu. */
   wanted: Action['kind'] | null;
   onTaken: () => void;
 }
 
 /** The task's buttons, or the question that takes their place. */
-export function Actions({ id, detail, icon, onDone, onForm, wanted, onTaken }: Props) {
+export function Actions({ id, detail, icon, onDone, onForm, onFix, wanted, onTaken }: Props) {
   // the question keeps the state it was asked about, so a late answer can't hit another one
   const [asked, setAsked] = useState<{ kind: Action['kind']; seen: string } | null>(null);
   const [text, setText] = useState('');
@@ -60,6 +62,7 @@ export function Actions({ id, detail, icon, onDone, onForm, wanted, onTaken }: P
     if (busy) return;
     if (action.kind === 'edit') return onForm('edit');
     if (action.kind === 'duplicate') return onForm('copy');
+    if (action.kind === 'how_to_fix') return onFix();
     if (!action.ask) return void send(action, detail.seen);
     setError(null);
     setAsked({ kind: action.kind, seen: detail.seen });

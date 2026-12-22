@@ -55,6 +55,9 @@ pub struct Row {
     pub time: String,
 }
 
+/// Figures older than this are shown with their time.
+const OLD: u64 = 10 * 60;
+
 /// A queue with tasks waiting in it.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct QueueRow {
@@ -86,6 +89,8 @@ pub struct PlanUsage {
     /// When the 5-hour window resets, as hours and minutes.
     pub resets: Option<String>,
     pub weekly: Option<f64>,
+    /// When the figures were read, as hours and minutes, if that was a while ago.
+    pub as_of: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,6 +101,8 @@ pub struct Overview {
     pub queues: Vec<QueueRow>,
     pub counts: Counts,
     pub usage: PlanUsage,
+    /// Why agents are blocked, while a task is waiting for that to be fixed.
+    pub blocked: Option<String>,
     /// When the first task waiting for the usage limit continues, as hours and minutes.
     pub waiting_until: Option<String>,
 }
@@ -200,6 +207,13 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             waiting: count(Group::Waiting),
         },
         usage: usage(store, now)?,
+        blocked: all.iter().find_map(|task| match &task.state {
+            State::NeedsYou {
+                need: Need::Blocked { reason },
+                ..
+            } => reason.lines().next().map(str::to_string),
+            _ => None,
+        }),
         waiting_until,
         tasks,
     })
@@ -333,6 +347,10 @@ fn usage(store: &Store, now: u64) -> Result<PlanUsage> {
             false => None,
         },
         weekly: (now.saturating_sub(at) < DONE_KEPT).then_some(usage.seven_day),
+        as_of: match now.saturating_sub(at) > OLD {
+            true => Some(store.when(at)?),
+            false => None,
+        },
     })
 }
 

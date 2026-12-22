@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands;
+use crate::newtask;
 use crate::overview;
 use crate::queue;
 use crate::state::{Need, State};
@@ -25,6 +26,8 @@ const LOG_TAIL: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Detail {
+    /// What the task was started with, and the models that have worked on it.
+    pub settings: Vec<Fact>,
     /// The queue a held task is in, and its place there.
     pub spot: Option<String>,
     /// Which state of the task this shows. An action is refused if the task has moved on.
@@ -66,6 +69,8 @@ pub enum Kind {
     Duplicate,
     /// Forgets a stopped task and throws away its work.
     Delete,
+    /// The app shows the system check.
+    HowToFix,
 }
 
 #[derive(Debug, Serialize)]
@@ -117,6 +122,12 @@ pub struct Criterion {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Fact {
+    pub name: &'static str,
+    pub value: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Moment {
     pub when: String,
     pub text: String,
@@ -158,6 +169,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
     };
 
     Ok(Detail {
+        settings: facts(store, &task, &project)?,
         spot: held.and_then(|held| held.spot),
         seen: stamp(&task),
         sentence,
@@ -170,6 +182,40 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         issue: task.issue,
         comments: commands::takes_comments(&task),
     })
+}
+
+fn facts(store: &Store, task: &Task, project: &Project) -> Result<Vec<Fact>> {
+    let fact = |name, value: String| Fact { name, value };
+    let finish = newtask::choices(project)
+        .into_iter()
+        .find(|choice| choice.value == task.finish)
+        .map(|choice| choice.label);
+    let mut list = vec![
+        fact("Size", format!("{:?}", task.size)),
+        fact(
+            "Plan first",
+            if task.plan_first { "On" } else { "Off" }.into(),
+        ),
+        fact(
+            "Fix rounds",
+            match task.max_rounds {
+                1 => "One attempt".into(),
+                rounds => format!("Up to {rounds}"),
+            },
+        ),
+        fact("When it's done", finish.unwrap_or_default().into()),
+    ];
+    let mut models: Vec<String> = Vec::new();
+    for run in store.runs(task.id)? {
+        let used = format!("{} {}", run.role, run.model);
+        if !models.contains(&used) {
+            models.push(used);
+        }
+    }
+    if !models.is_empty() {
+        list.push(fact("Models used", models.join(", ")));
+    }
+    Ok(list)
 }
 
 fn action(kind: Kind, label: &str) -> Action {
@@ -323,8 +369,12 @@ fn actions(task: &Task) -> Vec<Action> {
                 )),
                 Need::TestDisputed { .. } => list.push(action(Kind::Retry, "Send to tester")),
                 Need::ResumeFailed => list.push(action(Kind::Retry, "Resume")),
-                Need::SetupFailed { .. } | Need::BaselineFailing { .. } | Need::Blocked { .. } => {
+                Need::SetupFailed { .. } | Need::BaselineFailing { .. } => {
                     list.push(action(Kind::Retry, "Try again"))
+                }
+                Need::Blocked { .. } => {
+                    list.push(action(Kind::HowToFix, "How to fix"));
+                    list.push(action(Kind::Retry, "Try again"));
                 }
                 Need::NoTestsWritten
                 | Need::NewTestsPass

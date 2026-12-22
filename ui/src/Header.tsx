@@ -52,6 +52,7 @@ export function Header({ overview, onNewTask }: Props) {
         <span className="plan">Pro plan</span>
         <Usage name="5-hour" used={usage?.five_hour ?? null} note={usage?.resets} />
         <Usage name="Weekly" used={usage?.weekly ?? null} />
+        {usage?.as_of && <span className="as-of">as of {usage.as_of}</span>}
         <button
           type="button"
           className="button light"

@@ -1692,3 +1692,44 @@ code {
   font: var(--type-control);
   color: var(--text-primary);
 }
+
+/* banner, task settings and the age of figures; drafted, as the design has none */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 32px 16px 16px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--surface-attention);
+}
+
+.banner > p {
+  flex: 1;
+  min-width: 240px;
+}
+
+.banner strong {
+  margin-right: 8px;
+}
+
+.task-settings {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 24px;
+  margin: 8px 0 0;
+}
+
+.task-settings dt {
+  color: var(--text-secondary);
+}
+
+.task-settings dd {
+  margin: 0;
+}
+
+.as-of {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+}

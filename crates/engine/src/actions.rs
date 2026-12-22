@@ -126,7 +126,9 @@ pub fn perform(
             commands::delete(store, sandbox, id)?;
             "Deleted.".into()
         }
-        Kind::OpenPr | Kind::Edit | Kind::Duplicate => bail!("that is the app's to do"),
+        Kind::OpenPr | Kind::Edit | Kind::Duplicate | Kind::HowToFix => {
+            bail!("that is the app's to do")
+        }
     })
 }
 

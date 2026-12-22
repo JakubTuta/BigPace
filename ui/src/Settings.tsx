@@ -310,9 +310,21 @@ function SystemCheckSection() {
   );
 }
 
+interface Props {
+  shown: boolean;
+  /** Open on the system check. */
+  fixing: boolean;
+  onShown: () => void;
+}
+
 /** Stays mounted when hidden, so that it opens on the section last looked at. */
-export function Settings({ shown }: { shown: boolean }) {
+export function Settings({ shown, fixing, onShown }: Props) {
   const [section, setSection] = useState<Section>('Billing');
+  // sent here by "How to fix"
+  if (fixing && section !== 'System check') setSection('System check');
+  useEffect(() => {
+    if (fixing) onShown();
+  }, [fixing, onShown]);
   const [page, setPage] = useState<SettingsPage | null>(null);
   const [error, setError] = useState<string | null>(null);
 

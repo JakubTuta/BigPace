@@ -16,3 +16,5 @@
 | Search filters the list by title, project, queue, state and issue number, and doesn't close the open task | |
 
 **Drafted, not in the design.** The search field, the menu and the new buttons.
+
+**Also drafted.** The panel shows a task's settings and the models it used. One banner for the whole app: agents blocked, else GitHub CLI not signed in. The spec's banner about an old Claude Code is left out: the app continues tasks itself, and no minimum version is known.

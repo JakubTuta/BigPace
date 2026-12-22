@@ -138,11 +138,13 @@ interface Props {
   project: string | null;
   /** Set to start from an issue or a task; what was typed otherwise is kept apart. */
   seed: Seed | null;
+  /** Tasks being worked on now. */
+  running: number;
   onClose: () => void;
   onCreated: (task: { id: number; title: string }, project: string, changed: boolean) => void;
 }
 
-export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
+export function NewTask({ open, project, seed, running, onClose, onCreated }: Props) {
   // stays when the dialog closes
   const [own, setOwn] = useState(empty);
   const [quoted, setQuoted] = useState(empty);
@@ -631,6 +633,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
         <footer>
           <div className="summary">
             <p>{summary}</p>
+            {running > 3 && <p>Parallel tasks use the 5-hour window faster.</p>}
             {added && (
               <p role="status" className="added">
                 {added}

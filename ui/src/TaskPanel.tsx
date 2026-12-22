@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 
 import { Actions } from './Actions';
 import { openIssue } from './api';
@@ -81,6 +81,17 @@ function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
         </section>
       </div>
       {comments}
+      <section>
+        <h2>Task settings</h2>
+        <dl className="task-settings">
+          {detail.settings.map((fact) => (
+            <Fragment key={fact.name}>
+              <dt>{fact.name}</dt>
+              <dd>{fact.value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </section>
       {detail.timeline.length > 0 && (
         <section>
           <h2>Timeline</h2>
@@ -104,11 +115,12 @@ interface Props {
   detail: Detail | undefined;
   onDone: (message: string) => void;
   onForm: (mode: 'edit' | 'copy') => void;
+  onFix: () => void;
   wanted: ActionKind | null;
   onTaken: () => void;
 }
 
-export function TaskPanel({ task, detail, onDone, onForm, wanted, onTaken }: Props) {
+export function TaskPanel({ task, detail, onDone, onForm, onFix, wanted, onTaken }: Props) {
   return (
     <main className="panel">
       <div className="panel-head">
@@ -147,6 +159,7 @@ export function TaskPanel({ task, detail, onDone, onForm, wanted, onTaken }: Pro
             icon={task.icon}
             onDone={onDone}
             onForm={onForm}
+            onFix={onFix}
             wanted={wanted}
             onTaken={onTaken}
           />

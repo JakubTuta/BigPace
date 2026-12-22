@@ -15,6 +15,7 @@ import {
   type NewIssue,
   type Overview,
 } from './api';
+import { Banner } from './Banner';
 import { Dialog } from './Dialog';
 import { Filter } from './Filter';
 import { Header } from './Header';
@@ -135,6 +136,8 @@ export function App() {
   // a button chosen in a row's menu, for the panel to press
   const [wanted, setWanted] = useState<{ id: number; kind: ActionKind } | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  // Settings is to open on the system check
+  const [fixing, setFixing] = useState(false);
   // a task just made, to be opened as soon as the list has it
   const [made, setMade] = useState<number | null>(null);
   // whether first-run setup is on the screen; null while asking
@@ -181,6 +184,12 @@ export function App() {
     );
   };
   const tray = useTray(startAdding);
+  const fix = useCallback(() => {
+    setFixing(true);
+    setPage('settings');
+  }, []);
+  const fixed = useCallback(() => setFixing(false), []);
+  const signedOut = inbox.problems.some((line) => line.includes('gh auth login'));
   const fromTask = (id: number, mode: 'edit' | 'copy') => {
     readTaskForm(id).then(
       (form) => {
@@ -252,6 +261,13 @@ export function App() {
       <Menu page={page} onOpen={setPage} />
       <div className="content">
         <Header overview={overview} onNewTask={startAdding} />
+        <Banner
+          blocked={overview?.blocked ?? null}
+          signedOut={signedOut}
+          onFix={fix}
+          onChecked={toast.show}
+          onSignedIn={inbox.reload}
+        />
         {(error ?? detailError) && (
           <p role="alert" className="app-error">
             Can't read the tasks: {error ?? detailError}
@@ -326,6 +342,7 @@ export function App() {
                 task={open}
                 detail={detail}
                 onForm={(mode) => fromTask(open.id, mode)}
+                onFix={fix}
                 wanted={wanted?.id === open.id ? wanted.kind : null}
                 onTaken={() => setWanted(null)}
                 onDone={(message) => {
@@ -352,12 +369,13 @@ export function App() {
           onToast={toast.show}
           onChanged={refresh}
         />
-        <Settings shown={page === 'settings'} />
+        <Settings shown={page === 'settings'} fixing={fixing} onShown={fixed} />
       </div>
       <NewTask
         open={adding}
         project={project}
         seed={seed}
+        running={overview?.counts.running ?? 0}
         onClose={() => {
           setAdding(false);
           setSeed(null);
