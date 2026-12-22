@@ -35,6 +35,8 @@ pub struct Detail {
     pub done_when: Vec<Criterion>,
     /// Newest first.
     pub timeline: Vec<Moment>,
+    /// The GitHub issue the task came from.
+    pub issue: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -142,6 +144,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         sections,
         done_when: criteria(&task),
         timeline: timeline(&history, working, now),
+        issue: task.issue,
     })
 }
 

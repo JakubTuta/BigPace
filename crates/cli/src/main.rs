@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
+use bigpace_engine::inbox;
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
@@ -316,31 +317,16 @@ fn interrupt(store: &Store, data: &Path, id: u64, request: Request) -> Result<()
 }
 
 fn inbox(store: &Store, only: Option<String>) -> Result<()> {
-    let projects = match only {
-        Some(name) => vec![store.project(&name)?],
-        None => store.projects()?,
-    };
-    let tasks = store.tasks()?;
-    let mut empty = true;
-    for project in projects {
-        let Some(repo) = &project.github else {
-            continue;
-        };
-        for issue in github::assigned_issues(repo)? {
-            let taken = tasks
-                .iter()
-                .any(|t| t.project == project.name && t.issue == Some(issue.number));
-            if !taken {
-                empty = false;
-                println!("{}  #{}  {}", project.name, issue.number, issue.title);
-            }
-        }
+    let found = inbox::list(store, only.as_deref(), &github::assigned_issues)?;
+    for issue in &found.issues {
+        println!("{}  #{}  {}", issue.project, issue.number, issue.title);
     }
-    if empty {
-        println!("No new issues are assigned to you.");
-    } else {
+    if !found.issues.is_empty() {
         println!("\nMake a task: bigpace task add --project <name> --issue <number>");
+    } else if found.problems.is_empty() {
+        println!("No new issues are assigned to you.");
     }
+    ensure!(found.problems.is_empty(), "{}", found.problems.join("\n"));
     Ok(())
 }
 
@@ -489,7 +475,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 "pull requests need an origin on GitHub: add the project again once it has one"
             );
             let issue = match issue {
-                Some(number) => Some(read_issue(store, &settings, number)?),
+                Some(number) => Some(inbox::read(store, &settings, number, &github::issue)?),
                 None => None,
             };
             ensure!(
@@ -604,23 +590,6 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
         }
     }
     Ok(())
-}
-
-fn read_issue(store: &Store, project: &Project, number: u64) -> Result<github::Issue> {
-    let repo = project
-        .github
-        .as_deref()
-        .context("this project isn't on GitHub. If it has a GitHub origin now, add it again")?;
-    let taken = store
-        .tasks()?
-        .into_iter()
-        .find(|t| t.project == project.name && t.issue == Some(number));
-    if let Some(task) = taken {
-        bail!("issue {number} is already task {}", task.id);
-    }
-    let issue = github::issue(repo, number)?;
-    ensure!(issue.state == "OPEN", "issue {number} is closed");
-    Ok(issue)
 }
 
 /// What the user needs to know about where a task is now.

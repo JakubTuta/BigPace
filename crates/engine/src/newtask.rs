@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands;
 use crate::github::Forge;
+use crate::inbox;
 use crate::settings::{self, MOST_ROUNDS};
 use crate::store::Store;
 use crate::task::{Finish, Project, Size, Task};
@@ -100,6 +101,12 @@ pub struct NewTask {
     pub plan_first: bool,
     pub max_rounds: u32,
     pub finish: Finish,
+    /// The GitHub issue it comes from; `description` is then the issue's text.
+    #[serde(default)]
+    pub issue: Option<u64>,
+    /// The person's own words about an issue, kept apart from the quoted text.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Adds the task and queues it.
@@ -114,7 +121,12 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
         .filter(|item| !item.is_empty())
         .collect();
     ensure!(!title.is_empty(), "add a title");
-    ensure!(!description.is_empty(), "describe the task");
+    if let Some(number) = new.issue {
+        inbox::github_of(&project)?;
+        inbox::ensure_free(store, &project.name, number)?;
+    } else {
+        ensure!(!description.is_empty(), "describe the task");
+    }
     ensure!(!done_when.is_empty(), "add at least one \"Done when\"");
     ensure!(
         (1..=MOST_ROUNDS).contains(&new.max_rounds),
@@ -136,7 +148,13 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     let task = store.add_task(|id| {
         let mut task = Task::new(id, project.name, title, done_when, new.size);
         task.description = description;
-        task.plan_first = new.plan_first || critical;
+        // an issue is someone else's text: its plan is always shown first
+        task.plan_first = new.plan_first || critical || new.issue.is_some();
+        task.issue = new.issue;
+        let note = new.note.trim();
+        if new.issue.is_some() && !note.is_empty() {
+            task.notes.push(note.to_string());
+        }
         task.max_rounds = new.max_rounds;
         task.finish = new.finish;
         task
@@ -181,6 +199,8 @@ mod tests {
             plan_first: false,
             max_rounds: 1,
             finish: Finish::KeepBranch,
+            issue: None,
+            note: String::new(),
         }
     }
 
@@ -192,6 +212,25 @@ mod tests {
         assert_eq!(task.title, "Say hello");
         assert_eq!(task.done_when, ["it says hello"]);
         assert!(task.plan_first);
+    }
+
+    #[test]
+    fn a_task_from_an_issue_keeps_your_words_apart_and_plans_first() {
+        let (_folder, store) = store();
+        let mut project = store.project("local").unwrap();
+        project.github = Some("me/local".into());
+        store.save_project(&project).unwrap();
+        let from_issue = || NewTask {
+            description: String::new(),
+            size: Size::Small,
+            issue: Some(7),
+            note: " keep the old name ".into(),
+            ..filled()
+        };
+        let task = create(&store, from_issue()).unwrap();
+        assert_eq!((task.issue, task.plan_first), (Some(7), true));
+        assert_eq!(task.notes, ["keep the old name"]);
+        assert!(create(&store, from_issue()).is_err());
     }
 
     #[test]
