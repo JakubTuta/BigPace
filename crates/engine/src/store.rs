@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::agent::Usage;
+use crate::queue::Queue;
 use crate::settings::Settings;
 use crate::state::Event;
 use crate::stats::Run;
@@ -110,7 +111,8 @@ impl Store {
                  step TEXT NOT NULL,
                  session TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS runs (task_id INTEGER NOT NULL, data TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS queues (name TEXT PRIMARY KEY, data TEXT NOT NULL);",
         )?;
         Ok(Self { db })
     }
@@ -136,6 +138,30 @@ impl Store {
 
     pub fn projects(&self) -> Result<Vec<Project>> {
         let mut query = self.db.prepare("SELECT data FROM projects ORDER BY name")?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    pub fn save_queue(&self, queue: &Queue) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO queues (name, data) VALUES (?1, ?2)",
+            params![queue.name, serde_json::to_string(queue)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn queue(&self, name: &str) -> Result<Option<Queue>> {
+        let data: Option<String> = self
+            .db
+            .query_row("SELECT data FROM queues WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+    }
+
+    pub fn queues(&self) -> Result<Vec<Queue>> {
+        let mut query = self.db.prepare("SELECT data FROM queues ORDER BY name")?;
         let rows = query.query_map([], |row| row.get::<_, String>(0))?;
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
@@ -366,6 +392,43 @@ impl Store {
             [unix as i64],
             |row| row.get(0),
         )?)
+    }
+
+    /// A Unix time as it is said: hours and minutes, with the day if it isn't today.
+    pub fn when(&self, unix: u64) -> Result<String> {
+        Ok(self.db.query_row(
+            "SELECT CASE date(?1, 'unixepoch', 'localtime')
+                 WHEN date('now', 'localtime') THEN ''
+                 WHEN date('now', 'localtime', '+1 day') THEN 'tomorrow '
+                 ELSE strftime('%d.%m ', ?1, 'unixepoch', 'localtime')
+             END || strftime('%H:%M', ?1, 'unixepoch', 'localtime')",
+            [unix as i64],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The next moment the clock shows `time`, given as `HH:MM`: today, or else tomorrow.
+    pub fn next_time(&self, time: &str, now: u64) -> Result<u64> {
+        let (hours, minutes) = time.split_once(':').context("give a time as HH:MM")?;
+        let number = |text: &str, under: u32| {
+            text.parse::<u32>()
+                .ok()
+                .filter(|&number| number < under && text.len() == 2)
+                .context("give a time as HH:MM")
+        };
+        let time = format!("{:02}:{:02}", number(hours, 24)?, number(minutes, 60)?);
+        for day in ["+0 day", "+1 day"] {
+            let unix: i64 = self.db.query_row(
+                "SELECT CAST(strftime('%s', date(?3, 'unixepoch', 'localtime', ?2) || ' ' || ?1,
+                                      'utc') AS INTEGER)",
+                params![time, day, now as i64],
+                |row| row.get(0),
+            )?;
+            if unix as u64 > now {
+                return Ok(unix as u64);
+            }
+        }
+        anyhow::bail!("that time can't be worked out")
     }
 
     pub fn log(&self, task: u64, text: &str) -> Result<()> {

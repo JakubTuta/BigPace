@@ -19,8 +19,11 @@ pub struct Settings {
     pub plan_first: bool,
     pub finish: Finish,
     pub max_rounds: u32,
-    /// Tasks worked on at once.
+    /// Tasks worked on at once, while that is limited.
     pub parallel: usize,
+    pub limit_parallel: bool,
+    /// A queue stands still after a task in it was stopped.
+    pub pause_queue: bool,
     /// A plan that touches one of these waits for approval.
     pub risky_areas: Vec<String>,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
@@ -36,6 +39,8 @@ impl Default for Settings {
             finish: Finish::PullRequest,
             max_rounds: 3,
             parallel: 2,
+            limit_parallel: true,
+            pause_queue: true,
             risky_areas: [
                 "Authentication and permissions",
                 "Payments",
@@ -53,6 +58,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// How many tasks may be worked on at once.
+    pub fn most_at_once(&self) -> usize {
+        if self.limit_parallel {
+            self.parallel
+        } else {
+            usize::MAX
+        }
+    }
+
     /// Areas trimmed, without empty and repeated ones. Numbers out of range are refused.
     pub fn cleaned(mut self) -> Result<Self> {
         ensure!(

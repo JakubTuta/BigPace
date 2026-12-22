@@ -1,6 +1,6 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
 
-import type { Group, NewIssue, Row } from './api';
+import type { Group, NewIssue, QueueRow, Row } from './api';
 import { Icon } from './Icon';
 
 const groups: { group: Group; heading: string; empty: string }[] = [
@@ -29,6 +29,8 @@ interface Props {
   selected: number | null;
   doneOpen: boolean;
   onSelect: (id: number) => void;
+  queues: QueueRow[];
+  onContinueQueue: (name: string) => void;
   onToggleDone: () => void;
   /** Issues nobody has made a task of yet. */
   issues: NewIssue[];
@@ -39,7 +41,7 @@ interface Props {
 
 export function TaskList(props: Props) {
   const { tasks, filtered, selected, doneOpen, onSelect, onToggleDone } = props;
-  const { issues, problems, onIssue } = props;
+  const { issues, problems, onIssue, queues, onContinueQueue } = props;
   const rows = (list: Row[]) =>
     list.map((task) => (
       <button
@@ -62,6 +64,34 @@ export function TaskList(props: Props) {
       </button>
     ));
 
+  // each queue's tasks come one after another, under a line that says how it moves
+  const queued = (list: Row[]) =>
+    list.map((task, index) => {
+      const queue =
+        task.queue !== list[index - 1]?.queue && queues.find((q) => q.name === task.queue);
+      return (
+        <Fragment key={task.id}>
+          {queue && (
+            <div className="queue-head">
+              <h3>
+                Queue “{queue.name}” · {queue.paused ? 'paused' : queue.rule}
+              </h3>
+              {queue.paused && (
+                <button
+                  type="button"
+                  className="layered"
+                  onClick={() => onContinueQueue(queue.name)}
+                >
+                  Continue queue
+                </button>
+              )}
+            </div>
+          )}
+          {rows([task])}
+        </Fragment>
+      );
+    });
+
   // the open task is always in view, a new one included
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -79,7 +109,8 @@ export function TaskList(props: Props) {
             <h2 className={group === 'needs' ? 'group-heading state-needs' : 'group-heading'}>
               {heading}
             </h2>
-            {list.length ? rows(list) : <p className="group-empty">{empty}</p>}
+            {!list.length && <p className="group-empty">{empty}</p>}
+            {group === 'queued' ? queued(list) : rows(list)}
           </section>
         );
       })}

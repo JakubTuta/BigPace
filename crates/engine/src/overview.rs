@@ -1,9 +1,12 @@
 //! What the desktop app shows: where each task stands, in the words and groups of the design.
 //! The screens only draw it.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use serde::Serialize;
 
+use crate::queue::{self, Advance};
 use crate::state::{Need, State};
 use crate::store::Store;
 use crate::task::Task;
@@ -46,8 +49,20 @@ pub struct Row {
     pub short: String,
     /// The state in full, for the main panel.
     pub label: String,
+    /// The queue it waits in, while it hasn't started.
+    pub queue: Option<String>,
     /// How long it has been like this.
     pub time: String,
+}
+
+/// A queue with tasks waiting in it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct QueueRow {
+    pub name: String,
+    /// When its next task starts, in a few words.
+    pub rule: &'static str,
+    /// It stands still until a stopped task is taken out of it.
+    pub paused: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -78,6 +93,7 @@ pub struct Overview {
     /// In the order the list shows them.
     pub tasks: Vec<Row>,
     pub projects: Vec<ProjectCount>,
+    pub queues: Vec<QueueRow>,
     pub counts: Counts,
     pub usage: PlanUsage,
     /// When the first task waiting for the usage limit continues, as hours and minutes.
@@ -88,22 +104,38 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
     let working = now.saturating_sub(store.worker_seen()?) < WORKER_SILENT;
     let busy = store.busy()?;
     let mut rows = Vec::new();
-    for task in store.tasks()? {
+    let all = store.tasks()?;
+    let mut paused = HashSet::new();
+    for task in all.clone() {
         // tasks from before this was recorded go by the last line of their history
         let since = match task.since {
             0 => store.last_event(task.id)?,
             since => since,
         };
-        let (group, icon, short) = place(&task, working, &busy, store)?;
+        let held = queue::held(store, &all, &task)?;
+        let (group, icon, mut short) = place(&task, working, &busy, store)?;
         if group == Group::Done && now.saturating_sub(since) > DONE_KEPT {
             continue;
         }
-        let label = match group {
+        let mut label = match group {
             // not started on yet, whatever step it is at
             Group::Queued if task.state.is_running() => short.clone(),
             _ => label(&task, store)?,
         };
+        // where among its group: what waits for a worker, then queues, then schedules
+        let mut order = (0, String::new(), task.id);
+        if let Some(held) = held {
+            short = held.short;
+            label = held.label;
+            order = held.order;
+            if held.paused {
+                paused.extend(task.queue.clone());
+            }
+        } else if task.state == State::New {
+            order.0 = 3;
+        }
         let row = Row {
+            queue: task.queue.filter(|_| task.state == State::New),
             id: task.id,
             title: task.title,
             project: task.project,
@@ -118,14 +150,14 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
                 _ => duration(now.saturating_sub(since)),
             },
         };
-        rows.push((row, since));
+        if !matches!(row.group, Group::Running | Group::Queued) {
+            order = (0, String::new(), u64::MAX - since);
+        }
+        rows.push((row, order));
     }
     // What changed last is what you're looking for. Running and queued tasks keep their places,
     // so that rows don't jump as steps go by.
-    rows.sort_by_key(|(row, since)| match row.group {
-        Group::Running | Group::Queued => (row.group, row.id),
-        _ => (row.group, u64::MAX - since),
-    });
+    rows.sort_by(|(a, first), (b, second)| (a.group, first).cmp(&(b.group, second)));
     let tasks: Vec<Row> = rows.into_iter().map(|(row, _)| row).collect();
     let waiting_until = store
         .tasks()?
@@ -138,6 +170,19 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
         .map(|until| store.clock(until))
         .transpose()?;
 
+    let queues = store.queues()?.into_iter().filter_map(|queue| {
+        let waits = tasks
+            .iter()
+            .any(|row| row.queue.as_ref() == Some(&queue.name));
+        waits.then(|| QueueRow {
+            rule: match queue.advance {
+                Advance::AfterMerge => "next after merge",
+                Advance::AfterPr => "next after the PR",
+            },
+            paused: paused.contains(&queue.name),
+            name: queue.name,
+        })
+    });
     let count = |group| tasks.iter().filter(|row| row.group == group).count();
     let projects = store.projects()?.into_iter().map(|project| {
         let open = |row: &&Row| row.project == project.name && row.group != Group::Done;
@@ -148,6 +193,7 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
     });
     Ok(Overview {
         projects: projects.collect(),
+        queues: queues.collect(),
         counts: Counts {
             needs: count(Group::Needs),
             running: count(Group::Running),

@@ -40,7 +40,9 @@ export function Actions({ id, detail, icon, onDone }: Props) {
     setError(null);
     try {
       const message = await act(id, action.kind, action.ask ? text : '', seen);
-      if (action.kind !== 'open_pr') setActedOn(seen);
+      // these leave the task in the state it is in, so its buttons must work again
+      const stays = ['open_pr', 'move_up', 'move_down', 'continue_queue'];
+      if (!stays.includes(action.kind)) setActedOn(seen);
       close();
       onDone(message);
     } catch (reason) {

@@ -96,6 +96,7 @@ impl Worker<'_> {
             }
 
             commands::wake(self.store, now())?;
+            commands::release(self.store, now())?;
             for id in self.store.requested()? {
                 match active.get(&id) {
                     // the engine reads the request once its processes have ended
@@ -126,7 +127,7 @@ impl Worker<'_> {
 
             let limit = match self.parallel {
                 Some(limit) => limit,
-                None => self.store.settings()?.parallel,
+                None => self.store.settings()?.most_at_once(),
             };
             let tasks = self.store.tasks()?;
             for task in &tasks {
@@ -159,16 +160,19 @@ impl Worker<'_> {
                 let next = tasks
                     .iter()
                     .filter_map(|task| match task.state {
-                        State::Waiting { until, .. } => Some(until),
+                        State::Waiting { until, .. } => Some((until, "the usage limit")),
+                        State::New if task.queue.is_none() => {
+                            task.start_at.map(|at| (at, "a scheduled task"))
+                        }
                         _ => None,
                     })
                     .min();
                 match next {
-                    Some(until) if until != announced => {
+                    Some((until, what)) if until != announced => {
                         announced = until;
                         (self.say)(&format!(
-                            "Waiting for the usage limit until {}. Ctrl+C is safe: `bigpace work` \
-                             continues later.",
+                            "Waiting for {what} until {}. Ctrl+C is safe: `bigpace work` continues \
+                             later.",
                             self.store.clock(until)?
                         ));
                     }
@@ -181,7 +185,9 @@ impl Worker<'_> {
                             );
                         }
                     }
-                    None if !self.watch => return Ok(()),
+                    None if !self.watch && crate::queue::due(self.store, now())?.is_empty() => {
+                        return Ok(());
+                    }
                     None => {}
                 }
             }

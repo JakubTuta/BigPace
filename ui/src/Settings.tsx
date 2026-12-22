@@ -84,7 +84,7 @@ function Billing({ values, change }: Change) {
 
 interface PickProps {
   name: string;
-  hint: string;
+  hint?: string;
   value: number;
   most: number;
   onChange: (value: number) => void;
@@ -96,7 +96,7 @@ function Count({ name, hint, value, most, onChange }: PickProps) {
       <span>
         <span className="switch-name">{name}</span>
         <br />
-        <span className="hint">{hint}</span>
+        {hint && <span className="hint">{hint}</span>}
       </span>
       <select value={value} onChange={(event) => onChange(Number(event.target.value))}>
         {Array.from({ length: most }, (_, index) => (
@@ -144,13 +144,26 @@ function TaskDefaults({ values, change }: Change) {
         most={5}
         onChange={(max_rounds) => change({ max_rounds })}
       />
-      <Count
-        name="Most tasks at once"
-        hint="Parallel tasks use the 5-hour window faster"
-        value={values.parallel}
-        most={4}
-        onChange={(parallel) => change({ parallel })}
+      <Switch
+        name="Pause the queue on failure"
+        hint="Also when you stop a task yourself"
+        on={values.pause_queue}
+        onChange={(pause_queue) => change({ pause_queue })}
       />
+      <Switch
+        name="Limit parallel tasks"
+        hint="Parallel tasks use the 5-hour window faster"
+        on={values.limit_parallel}
+        onChange={(limit_parallel) => change({ limit_parallel })}
+      />
+      {values.limit_parallel && (
+        <Count
+          name="Most tasks at once"
+          value={values.parallel}
+          most={4}
+          onChange={(parallel) => change({ parallel })}
+        />
+      )}
     </>
   );
 }

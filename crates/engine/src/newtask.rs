@@ -6,9 +6,27 @@ use serde::{Deserialize, Serialize};
 use crate::commands;
 use crate::github::Forge;
 use crate::inbox;
+use crate::queue::{self, Advance, LONGEST_NAME, Queue};
 use crate::settings::{self, MOST_ROUNDS};
 use crate::store::Store;
 use crate::task::{Finish, Project, Size, Task};
+use crate::worker::now;
+
+/// Everything the New task form offers.
+#[derive(Debug, Serialize)]
+pub struct Options {
+    pub projects: Vec<ProjectOptions>,
+    pub queues: Vec<QueueOption>,
+    /// When the usage limit resets, if that is known.
+    pub reset: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct QueueOption {
+    pub name: String,
+    /// The task a new one would wait for.
+    pub last: Option<String>,
+}
 
 #[derive(Debug, Serialize)]
 pub struct ProjectOptions {
@@ -58,10 +76,33 @@ pub(crate) fn choices(project: &Project) -> Vec<FinishOption> {
     ]
 }
 
-/// Every project, without asking GitHub anything.
-pub fn options(store: &Store) -> Result<Vec<ProjectOptions>> {
-    let settings = store.settings()?;
+/// When the usage limit next resets, going by the last run.
+fn next_reset(store: &Store, now: u64) -> Result<Option<u64>> {
     Ok(store
+        .last_usage()?
+        .map(|(usage, _)| usage.resets_at)
+        .filter(|&at| at > now))
+}
+
+/// Every project and queue, without asking GitHub anything.
+pub fn options(store: &Store) -> Result<Options> {
+    let settings = store.settings()?;
+    let tasks = store.tasks()?;
+    let queues = store
+        .queues()?
+        .into_iter()
+        .map(|queue| {
+            let last = queue::waiting(&tasks, &queue.name)
+                .last()
+                .copied()
+                .or_else(|| queue::blocker(&tasks, &queue, settings.pause_queue));
+            QueueOption {
+                last: last.map(|task| task.title.clone()),
+                name: queue.name,
+            }
+        })
+        .collect();
+    let projects = store
         .projects()?
         .into_iter()
         .map(|project| {
@@ -74,7 +115,14 @@ pub fn options(store: &Store) -> Result<Vec<ProjectOptions>> {
                 name: project.name,
             }
         })
-        .collect())
+        .collect();
+    Ok(Options {
+        projects,
+        queues,
+        reset: next_reset(store, now())?
+            .map(|at| store.when(at))
+            .transpose()?,
+    })
 }
 
 /// Why GitHub won't merge by itself in this project, if it won't. This asks GitHub.
@@ -89,6 +137,67 @@ pub fn auto_merge_refusal(
         .as_deref()
         .context("the project isn't on GitHub")?;
     forge.auto_merge_refusal(github, &project.base)
+}
+
+/// When a new task starts.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum When {
+    #[default]
+    Now,
+    /// After the others in a queue. `advance` is for a queue that doesn't exist yet.
+    Queue {
+        name: String,
+        #[serde(default)]
+        advance: Option<Advance>,
+    },
+    AfterReset,
+    /// The next time the clock shows this, as `HH:MM`.
+    At {
+        time: String,
+    },
+}
+
+/// What `When` comes to: a queue to stand in, or a time to wait for.
+#[derive(Default)]
+struct Held {
+    queue: Option<Queue>,
+    at: Option<u64>,
+    after_reset: bool,
+}
+
+fn held(store: &Store, when: &When, now: u64) -> Result<Held> {
+    Ok(match when {
+        When::Now => Held::default(),
+        When::Queue { name, advance } => {
+            let name = name.trim();
+            ensure!(!name.is_empty(), "name the queue");
+            ensure!(
+                name.chars().count() <= LONGEST_NAME,
+                "a queue's name is at most {LONGEST_NAME} characters"
+            );
+            let queue = store.queue(name)?.unwrap_or(Queue {
+                name: name.into(),
+                advance: advance.unwrap_or_default(),
+            });
+            Held {
+                queue: Some(queue),
+                ..Held::default()
+            }
+        }
+        When::AfterReset => Held {
+            // a minute's margin, as for a task that waits out the limit
+            at: Some(
+                next_reset(store, now)?.context("no reset time is known yet: choose a time")? + 60,
+            ),
+            after_reset: true,
+            ..Held::default()
+        },
+        When::At { time } => Held {
+            at: Some(store.next_time(time, now)?),
+            ..Held::default()
+        },
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -107,9 +216,11 @@ pub struct NewTask {
     /// The person's own words about an issue, kept apart from the quoted text.
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub start: When,
 }
 
-/// Adds the task and queues it.
+/// Adds the task, and starts it now or holds it as asked.
 pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     let project = store.project(&new.project)?;
     let title = new.title.trim().to_string();
@@ -145,6 +256,13 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
         "a critical task isn't merged without you"
     );
 
+    let Held {
+        queue,
+        at,
+        after_reset,
+    } = held(store, &new.start, now())?;
+    let name = queue.as_ref().map(|queue| queue.name.clone());
+
     let task = store.add_task(|id| {
         let mut task = Task::new(id, project.name, title, done_when, new.size);
         task.description = description;
@@ -157,9 +275,21 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
         }
         task.max_rounds = new.max_rounds;
         task.finish = new.finish;
+        task.place = id;
+        task.queue = name;
+        task.start_at = at;
+        task.after_reset = after_reset;
         task
     })?;
-    commands::start(store, task.id, None)
+    if let Some(queue) = queue {
+        store.save_queue(&queue)?;
+        store.log(task.id, &format!("queued in {}", queue.name))?;
+    } else if let Some(at) = at {
+        store.log(task.id, &format!("scheduled for {}", store.when(at)?))?;
+    } else {
+        return commands::start(store, task.id, None);
+    }
+    Ok(task)
 }
 
 #[cfg(test)]
@@ -202,6 +332,7 @@ mod tests {
             finish: Finish::KeepBranch,
             issue: None,
             note: String::new(),
+            start: When::Now,
         }
     }
 
@@ -232,6 +363,50 @@ mod tests {
         assert_eq!((task.issue, task.plan_first), (Some(7), true));
         assert_eq!(task.notes, ["keep the old name"]);
         assert!(create(&store, from_issue()).is_err());
+    }
+
+    #[test]
+    fn a_task_can_be_queued_or_given_a_time() {
+        let (_folder, store) = store();
+        let queued = |name: &str| NewTask {
+            start: When::Queue {
+                name: name.into(),
+                advance: Some(Advance::AfterPr),
+            },
+            ..filled()
+        };
+        let task = create(&store, queued(" ui ")).unwrap();
+        assert_eq!(
+            (task.state, task.queue.as_deref()),
+            (State::New, Some("ui"))
+        );
+        assert_eq!(
+            store.queue("ui").unwrap().unwrap().advance,
+            Advance::AfterPr
+        );
+        assert!(create(&store, queued("  ")).is_err());
+        assert_eq!(
+            options(&store).unwrap().queues[0].last.as_deref(),
+            Some("Say hello")
+        );
+
+        let at = |time: &str| NewTask {
+            start: When::At { time: time.into() },
+            ..filled()
+        };
+        let task = create(&store, at("18:00")).unwrap();
+        let start = task.start_at.unwrap();
+        assert!(start > now() && start <= now() + 25 * 60 * 60);
+        assert!(store.when(start).unwrap().ends_with("18:00"));
+        for wrong in ["", "25:00", "1:5", "noon"] {
+            assert!(create(&store, at(wrong)).is_err(), "{wrong}");
+        }
+        // no agent has run, so no reset time is known
+        let after = NewTask {
+            start: When::AfterReset,
+            ..filled()
+        };
+        assert!(create(&store, after).is_err());
     }
 
     #[test]

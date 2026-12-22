@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bigpace_engine::actions;
+use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
-use bigpace_engine::newtask::{self, NewTask, ProjectOptions};
+use bigpace_engine::newtask::{self, NewTask, Options};
 use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
@@ -78,7 +79,7 @@ fn overview() -> Result<Overview, String> {
 }
 
 #[tauri::command(async)]
-fn new_task_options() -> Result<Vec<ProjectOptions>, String> {
+fn new_task_options() -> Result<Options, String> {
     said(open_store().and_then(|store| newtask::options(&store)))
 }
 
@@ -104,6 +105,12 @@ fn create_task(new: NewTask) -> Result<Created, String> {
                 title: task.title,
             }),
     )
+}
+
+/// The button on a paused queue's line in the list.
+#[tauri::command(async)]
+fn continue_queue(name: String) -> Result<(), String> {
+    said(open_store().and_then(|store| commands::continue_queue(&store, &name)))
 }
 
 /// The answer to "quit-asked".
@@ -233,6 +240,7 @@ fn main() {
             new_task_options,
             auto_merge_refusal,
             create_task,
+            continue_queue,
             quit,
             project_page::project_views,
             project_page::choose_project_folder,

@@ -153,6 +153,9 @@ pub fn quit_question(store: &Store) -> Result<Option<String>> {
         .filter(|task| {
             task.state.is_running()
                 || matches!(task.state, State::Waiting { .. } | State::Checking { .. })
+                // queued and scheduled ones start only while the app is open
+                || (task.state == State::New
+                    && (task.queue.is_some() || task.start_at.is_some()))
         })
         .count();
     Ok(match unfinished {
@@ -177,6 +180,7 @@ mod tests {
             group,
             icon,
             short: String::new(),
+            queue: None,
             label: label.into(),
             time: String::new(),
         }
@@ -192,6 +196,7 @@ mod tests {
             },
             tasks,
             projects: Vec::new(),
+            queues: Vec::new(),
             usage: PlanUsage::default(),
             waiting_until: None,
         }

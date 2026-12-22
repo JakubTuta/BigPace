@@ -5,10 +5,12 @@ import {
   openIssue,
   readAutoMergeRefusal,
   readTaskOptions,
+  type Advance,
   type Finish,
   type IssueDraft,
-  type ProjectOptions,
   type Size,
+  type TaskOptions,
+  type When,
 } from './api';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
@@ -31,6 +33,18 @@ const outcomes: Record<Finish, string> = {
   keep_branch: 'keeps the branch',
 };
 
+type Start = 'now' | 'queue' | 'reset' | 'time';
+
+const starts: { value: Start; label: string }[] = [
+  { value: 'now', label: 'Now' },
+  { value: 'queue', label: 'In a queue' },
+  { value: 'reset', label: 'After next reset' },
+  { value: 'time', label: 'At a time' },
+];
+
+/** Stands for a queue that doesn't exist yet; no queue can be called this. */
+const NEW_QUEUE = '';
+
 interface Draft {
   project: string;
   title: string;
@@ -42,6 +56,12 @@ interface Draft {
   keepFixing: boolean | null;
   rounds: number | null;
   finish: Finish | null;
+  start: Start;
+  /** An existing queue, or `NEW_QUEUE`. Null for the first there is. */
+  queue: string | null;
+  queueName: string;
+  advance: Advance;
+  time: string;
   /** Your own words about an issue. */
   note: string;
 }
@@ -56,6 +76,11 @@ const empty: Draft = {
   keepFixing: null,
   rounds: null,
   finish: null,
+  start: 'now',
+  queue: null,
+  queueName: '',
+  advance: 'after_merge',
+  time: '18:00',
   note: '',
 };
 
@@ -87,7 +112,8 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
   const [filled, setFilled] = useState<IssueDraft | null>(null);
   const draft = issue ? quoted : own;
   const setDraft = issue ? setQuoted : setOwn;
-  const [projects, setProjects] = useState<ProjectOptions[]>([]);
+  const [options, setOptions] = useState<TaskOptions>({ projects: [], queues: [], reset: null });
+  const { projects, queues, reset } = options;
   const [refusal, setRefusal] = useState<{ project: string; why: string | null } | null>(null);
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
@@ -109,7 +135,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
     setAdded(null);
     setError(null);
     if (project) setOwn((now) => (now.title ? now : { ...now, project }));
-    readTaskOptions().then(setProjects, (reason) => setError(String(reason)));
+    readTaskOptions().then(setOptions, (reason) => setError(String(reason)));
   }, [open, project]);
 
   const chosen = projects.find((p) => p.name === draft.project);
@@ -150,11 +176,33 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
   const stopAfter = draft.rounds ?? (usual > 1 ? usual : 3);
   const rounds = keepFixing ? stopAfter : 1;
   const criteria = draft.criteria.map((item) => item.trim()).filter(Boolean);
+  // a queue that has gone since it was chosen gives way to the first there is
+  const queue =
+    draft.queue === NEW_QUEUE
+      ? NEW_QUEUE
+      : (queues.find((q) => q.name === draft.queue)?.name ?? queues[0]?.name ?? NEW_QUEUE);
+  const existing = queues.find((q) => q.name === queue);
+  // without a known reset there is a time to pick instead
+  const byTime = draft.start === 'time' || (draft.start === 'reset' && !reset);
+  const when: When = byTime
+    ? { kind: 'at', time: draft.time }
+    : draft.start === 'reset'
+      ? { kind: 'after_reset' }
+      : draft.start === 'queue'
+        ? {
+            kind: 'queue',
+            name: existing?.name ?? draft.queueName,
+            advance: existing ? null : draft.advance,
+          }
+        : { kind: 'now' };
   const missing = {
     project: chosen ? null : 'Choose a project',
     title: draft.title.trim() ? null : 'Add a title',
     description: issue || draft.description.trim() ? null : 'Describe the task',
     criteria: criteria.length ? null : 'Add at least one. The tester writes tests from these.',
+    queue:
+      draft.start === 'queue' && !existing && !draft.queueName.trim() ? 'Name the queue' : null,
+    time: byTime && !draft.time ? 'Pick a time' : null,
   };
   const shown = (name: keyof typeof missing) => (tried ? missing[name] : null);
   const invalid = (name: keyof typeof missing) =>
@@ -184,12 +232,16 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
         finish: finish.value,
         issue: issue?.number ?? null,
         note: draft.note,
+        start: when,
       });
       setTried(false);
       if (!issue) change({ title: '', description: '', criteria: [''] });
       if (another) {
         setAdded(`Created "${task.title}"`);
         title.current?.focus();
+        // the next one goes behind this one
+        readTaskOptions().then(setOptions, () => {});
+        if (when.kind === 'queue') change({ queue: when.name.trim(), queueName: '' });
       } else {
         onClose();
       }
@@ -200,8 +252,17 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
     setSending(false);
   };
 
+  const startsWhen = byTime
+    ? `Starts at ${draft.time}`
+    : draft.start === 'reset'
+      ? `Starts after the reset at ${reset}`
+      : draft.start !== 'queue'
+        ? 'Starts now'
+        : existing?.last
+          ? `Starts after “${existing.last}”`
+          : `Starts now, first in ${existing ? `“${existing.name}”` : 'the new queue'}`;
   const summary = [
-    'Starts now',
+    startsWhen,
     planFirst ? 'plans first' : 'no plan step',
     rounds === 1 ? (keepFixing ? '1 round' : 'one attempt') : `up to ${rounds} rounds`,
     finish && outcomes[finish.value],
@@ -367,6 +428,90 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
               </div>
               <p className="hint">{sizes.find((size) => size.value === draft.size)?.hint}</p>
             </div>
+            <div className="field">
+              <span className="field-label" id="start">
+                Start
+              </span>
+              <div role="group" aria-labelledby="start" className="choices">
+                {starts.map((start) => (
+                  <button
+                    key={start.value}
+                    type="button"
+                    className="chip layered"
+                    aria-pressed={draft.start === start.value}
+                    onClick={() => change({ start: start.value })}
+                  >
+                    {start.label}
+                  </button>
+                ))}
+              </div>
+              {draft.start === 'reset' && !reset && (
+                <p className="hint">No reset time is known yet. Pick a time.</p>
+              )}
+            </div>
+            {byTime && (
+              <div className="field">
+                <label htmlFor="time">Time</label>
+                <input
+                  id="time"
+                  type="time"
+                  value={draft.time}
+                  onChange={(event) => change({ time: event.target.value })}
+                  {...invalid('time')}
+                />
+                {problem('time')}
+              </div>
+            )}
+            {draft.start === 'queue' && (
+              <>
+                <div className="field">
+                  <label htmlFor="queue">Queue</label>
+                  <select
+                    id="queue"
+                    value={queue}
+                    onChange={(event) => change({ queue: event.target.value })}
+                  >
+                    {queues.map((q) => (
+                      <option key={q.name} value={q.name}>
+                        {q.name}
+                      </option>
+                    ))}
+                    <option value={NEW_QUEUE}>New queue</option>
+                  </select>
+                </div>
+                {!existing && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="queue-name">Queue name</label>
+                      <input
+                        id="queue-name"
+                        maxLength={40}
+                        value={draft.queueName}
+                        onChange={(event) => change({ queueName: event.target.value })}
+                        {...invalid('queue')}
+                      />
+                      {problem('queue')}
+                    </div>
+                    <div className="field">
+                      <label htmlFor="advance">Start the next task</label>
+                      <select
+                        id="advance"
+                        value={draft.advance}
+                        onChange={(event) => change({ advance: event.target.value as Advance })}
+                      >
+                        <option value="after_merge">After merge</option>
+                        <option value="after_pr">After the PR is opened</option>
+                      </select>
+                      <p className="hint">
+                        {draft.advance === 'after_merge'
+                          ? 'The next task starts from the updated base branch.'
+                          : "For unrelated tasks. The next task won't see the changes from this one."}
+                      </p>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
             <Switch
               name="Plan first"
               hint={

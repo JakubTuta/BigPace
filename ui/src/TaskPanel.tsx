@@ -115,6 +115,7 @@ export function TaskPanel({ task, detail, onDone }: Props) {
             {task.label}
           </span>
           <span>{task.project}</span>
+          {detail?.spot && <span>{detail.spot}</span>}
           {detail?.issue != null && (
             <button
               type="button"

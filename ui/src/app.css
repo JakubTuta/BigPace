@@ -1633,3 +1633,28 @@ code {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
+
+/* a queue's line above its tasks; drafted, as the design has none */
+.queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 16px 0;
+  color: var(--text-secondary);
+}
+
+.queue-head h3 {
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.queue-head button {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: var(--type-meta);
+  font-weight: 600;
+  color: var(--text-primary);
+}

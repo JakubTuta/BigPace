@@ -13,12 +13,23 @@ export interface Row {
   icon: TaskIcon;
   short: string;
   label: string;
+  /** The queue it waits in, while it hasn't started. */
+  queue: string | null;
   time: string;
+}
+
+/** A queue with tasks waiting in it. */
+export interface QueueRow {
+  name: string;
+  /** When its next task starts, in a few words. */
+  rule: string;
+  paused: boolean;
 }
 
 export interface Overview {
   tasks: Row[];
   projects: { name: string; open: number }[];
+  queues: QueueRow[];
   counts: { needs: number; running: number; waiting: number };
   usage: { five_hour: number | null; resets: string | null; weekly: number | null };
 }
@@ -31,7 +42,11 @@ export type ActionKind =
   | 'retry'
   | 'pause'
   | 'stop'
-  | 'open_pr';
+  | 'open_pr'
+  | 'remove'
+  | 'move_up'
+  | 'move_down'
+  | 'continue_queue';
 
 export interface Action {
   kind: ActionKind;
@@ -45,6 +60,8 @@ export interface Action {
 }
 
 export interface Detail {
+  /** The queue a held task is in, and its place there. */
+  spot: string | null;
   seen: string;
   sentence: string;
   cautions: string[];
@@ -97,10 +114,27 @@ export interface NewTask {
   issue: number | null;
   /** Your own words about the issue. */
   note: string;
+  start: When;
 }
 
-export function readTaskOptions(): Promise<ProjectOptions[]> {
-  return invoke<ProjectOptions[]>('new_task_options');
+export type Advance = 'after_merge' | 'after_pr';
+
+/** When a new task starts. */
+export type When =
+  | { kind: 'now' }
+  | { kind: 'queue'; name: string; advance: Advance | null }
+  | { kind: 'after_reset' }
+  | { kind: 'at'; time: string };
+
+export interface TaskOptions {
+  projects: ProjectOptions[];
+  queues: { name: string; last: string | null }[];
+  /** When the usage limit resets, if that is known. */
+  reset: string | null;
+}
+
+export function readTaskOptions(): Promise<TaskOptions> {
+  return invoke<TaskOptions>('new_task_options');
 }
 
 export function readAutoMergeRefusal(project: string): Promise<string | null> {
@@ -109,6 +143,10 @@ export function readAutoMergeRefusal(project: string): Promise<string | null> {
 
 export function createTask(task: NewTask): Promise<{ id: number; title: string }> {
   return invoke('create_task', { new: task });
+}
+
+export function continueQueue(name: string): Promise<void> {
+  return invoke('continue_queue', { name });
 }
 
 export function quit(): Promise<void> {
@@ -208,6 +246,8 @@ export interface Settings {
   finish: Finish;
   max_rounds: number;
   parallel: number;
+  limit_parallel: boolean;
+  pause_queue: boolean;
   risky_areas: string[];
   credits_off: boolean;
   quick_add: boolean;

@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
+  continueQueue,
   quit,
   readDetail,
   readIssue,
@@ -233,6 +234,16 @@ export function App() {
                     selected={open?.id ?? null}
                     doneOpen={doneOpen}
                     onSelect={setPicked}
+                    queues={overview.queues}
+                    onContinueQueue={(name) =>
+                      continueQueue(name).then(
+                        () => {
+                          toast.show('The queue goes on');
+                          refresh();
+                        },
+                        (reason) => toast.show(String(reason)),
+                      )
+                    }
                     onToggleDone={() => setDoneOpen(!doneOpen)}
                     issues={newIssues}
                     problems={issueProblems}

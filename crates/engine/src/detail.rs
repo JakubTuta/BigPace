@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::commands;
 use crate::overview;
+use crate::queue;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
 use crate::task::{Finding, Plan, Project, Task};
@@ -24,6 +25,8 @@ const LOG_TAIL: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Detail {
+    /// The queue a held task is in, and its place there.
+    pub spot: Option<String>,
     /// Which state of the task this shows. An action is refused if the task has moved on.
     pub seen: String,
     pub sentence: String,
@@ -53,6 +56,11 @@ pub enum Kind {
     Pause,
     Stop,
     OpenPr,
+    /// Forgets a task that was never started.
+    Remove,
+    MoveUp,
+    MoveDown,
+    ContinueQueue,
 }
 
 #[derive(Debug, Serialize)]
@@ -138,11 +146,18 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         }
     }
 
+    let held = queue::held(store, &store.tasks()?, &task)?;
+    let sentence = match &held {
+        Some(held) => held.sentence.clone(),
+        None => sentence(store, &task, &history, working)?,
+    };
+
     Ok(Detail {
+        spot: held.and_then(|held| held.spot),
         seen: stamp(&task),
-        sentence: sentence(store, &task, &history, working)?,
+        sentence,
         cautions,
-        actions: actions(&task),
+        actions: offered(store, &task)?,
         stage: stage(&task.state),
         sections,
         done_when: criteria(&task),
@@ -173,8 +188,32 @@ fn asking(kind: Kind, label: &str, question: &str, confirm: &str, input: Input) 
     }
 }
 
-/// What a person can do with the task as it stands.
-pub fn actions(task: &Task) -> Vec<Action> {
+/// What a person can do with the task as it stands, with what its queue allows.
+pub fn offered(store: &Store, task: &Task) -> Result<Vec<Action>> {
+    let mut list = actions(task);
+    if task.state != State::New {
+        return Ok(list);
+    }
+    let Some(name) = &task.queue else {
+        return Ok(list);
+    };
+    let tasks = store.tasks()?;
+    let line = queue::waiting(&tasks, name);
+    if queue::held(store, &tasks, task)?.is_some_and(|held| held.paused) {
+        list.insert(0, action(Kind::ContinueQueue, "Continue queue"));
+    }
+    let index = line.iter().position(|other| other.id == task.id);
+    if index.is_some_and(|index| index > 0) {
+        list.push(action(Kind::MoveUp, "Move up"));
+    }
+    if index.is_some_and(|index| index + 1 < line.len()) {
+        list.push(action(Kind::MoveDown, "Move down"));
+    }
+    Ok(list)
+}
+
+/// What a person can do with the task as it stands, whatever else there is.
+fn actions(task: &Task) -> Vec<Action> {
     let stop = || Action {
         kind: Kind::Stop,
         label: "Stop".into(),
@@ -198,7 +237,20 @@ pub fn actions(task: &Task) -> Vec<Action> {
     };
     let mut list = Vec::new();
     match &task.state {
-        State::New => list.push(action(Kind::Start, "Start now")),
+        State::New => {
+            list.push(action(Kind::Start, "Start now"));
+            let mut remove = asking(
+                Kind::Remove,
+                "Remove",
+                "Remove this task? Nothing has been written for it.",
+                "Remove task",
+                Input::None,
+            );
+            if let Some(ask) = &mut remove.ask {
+                ask.cancel = "Keep it".into();
+            }
+            list.push(remove);
+        }
         State::PlanReady => {
             list.push(action(Kind::Approve, "Approve plan"));
             list.push(changes("plan", "Send to planner"));
@@ -767,9 +819,9 @@ mod tests {
 
     #[test]
     fn each_state_offers_what_can_be_done_in_it() {
-        use Kind::{Approve, Pause, RequestChanges, Retry, Start, Stop};
+        use Kind::{Approve, Pause, Remove, RequestChanges, Retry, Start, Stop};
 
-        assert_eq!(offered(State::New), [Start]);
+        assert_eq!(offered(State::New), [Start, Remove]);
         assert_eq!(offered(State::PlanReady), [Approve, RequestChanges, Stop]);
         assert_eq!(offered(State::Planning), [Pause, Stop]);
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });

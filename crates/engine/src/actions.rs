@@ -1,7 +1,7 @@
 //! The buttons of the main panel: checks that the task is still as the person saw it, and then
 //! does what the command line would.
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use crate::commands;
 use crate::detail::{self, Kind};
@@ -27,7 +27,9 @@ pub fn perform(
         "The task changed while you were looking at it. Check it and try again."
     );
     ensure!(
-        detail::actions(&task).iter().any(|a| a.kind == kind),
+        detail::offered(store, &task)?
+            .iter()
+            .any(|a| a.kind == kind),
         "that can't be done to this task now"
     );
     let text = text.trim();
@@ -93,6 +95,19 @@ pub fn perform(
             } else {
                 "Stopped. The work so far is kept.".into()
             }
+        }
+        Kind::Remove => {
+            commands::remove(store, id)?;
+            "Removed.".into()
+        }
+        Kind::MoveUp | Kind::MoveDown => {
+            commands::move_in_queue(store, id, kind == Kind::MoveUp)?;
+            String::new()
+        }
+        Kind::ContinueQueue => {
+            let name = task.queue.as_deref().context("the task isn't in a queue")?;
+            commands::continue_queue(store, name)?;
+            "The queue goes on.".into()
         }
         Kind::OpenPr => bail!("opening a pull request is the app's to do"),
     })

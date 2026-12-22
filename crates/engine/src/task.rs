@@ -144,6 +144,18 @@ pub struct Task {
     /// Test files put into the task folder. None of them is ever committed.
     #[serde(default)]
     pub env_files: Vec<String>,
+    /// The queue it was put in. Kept while it runs: it holds the queue until it is done.
+    #[serde(default)]
+    pub queue: Option<String>,
+    /// Its place in the queue; lower goes first.
+    #[serde(default)]
+    pub place: u64,
+    /// Not started before this time (Unix seconds).
+    #[serde(default)]
+    pub start_at: Option<u64>,
+    /// `start_at` is when the usage limit resets.
+    #[serde(default)]
+    pub after_reset: bool,
 }
 
 impl Task {
@@ -196,6 +208,10 @@ impl Task {
             ci_approved: None,
             sent_comments: Vec::new(),
             env_files: Vec::new(),
+            queue: None,
+            place: 0,
+            start_at: None,
+            after_reset: false,
         }
     }
 

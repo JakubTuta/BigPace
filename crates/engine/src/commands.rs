@@ -1,9 +1,11 @@
 //! What a person can do to a task. These only change the database; the worker does the work, so
 //! they can be used from another window while it runs.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 use crate::github::Comment;
+use crate::queue;
+use crate::sandbox::Sandbox;
 use crate::state::{Event, Need, State, transition};
 use crate::store::{Request, Store};
 use crate::task::Task;
@@ -18,6 +20,93 @@ fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
     store.log(task.id, &task.state.label(task.max_rounds))
 }
 
+/// Starts the held tasks whose turn or time has come.
+pub fn release(store: &Store, now: u64) -> Result<()> {
+    for id in queue::due(store, now)? {
+        store.update_task(id, |task| {
+            // it may have been started or removed since it was read
+            if task.state == State::New {
+                task.start_at = None;
+                move_task(store, task, Event::Started)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Takes the stopped tasks out of a queue, so that the next one can start.
+pub fn continue_queue(store: &Store, name: &str) -> Result<()> {
+    for task in store.tasks()? {
+        if task.queue.as_deref() == Some(name) && matches!(task.state, State::Stopped { .. }) {
+            store.log(task.id, &format!("the queue {name} went on without it"))?;
+            store.update_task(task.id, |task| {
+                task.queue = None;
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves a waiting task one place up or down in its queue.
+pub fn move_in_queue(store: &Store, id: u64, up: bool) -> Result<()> {
+    let task = store.task(id)?;
+    let name = task.queue.context("the task isn't in a queue")?;
+    let tasks = store.tasks()?;
+    let mut order: Vec<u64> = queue::waiting(&tasks, &name).iter().map(|t| t.id).collect();
+    let from = order.iter().position(|&other| other == id);
+    let from = from.context("the task isn't waiting in the queue")?;
+    let to = if up {
+        from.checked_sub(1)
+    } else {
+        Some(from + 1).filter(|&to| to < order.len())
+    };
+    order.swap(from, to.context("it is at the end of the queue already")?);
+    reorder(store, &name, &order)
+}
+
+/// Puts the waiting tasks of a queue in this order. It has to name each of them once.
+pub fn reorder(store: &Store, name: &str, order: &[u64]) -> Result<()> {
+    let tasks = store.tasks()?;
+    let waiting = queue::waiting(&tasks, name);
+    ensure!(
+        waiting.len() == order.len() && waiting.iter().all(|task| order.contains(&task.id)),
+        "the queue changed while you were looking at it"
+    );
+    // the places they held, handed out again in the new order
+    let mut places: Vec<u64> = waiting.iter().map(|task| task.place).collect();
+    places.sort_unstable();
+    for (&id, place) in order.iter().zip(places) {
+        store.update_task(id, |task| {
+            task.place = place;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Forgets a task that was never started.
+pub fn remove(store: &Store, id: u64) -> Result<()> {
+    ensure!(
+        store.task(id)?.state == State::New,
+        "the task has started: stop it first"
+    );
+    store.delete_task(id)
+}
+
+/// Forgets a stopped task, and throws away its folder in the sandbox. A branch or pull request
+/// already pushed stays.
+pub fn delete(store: &Store, sandbox: &dyn Sandbox, id: u64) -> Result<()> {
+    let task = store.task(id)?;
+    ensure!(
+        matches!(task.state, State::Stopped { .. }),
+        "only a stopped task can be deleted"
+    );
+    sandbox.remove(&task.key())?;
+    store.delete_task(id)
+}
+
 /// Queues a task: starts a new one, or tries a stuck, paused, stopped or waiting one again.
 pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
     let waited = matches!(
@@ -30,7 +119,12 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
     );
     let task = store.update_task(id, |task| {
         match &task.state {
-            State::New => move_task(store, task, Event::Started)?,
+            // out of turn: it leaves its queue, so that it doesn't hold the others back
+            State::New => {
+                task.queue = None;
+                task.start_at = None;
+                move_task(store, task, Event::Started)?
+            }
             State::NeedsYou {
                 need: Need::Question { .. },
                 ..
