@@ -68,7 +68,7 @@ Also verified:
 - A Windows program started from inside doesn't run: Windows never answers.
 - Install and test work for Node, Python and Rust with the setup and checks profiles.
 - Login, usage events and `--resume` behave as on Windows.
-- Killing `wsl.exe` on Windows ends the Linux processes, sandboxed ones included, and a parallel run carries on. A detached process doesn't outlive its sandbox.
+- Killing `wsl.exe` on Windows ends the Linux processes, sandboxed ones included, and a parallel run carries on. A detached process doesn't outlive its sandbox. What happens: the Linux process gets a hangup (SIGHUP), Claude exits within about two seconds, and a command it was running ends with it. Stop, pause and the time limit rely on this.
 - Two parallel agents: about 350 MB for Claude, 590 MB used inside WSL, 2.4 GB for the WSL virtual machine on Windows. Builds and tests add to that.
 
 ## What the engine must do
@@ -83,6 +83,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 
 **One repository per task**
 - Files in `~/work/<task>`, git folder in `~/git/<task>` (`git init --separate-git-dir`). Not worktrees: they share hooks and config.
+- Claude keeps each task's conversations in `~/.claude/projects/-home-agent-work-<task>`. They hold project code, so `devagent-task` deletes them with the task.
 - All git on a task goes through `devagent-git <task> …`. Exit code 65 means a nested repository: the task becomes *Needs you*. Submodules are therefore not supported.
 - Move commits out with `devagent-git <task> bundle create - <range>`, then push from Windows.
 

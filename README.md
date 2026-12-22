@@ -22,13 +22,25 @@ devagent task show 1                            # history and result
 devagent task remove 1                          # deletes its sandbox folder; the branch stays
 ```
 
-`task run` also retries a task that needs you, for example after a usage limit.
+While a task is running, or when it needs you, from any window:
 
-Settings, the task database and the run logs are in `%USERPROFILE%\.devagents\`. Set `DEVAGENT_HOME` to use another folder.
+| Command | What it does |
+|---|---|
+| `devagent task answer 1 "..."` | Answers an agent's question, or one that came with a plan |
+| `devagent task pause 1` | Interrupts it. `task run 1` continues the agent's conversation |
+| `devagent task stop 1` | Ends it. Its work so far is kept, and `task run 1` picks it up again |
+| `devagent task run 1 --note "..."` | Tries a task that needs you again, with something to tell the agents |
+| `devagent work` | Works on every queued task, two at a time, and waits out usage limits |
+| `devagent work --watch` | The same, and stays running to pick up new tasks |
+
+Only one window does the work at a time. A command in a second window queues the task for the first. If the window closes or the PC restarts, `devagent work` continues where it was.
+
+Settings, the task database and the run logs are in `%USERPROFILE%\.devagents\`. Set `DEVAGENT_HOME` to use another folder, for example to try something out. The task folders inside the sandbox are named by task number, so **don't keep tasks in two data folders at once**: they would overwrite each other's work.
 
 ## Limits of this version
 
-- One task at a time, and no pause or stop. After Ctrl+C, `task run` repeats the interrupted step.
+- Nothing runs in the background by itself: `devagent work --watch` has to be running. The desktop app will do this.
+- Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
 - Check commands come from `package.json`, `Cargo.toml` or `pyproject.toml`, not yet from CI files. Override them with `--setup`, `--test` and `--check`.
 - A project needs a working test command. Agents have no network, so the tester can't add a test framework.
 - No git submodules.

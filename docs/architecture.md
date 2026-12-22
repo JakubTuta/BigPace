@@ -1,6 +1,6 @@
 # Dev Agent: architecture and decisions
 
-**Status:** Milestone 2 (one task from the command line) done
+**Status:** Milestone 3 (dependable) done
 **Last updated:** 2026-12-22
 
 This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
@@ -53,6 +53,8 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 crates/engine/      all logic, no UI
   state.rs          pure function: (state, event) -> next state
   pipeline.rs       the steps above and their checks
+  commands.rs       what a person can do to a task; changes the database only
+  worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (devagent-task, devagent-git)
   checks.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
@@ -68,8 +70,8 @@ ui/                 (M5) React + TypeScript, from dev-agent-design/
 | `FakeAgent` | The whole pipeline runs in CI for free |
 | SQLite with an append-only event table | Safe across crashes; gives the timeline now and work notes later |
 | App commits after each step | Clean checkpoints to compare and restore |
-| One Linux process group per run | Stop ends Claude and every process it started |
-| Engine lock | CLI and app can't run the same task at once |
+| Ending `wsl.exe` ends the run | It hangs up the Linux side, so Claude and its commands stop ([sandbox.md](sandbox.md)). A Windows job object does the same if the app dies |
+| One worker, holding a lock | Two processes can't run the same task. Other windows queue work through the database ([0007](decisions/0007-worker-and-commands.md)) |
 
 **Data.** `settings.json`, `devagent.db` and `logs\` live in `%USERPROFILE%\.devagents\` on Windows. Task repositories, one per task, live inside the sandbox.
 
@@ -117,6 +119,11 @@ claude -p --output-format stream-json --verbose
 ### Usage limit
 - Every run reports 5-hour and weekly utilization with reset times; the header shows the latest.
 - On a limit hit: task *Waiting until HH:MM*, hold all new steps (the limit is account-wide), then `--resume`. After 3 automatic resumes in a row: *Didn't resume*.
+
+### Interrupting and resuming
+- The session id is stored as soon as the run starts, so a paused, waiting or crashed run continues with `--resume`. A run cut off before that starts again.
+- Pause, a question and a limit keep the session. Stop, a new round and every other step change start a fresh one.
+- What the person says (answers, retry notes, plan changes) stays on the task, and every later agent is told, the reviewer included.
 
 ### What the permission rules can and can't do
 - **File tools** are confined to the task folder by `--restricted`, for reading and writing.
@@ -179,7 +186,7 @@ The design stays the UI reference. These points override it:
 | M0 | Foundations and spike (done) |
 | M1 | Sandbox: set up the distribution, run Claude Code inside it, repeat the safety tests (done) |
 | M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch (done) |
-| M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery |
+| M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery (done) |
 | M4 | GitHub: issue inbox, PR, CI watching, finish options. **Then about five real tasks** and tune before building screens |
 | M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup |
 | M6 | Daily use on company repos; tune models, rounds, parallel limit |
