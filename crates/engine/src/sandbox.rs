@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::process::{Finished, capture};
+use crate::process::{Cancel, Finished, capture};
 
 const DISTRO: &str = "devagent";
 const HOME: &str = "/home/agent";
@@ -43,6 +43,8 @@ pub trait Sandbox {
 pub struct WslSandbox {
     /// Where bundles are written on their way out.
     pub temp: PathBuf,
+    /// Ends a running setup or check command.
+    pub cancel: Cancel,
 }
 
 /// Where the sandbox keeps a task.
@@ -83,7 +85,7 @@ fn expect_ok(finished: &Finished, what: &str) -> Result<()> {
 fn host_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut command = Command::new("git");
     command.arg("-C").arg(repo).args(args);
-    let (finished, stdout) = capture(command, b"", GIT_LIMIT)?;
+    let (finished, stdout) = capture(command, b"", GIT_LIMIT, &Cancel::default())?;
     expect_ok(&finished, &format!("git {}", args.first().unwrap_or(&"")))?;
     Ok(stdout)
 }
@@ -92,13 +94,14 @@ impl WslSandbox {
     fn task_command(&self, args: &[&str], stdin: &[u8], limit: Duration) -> Result<Finished> {
         let mut command = wsl("devagent-task");
         command.args(args);
-        Ok(capture(command, stdin, limit)?.0)
+        // Git and file commands are short and leave things half done if cut off.
+        Ok(capture(command, stdin, limit, &Cancel::default())?.0)
     }
 
     fn git_bytes(&self, task: &str, args: &[&str]) -> Result<Vec<u8>> {
         let mut command = wsl("devagent-git");
         command.arg(task).args(args);
-        let (finished, stdout) = capture(command, b"", GIT_LIMIT)?;
+        let (finished, stdout) = capture(command, b"", GIT_LIMIT, &Cancel::default())?;
         expect_ok(&finished, "git in the sandbox")?;
         Ok(stdout)
     }
@@ -125,7 +128,7 @@ impl Sandbox for WslSandbox {
         };
         let mut process = wsl("devagent-task");
         process.args(["run", task, profile, command]);
-        let (finished, output) = capture(process, b"", COMMAND_LIMIT)?;
+        let (finished, output) = capture(process, b"", COMMAND_LIMIT, &self.cancel)?;
         // The command's output all arrives on stdout; the script's own complaints don't.
         if finished.stderr.contains("devagent-task:") {
             bail!("could not run in the sandbox: {}", finished.stderr.trim());
@@ -196,7 +199,7 @@ mod tests {
         ];
         let mut command = wsl("printf");
         command.arg("%s\\0").args(hostile);
-        let (finished, stdout) = capture(command, b"", GIT_LIMIT).unwrap();
+        let (finished, stdout) = capture(command, b"", GIT_LIMIT, &Cancel::default()).unwrap();
         assert!(finished.ok(), "{}", finished.stderr);
         let got: Vec<_> = stdout
             .split(|&b| b == 0)

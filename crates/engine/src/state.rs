@@ -25,6 +25,17 @@ pub enum State {
         need: Need,
         resume: Box<State>,
     },
+    /// The plan's usage limit was reached. Continues by itself at `until` (Unix seconds).
+    Waiting {
+        until: u64,
+        resume: Box<State>,
+    },
+    Paused {
+        resume: Box<State>,
+    },
+    Stopped {
+        resume: Box<State>,
+    },
 }
 
 /// Why a task needs a person.
@@ -38,7 +49,8 @@ pub enum Need {
     TestDisputed { file: String, reason: String },
     TestsFailing,
     ReviewOpen,
-    UsageLimit { resets_at: u64 },
+    Question { text: String },
+    ResumeFailed,
     Blocked { reason: String },
     StepFailed { reason: String },
 }
@@ -63,6 +75,12 @@ pub enum Event {
     Exported,
     Stuck(Need),
     Retried,
+    LimitHit {
+        until: u64,
+    },
+    LimitReset,
+    Pause,
+    Stop,
 }
 
 impl State {
@@ -70,7 +88,26 @@ impl State {
     pub fn is_running(&self) -> bool {
         !matches!(
             self,
-            State::New | State::PlanReady | State::Done | State::NeedsYou { .. }
+            State::New
+                | State::PlanReady
+                | State::Done
+                | State::NeedsYou { .. }
+                | State::Waiting { .. }
+                | State::Paused { .. }
+                | State::Stopped { .. }
+        )
+    }
+
+    /// True if the interrupted agent's conversation is continued later rather than started over.
+    pub fn keeps_session(&self) -> bool {
+        matches!(
+            self,
+            State::Waiting { .. }
+                | State::Paused { .. }
+                | State::NeedsYou {
+                    need: Need::Question { .. } | Need::ResumeFailed,
+                    ..
+                }
         )
     }
 
@@ -88,6 +125,9 @@ impl State {
             State::Finishing => "Finishing".into(),
             State::Done => "Branch kept".into(),
             State::NeedsYou { need, .. } => format!("Needs you: {}", need.label()),
+            State::Waiting { .. } => "Waiting for the usage limit".into(),
+            State::Paused { .. } => "Paused by you".into(),
+            State::Stopped { .. } => "Stopped by you".into(),
         }
     }
 }
@@ -102,7 +142,8 @@ impl Need {
             Need::TestDisputed { file, .. } => format!("a test is disputed ({file})"),
             Need::TestsFailing => "checks still fail, no rounds left".into(),
             Need::ReviewOpen => "review changes open, no rounds left".into(),
-            Need::UsageLimit { .. } => "usage limit reached".into(),
+            Need::Question { .. } => "an agent has a question".into(),
+            Need::ResumeFailed => "didn't resume after the usage limit".into(),
             Need::Blocked { .. } => "blocked".into(),
             Need::StepFailed { .. } => "a step failed".into(),
         }
@@ -112,11 +153,23 @@ impl Need {
     pub fn detail(&self) -> Option<&str> {
         match self {
             Need::SetupFailed { output } | Need::BaselineFailing { output } => Some(output),
+            Need::Question { text } => Some(text),
             Need::TestDisputed { reason, .. }
             | Need::Blocked { reason }
             | Need::StepFailed { reason } => Some(reason),
             _ => None,
         }
+    }
+}
+
+/// Where a stuck task goes when it is tried again.
+fn retried(need: &Need, resume: &State) -> State {
+    match need {
+        Need::SetupFailed { .. } | Need::BaselineFailing { .. } => State::Preparing,
+        // a new set of rounds
+        Need::TestsFailing | Need::ReviewOpen => State::Implementing { round: 1 },
+        Need::TestDisputed { .. } => State::WritingTests,
+        _ => resume.clone(),
     }
 }
 
@@ -165,13 +218,30 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
             need,
             resume: Box::new(state.clone()),
         },
-        (NeedsYou { need, resume }, Event::Retried) => match need {
-            Need::SetupFailed { .. } | Need::BaselineFailing { .. } => Preparing,
-            // a new set of rounds
-            Need::TestsFailing | Need::ReviewOpen => Implementing { round: 1 },
-            Need::TestDisputed { .. } => WritingTests,
-            _ => (**resume).clone(),
+        (state, Event::LimitHit { until }) if state.is_running() => Waiting {
+            until,
+            resume: Box::new(state.clone()),
         },
+        (Waiting { resume, .. }, Event::LimitReset) => (**resume).clone(),
+        (state, Event::Pause) if state.is_running() => Paused {
+            resume: Box::new(state.clone()),
+        },
+        (Waiting { resume, .. }, Event::Pause) => Paused {
+            resume: resume.clone(),
+        },
+        (Paused { resume } | Waiting { resume, .. }, Event::Stop) => Stopped {
+            resume: resume.clone(),
+        },
+        (NeedsYou { need, resume }, Event::Stop) => Stopped {
+            resume: Box::new(retried(need, resume)),
+        },
+        (state, Event::Stop) if !matches!(state, Done | Stopped { .. }) => Stopped {
+            resume: Box::new(state.clone()),
+        },
+        (NeedsYou { need, resume }, Event::Retried) => retried(need, resume),
+        (Paused { resume } | Stopped { resume } | Waiting { resume, .. }, Event::Retried) => {
+            (**resume).clone()
+        }
         (state, event) => bail!(
             "{event:?} is not possible while {}",
             state.label(max_rounds)
@@ -261,7 +331,9 @@ mod tests {
 
     #[test]
     fn a_stuck_step_is_retried_where_it_stopped() {
-        let need = Need::UsageLimit { resets_at: 1 };
+        let need = Need::StepFailed {
+            reason: String::new(),
+        };
         let waiting = step(State::Reviewing { round: 2 }, Event::Stuck(need));
         assert_eq!(step(waiting, Event::Retried), State::Reviewing { round: 2 });
     }
@@ -288,6 +360,40 @@ mod tests {
             State::Implementing { round: 1 },
         );
         assert_eq!(step(disputed, Event::Retried), State::WritingTests);
+    }
+
+    #[test]
+    fn a_usage_limit_waits_and_then_continues() {
+        let waiting = step(State::Reviewing { round: 2 }, Event::LimitHit { until: 9 });
+        assert!(!waiting.is_running() && waiting.keeps_session());
+        assert_eq!(
+            step(waiting.clone(), Event::LimitReset),
+            State::Reviewing { round: 2 }
+        );
+        assert_eq!(step(waiting, Event::Retried), State::Reviewing { round: 2 });
+    }
+
+    #[test]
+    fn pause_and_stop_remember_the_step() {
+        let implementing = State::Implementing { round: 2 };
+        let paused = step(implementing.clone(), Event::Pause);
+        assert!(paused.keeps_session());
+        assert_eq!(step(paused.clone(), Event::Retried), implementing);
+        let stopped = step(paused, Event::Stop);
+        assert!(!stopped.keeps_session());
+        assert_eq!(step(stopped, Event::Retried), implementing);
+        assert_eq!(
+            step(step(State::PlanReady, Event::Stop), Event::Retried),
+            State::PlanReady
+        );
+        // a task stopped while stuck goes on where a retry would have
+        let out_of_rounds = stuck(Need::TestsFailing, State::Implementing { round: 3 });
+        assert_eq!(
+            step(step(out_of_rounds, Event::Stop), Event::Retried),
+            State::Implementing { round: 1 }
+        );
+        assert!(transition(&State::Done, Event::Stop, 3).is_err());
+        assert!(transition(&State::PlanReady, Event::Pause, 3).is_err());
     }
 
     #[test]

@@ -9,11 +9,17 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use devagent_engine::checks;
 use devagent_engine::claude::ClaudeCli;
+use devagent_engine::commands;
 use devagent_engine::pipeline::Engine;
+use devagent_engine::process::{Cancel, end_children_with_this_process};
 use devagent_engine::sandbox::{Sandbox, WslSandbox};
 use devagent_engine::state::{Need, State};
-use devagent_engine::store::{self, Store};
+use devagent_engine::store::{self, Request, Store};
 use devagent_engine::task::{Check, Project, Size, Task};
+use devagent_engine::worker::Worker;
+
+/// Tasks worked on at once. Each one uses the same plan limits.
+const PARALLEL: usize = 2;
 
 #[derive(Parser)]
 #[command(version, about = "Agents plan, test, implement and review your tasks")]
@@ -30,6 +36,14 @@ enum Top {
     Project(ProjectCommand),
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Work on every queued task, two at a time, waiting out usage limits
+    Work {
+        /// Keep running when there is nothing to do, and pick up new work
+        #[arg(long)]
+        watch: bool,
+        #[arg(long, default_value_t = PARALLEL as u8, value_parser = clap::value_parser!(u8).range(1..=4))]
+        parallel: u8,
+    },
 }
 
 #[derive(Subcommand)]
@@ -88,9 +102,13 @@ enum TaskCommand {
     Show {
         id: u64,
     },
-    /// Work on a task until it is done or needs you; also retries a stuck one
+    /// Start a task, or try a stuck, paused or stopped one again
+    #[command(visible_aliases = ["resume", "retry"])]
     Run {
         id: u64,
+        /// Passed on to the next agent
+        #[arg(long)]
+        note: Option<String>,
     },
     /// Approve the plan and continue
     Approve {
@@ -100,6 +118,19 @@ enum TaskCommand {
     Changes {
         id: u64,
         comment: String,
+    },
+    /// Answer an agent's question and continue
+    Answer {
+        id: u64,
+        text: String,
+    },
+    /// Interrupt a task, keeping the agent's conversation
+    Pause {
+        id: u64,
+    },
+    /// Stop a task; its work so far is kept
+    Stop {
+        id: u64,
     },
     /// Forget a task and delete its sandbox folder; a finished branch is kept
     Remove {
@@ -142,12 +173,98 @@ fn main() -> Result<()> {
     let store = Store::open(&data.join("devagent.db"))?;
     let sandbox = WslSandbox {
         temp: data.join("temp"),
+        cancel: Cancel::default(),
     };
     match cli.command {
         Top::Doctor => doctor(),
         Top::Project(command) => project(&store, command),
         Top::Task(command) => task(&store, &sandbox, &data, command),
+        Top::Work { watch, parallel } => {
+            if !drive(&store, &data, parallel.into(), watch)? {
+                bail!("Dev Agent is already working in another window");
+            }
+            list(&store)
+        }
     }
+}
+
+/// Runs the engine on one task, on the worker's thread for it.
+fn advance(data: &Path, id: u64, cancel: Cancel) -> Result<()> {
+    let store = Store::open(&data.join("devagent.db"))?;
+    let sandbox = WslSandbox {
+        temp: data.join("temp"),
+        cancel: cancel.clone(),
+    };
+    let agent = ClaudeCli { cancel };
+    let progress = |text: &str| println!("[{id}] {text}");
+    let engine = Engine {
+        store: &store,
+        sandbox: &sandbox,
+        agent: &agent,
+        logs: data.join("logs"),
+        progress: &progress,
+    };
+    engine.advance(id)?;
+    Ok(())
+}
+
+/// Works on everything that is queued, unless another process already does.
+fn drive(store: &Store, data: &Path, parallel: usize, watch: bool) -> Result<bool> {
+    let Some(_lock) = store::try_lock(data)? else {
+        return Ok(false);
+    };
+    end_children_with_this_process()?;
+    Worker {
+        store,
+        parallel,
+        watch,
+        advance: &|id, cancel| advance(data, id, cancel),
+        say: &|text| println!("{text}"),
+    }
+    .run()?;
+    Ok(true)
+}
+
+/// Continues a task that was just queued, and says where it ended up.
+fn follow(store: &Store, data: &Path, id: u64) -> Result<()> {
+    if drive(store, data, PARALLEL, false)? {
+        report(store, &store.task(id)?)
+    } else {
+        println!("Queued. The running worker picks it up.");
+        Ok(())
+    }
+}
+
+fn list(store: &Store) -> Result<()> {
+    for task in store.tasks()? {
+        println!(
+            "{:>4}  {:<40}  {}  [{}]",
+            task.id,
+            task.title,
+            label(store, &task)?,
+            task.project
+        );
+    }
+    Ok(())
+}
+
+fn label(store: &Store, task: &Task) -> Result<String> {
+    let label = task.state.label(task.max_rounds);
+    Ok(match task.state {
+        State::Waiting { until, .. } => format!("{label} until {}", store.clock(until)?),
+        _ => label,
+    })
+}
+
+fn interrupt(store: &Store, data: &Path, id: u64, request: Request) -> Result<()> {
+    // holding the lock while changing the task keeps a worker from starting on it meanwhile
+    let lock = store::try_lock(data)?;
+    if commands::interrupt(store, id, request, lock.is_none())? {
+        println!("The worker is stopping the current step.");
+    } else {
+        println!("{}", label(store, &store.task(id)?)?);
+    }
+    Ok(())
 }
 
 fn doctor() -> Result<()> {
@@ -275,14 +392,6 @@ fn print_project(project: &Project) {
 }
 
 fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) -> Result<()> {
-    let progress = |text: &str| println!("  {text}");
-    let engine = Engine {
-        store,
-        sandbox,
-        agent: &ClaudeCli,
-        logs: data.join("logs"),
-        progress: &progress,
-    };
     match command {
         TaskCommand::Add {
             project,
@@ -293,45 +402,23 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             no_plan_first,
         } => {
             store.project(&project)?;
-            let task = store.add_task(|id| Task {
-                id,
-                project,
-                branch: Task::branch_name(id, &title),
-                title,
-                description,
-                done_when,
-                size: match size {
-                    SizeArg::Small => Size::Small,
-                    SizeArg::Normal => Size::Normal,
-                    SizeArg::Critical => Size::Critical,
-                },
-                plan_first: !no_plan_first,
-                max_rounds: 3,
-                state: State::New,
-                base_commit: None,
-                tests_commit: None,
-                plan: None,
-                feedback: None,
-                review: None,
-                check_report: None,
-                warnings: Vec::new(),
+            let size = match size {
+                SizeArg::Small => Size::Small,
+                SizeArg::Normal => Size::Normal,
+                SizeArg::Critical => Size::Critical,
+            };
+            let task = store.add_task(|id| {
+                let mut task = Task::new(id, project, title, done_when, size);
+                task.description = description;
+                task.plan_first = !no_plan_first;
+                task
             })?;
             println!(
                 "Added task {0}. Start it with: devagent task run {0}",
                 task.id
             );
         }
-        TaskCommand::List => {
-            for task in store.tasks()? {
-                println!(
-                    "{:>4}  {:<40}  {}  [{}]",
-                    task.id,
-                    task.title,
-                    task.state.label(task.max_rounds),
-                    task.project
-                );
-            }
-        }
+        TaskCommand::List => list(store)?,
         TaskCommand::Show { id } => {
             let task = store.task(id)?;
             println!("{}\n", task.title);
@@ -344,21 +431,38 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             }
             report(store, &task)?;
         }
-        TaskCommand::Run { id } => {
-            let _lock = store::lock(data)?;
-            report(store, &engine.run(id)?)?;
+        TaskCommand::Run { id, note } => {
+            // a task that is already queued or running needs no change, only a worker
+            if !store.task(id)?.state.is_running() {
+                let task = store.task(id)?;
+                if task.state == State::PlanReady || task.state == State::Done {
+                    return report(store, &task);
+                }
+                commands::start(store, id, note)?;
+            }
+            follow(store, data, id)?;
         }
         TaskCommand::Approve { id } => {
-            let _lock = store::lock(data)?;
-            report(store, &engine.approve(id)?)?;
+            commands::approve(store, id)?;
+            follow(store, data, id)?;
         }
         TaskCommand::Changes { id, comment } => {
-            let _lock = store::lock(data)?;
-            report(store, &engine.request_changes(id, &comment)?)?;
+            commands::request_changes(store, id, &comment)?;
+            follow(store, data, id)?;
         }
+        TaskCommand::Answer { id, text } => {
+            commands::answer(store, id, &text)?;
+            follow(store, data, id)?;
+        }
+        TaskCommand::Pause { id } => interrupt(store, data, id, Request::Pause)?,
+        TaskCommand::Stop { id } => interrupt(store, data, id, Request::Stop)?,
         TaskCommand::Remove { id } => {
-            let _lock = store::lock(data)?;
+            let lock = store::try_lock(data)?;
             let task = store.task(id)?;
+            ensure!(
+                lock.is_some() || !task.state.is_running(),
+                "the worker is on this task: stop it first with devagent task stop {id}"
+            );
             sandbox.remove(&task.key())?;
             store.delete_task(id)?;
             println!("Removed task {id}.");
@@ -370,7 +474,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
 /// What the user needs to know about where a task is now.
 fn report(store: &Store, task: &Task) -> Result<()> {
     let id = task.id;
-    println!("\n{}", task.state.label(task.max_rounds));
+    println!("\nTask {id}: {}", label(store, task)?);
     match &task.state {
         State::PlanReady => {
             let plan = task.plan.as_ref().context("there is no plan")?;
@@ -409,16 +513,17 @@ fn report(store: &Store, task: &Task) -> Result<()> {
             if let Some(detail) = need.detail() {
                 println!("\n{detail}");
             }
-            if let Need::UsageLimit { resets_at } = need {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)?
-                    .as_secs();
-                println!(
-                    "\nThe limit resets in {} minutes.",
-                    resets_at.saturating_sub(now) / 60
-                );
+            if matches!(need, Need::Question { .. }) {
+                println!("\nAnswer with: devagent task answer {id} \"...\"");
+            } else {
+                println!("\nTry again with: devagent task run {id} [--note \"...\"]");
             }
-            println!("\nTry again with: devagent task run {id}");
+        }
+        State::Paused { .. } | State::Stopped { .. } => {
+            println!("Continue with: devagent task run {id}");
+        }
+        State::Waiting { .. } => {
+            println!("It continues while `devagent work` is running.");
         }
         _ => {}
     }

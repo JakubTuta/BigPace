@@ -19,6 +19,8 @@ pub struct AgentRequest {
     pub schema: Value,
     /// Where the raw event stream is written.
     pub log: PathBuf,
+    /// The session of an interrupted run, to continue it.
+    pub resume: Option<String>,
 }
 
 /// How much of the plan's limits is used, as fractions.
@@ -46,5 +48,7 @@ pub struct AgentReport {
 }
 
 pub trait AgentRunner {
-    fn run(&self, request: &AgentRequest) -> Result<AgentReport>;
+    /// `started` gets the session's id as soon as there is one, so that a run that is cut off
+    /// can be continued.
+    fn run(&self, request: &AgentRequest, started: &mut dyn FnMut(&str)) -> Result<AgentReport>;
 }

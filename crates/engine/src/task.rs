@@ -64,12 +64,50 @@ pub struct Task {
     pub check_report: Option<String>,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
+    /// What the user said after adding the task: answers, retry notes, plan changes. Every
+    /// later agent is told, or it can't know what was decided.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// Usage limits hit in a row, without an agent finishing in between.
+    #[serde(default)]
+    pub limit_hits: u32,
 }
 
 impl Task {
     /// The task's folder name inside the sandbox.
     pub fn key(&self) -> String {
         format!("t-{}", self.id)
+    }
+
+    /// A task that hasn't been started.
+    pub fn new(
+        id: u64,
+        project: String,
+        title: String,
+        done_when: Vec<String>,
+        size: Size,
+    ) -> Self {
+        Task {
+            id,
+            project,
+            branch: Task::branch_name(id, &title),
+            title,
+            description: String::new(),
+            done_when,
+            size,
+            plan_first: true,
+            max_rounds: 3,
+            state: State::New,
+            base_commit: None,
+            tests_commit: None,
+            plan: None,
+            feedback: None,
+            review: None,
+            check_report: None,
+            warnings: Vec::new(),
+            notes: Vec::new(),
+            limit_hits: 0,
+        }
     }
 
     pub fn branch_name(id: u64, title: &str) -> String {

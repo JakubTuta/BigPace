@@ -1,0 +1,247 @@
+//! Keeps tasks moving: runs up to a few at once, waits out usage limits, passes on stop and
+//! pause, and picks up whatever was in progress when the app last ended.
+
+use std::collections::{BTreeMap, HashSet};
+use std::thread::{self, ScopedJoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::Result;
+
+use crate::commands;
+use crate::process::Cancel;
+use crate::state::State;
+use crate::store::Store;
+
+const TICK: Duration = Duration::from_millis(300);
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+pub struct Worker<'a> {
+    pub store: &'a Store,
+    pub parallel: usize,
+    /// Stay running when there is nothing to do.
+    pub watch: bool,
+    /// Works on one task until it needs a person or has to wait. Runs on its own thread; the
+    /// flag ends the task's processes.
+    pub advance: &'a (dyn Fn(u64, Cancel) -> Result<()> + Sync),
+    pub say: &'a dyn Fn(&str),
+}
+
+type Active<'scope> = BTreeMap<u64, (Cancel, ScopedJoinHandle<'scope, Result<()>>)>;
+
+impl Worker<'_> {
+    pub fn run(&self) -> Result<()> {
+        thread::scope(|scope| {
+            let mut active: Active = BTreeMap::new();
+            let outcome = self.keep_running(scope, &mut active);
+            // after an error, don't leave agents running
+            if outcome.is_err() {
+                active.values().for_each(|(cancel, _)| cancel.set());
+            }
+            outcome
+        })
+    }
+
+    fn keep_running<'scope, 'env>(
+        &'env self,
+        scope: &'scope thread::Scope<'scope, 'env>,
+        active: &mut Active<'scope>,
+    ) -> Result<()> {
+        // Tasks whose engine failed outright: starting them again would fail the same way.
+        let mut broken = HashSet::new();
+        let mut announced = 0;
+        loop {
+            let finished: Vec<u64> = active
+                .iter()
+                .filter(|(_, (_, handle))| handle.is_finished())
+                .map(|(&id, _)| id)
+                .collect();
+            for id in finished {
+                let Some((_, handle)) = active.remove(&id) else {
+                    continue;
+                };
+                let failure = match handle.join() {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(error)) => format!("{error:#}"),
+                    Err(_) => "the engine crashed".into(),
+                };
+                (self.say)(&format!("task {id} could not be worked on: {failure}"));
+                broken.insert(id);
+            }
+
+            commands::wake(self.store, now())?;
+            for id in self.store.requested()? {
+                match active.get(&id) {
+                    // the engine reads the request once its processes have ended
+                    Some((cancel, _)) => cancel.set(),
+                    None => commands::apply_request(self.store, id)?,
+                }
+            }
+
+            let tasks = self.store.tasks()?;
+            for task in &tasks {
+                let id = task.id;
+                if active.len() >= self.parallel {
+                    break;
+                }
+                if task.state.is_running() && !active.contains_key(&id) && !broken.contains(&id) {
+                    let cancel = Cancel::default();
+                    let flag = cancel.clone();
+                    let advance = self.advance;
+                    active.insert(id, (cancel, scope.spawn(move || advance(id, flag))));
+                }
+            }
+
+            if active.is_empty() {
+                let next = tasks
+                    .iter()
+                    .filter_map(|task| match task.state {
+                        State::Waiting { until, .. } => Some(until),
+                        _ => None,
+                    })
+                    .min();
+                match next {
+                    Some(until) if until != announced => {
+                        announced = until;
+                        (self.say)(&format!(
+                            "Waiting for the usage limit until {}. Ctrl+C is safe: `devagent work` \
+                             continues later.",
+                            self.store.clock(until)?
+                        ));
+                    }
+                    Some(_) => {}
+                    None if !self.watch => return Ok(()),
+                    None => {}
+                }
+            }
+            thread::sleep(TICK);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use super::*;
+    use crate::store::Request;
+    use crate::task::{Size, Task};
+
+    fn store_with(folder: &Path, states: &[State]) -> Store {
+        let store = Store::open(&folder.join("test.db")).unwrap();
+        for state in states {
+            store
+                .add_task(|id| {
+                    let mut task =
+                        Task::new(id, "p".into(), "t".into(), vec!["x".into()], Size::Small);
+                    task.state = state.clone();
+                    task
+                })
+                .unwrap();
+        }
+        store
+    }
+
+    fn finish(folder: &Path, id: u64) -> Result<()> {
+        let store = Store::open(&folder.join("test.db"))?;
+        store.update_task(id, |task| {
+            task.state = State::Done;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn work(store: &Store, advance: &(dyn Fn(u64, Cancel) -> Result<()> + Sync)) {
+        Worker {
+            store,
+            parallel: 2,
+            watch: false,
+            advance,
+            say: &|_| {},
+        }
+        .run()
+        .unwrap();
+    }
+
+    #[test]
+    fn runs_every_queued_task_two_at_a_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let store = store_with(path, &vec![State::Planning; 5]);
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        work(&store, &|id, _| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(400));
+            running.fetch_sub(1, Ordering::SeqCst);
+            finish(path, id)
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+        assert!(
+            store
+                .tasks()
+                .unwrap()
+                .iter()
+                .all(|t| t.state == State::Done)
+        );
+    }
+
+    #[test]
+    fn a_waiting_task_continues_when_its_time_has_come() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let waiting = State::Waiting {
+            until: now() + 2,
+            resume: Box::new(State::Planning),
+        };
+        let store = store_with(path, &[waiting]);
+        let started = Instant::now();
+        let seen = Mutex::new(Vec::new());
+        work(&store, &|id, _| {
+            seen.lock().unwrap().push(id);
+            finish(path, id)
+        });
+        assert_eq!(*seen.lock().unwrap(), [1]);
+        assert!(started.elapsed() >= Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_stop_request_cancels_the_running_task() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let store = store_with(path, &[State::Planning]);
+        work(&store, &|id, cancel| {
+            let store = Store::open(&path.join("test.db"))?;
+            store.set_request(id, Request::Stop)?;
+            let started = Instant::now();
+            while !cancel.is_set() && started.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert!(cancel.is_set());
+            commands::apply_request(&store, id)
+        });
+        assert!(matches!(
+            store.task(1).unwrap().state,
+            State::Stopped { .. }
+        ));
+    }
+
+    #[test]
+    fn a_task_whose_engine_fails_is_not_started_over_and_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = store_with(folder.path(), &[State::Planning]);
+        let calls = AtomicUsize::new(0);
+        work(&store, &|_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("broken")
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}

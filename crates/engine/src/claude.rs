@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::agent::{AgentEnd, AgentReport, AgentRequest, AgentRunner, Usage};
 use crate::models::Role;
-use crate::process;
+use crate::process::{self, Cancel};
 use crate::sandbox::{task_paths, wsl};
 
 const SETUP_LIMIT: Duration = Duration::from_secs(60);
@@ -39,6 +39,9 @@ pub fn arguments(request: &AgentRequest) -> Vec<String> {
     args.push(format!("{runs}/instructions.md"));
     args.push("--json-schema".into());
     args.push(request.schema.to_string());
+    if let Some(session) = &request.resume {
+        args.extend(["--resume".into(), session.clone()]);
+    }
     if request.role.writes() {
         // Without this the sandbox hides the task's own folders from shell commands.
         let open = json!({"sandbox": {"filesystem": {
@@ -57,6 +60,7 @@ pub struct StreamCheck {
     limit_reset: Option<u64>,
     usage: Option<Usage>,
     end: Option<AgentEnd>,
+    session: Option<String>,
 }
 
 impl StreamCheck {
@@ -67,7 +71,13 @@ impl StreamCheck {
             limit_reset: None,
             usage: None,
             end: None,
+            session: None,
         }
+    }
+
+    /// The session's id, once a start that passed the checks has been seen.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 
     fn block(&mut self, reason: impl Into<String>) -> ControlFlow<()> {
@@ -115,6 +125,7 @@ impl StreamCheck {
         if tools != wanted {
             return self.block(format!("Claude started with the wrong tools: {tools:?}"));
         }
+        self.session = event["session_id"].as_str().map(String::from);
         ControlFlow::Continue(())
     }
 
@@ -173,14 +184,18 @@ impl StreamCheck {
     }
 }
 
-pub struct ClaudeCli;
+#[derive(Default)]
+pub struct ClaudeCli {
+    /// Ends the run when its task is stopped or paused.
+    pub cancel: Cancel,
+}
 
 impl ClaudeCli {
     /// The login must be the claude.ai plan, with no API key anywhere.
     pub fn check_login() -> Result<()> {
         let mut command = wsl("devagent-task");
         command.arg("auth");
-        let (finished, stdout) = process::capture(command, b"", SETUP_LIMIT)?;
+        let (finished, stdout) = process::capture(command, b"", SETUP_LIMIT, &Cancel::default())?;
         let status: Value = serde_json::from_slice(&stdout).with_context(|| {
             format!(
                 "could not read the Claude login: {}",
@@ -197,8 +212,12 @@ impl ClaudeCli {
     fn write_instructions(request: &AgentRequest) -> Result<()> {
         let mut command = wsl("devagent-task");
         command.args(["instructions", &request.task]);
-        let (finished, _) =
-            process::capture(command, request.instructions.as_bytes(), SETUP_LIMIT)?;
+        let (finished, _) = process::capture(
+            command,
+            request.instructions.as_bytes(),
+            SETUP_LIMIT,
+            &Cancel::default(),
+        )?;
         anyhow::ensure!(
             finished.ok(),
             "could not write the agent's instructions: {}",
@@ -209,7 +228,7 @@ impl ClaudeCli {
 }
 
 impl AgentRunner for ClaudeCli {
-    fn run(&self, request: &AgentRequest) -> Result<AgentReport> {
+    fn run(&self, request: &AgentRequest, started: &mut dyn FnMut(&str)) -> Result<AgentReport> {
         Self::check_login()?;
         Self::write_instructions(request)?;
         if let Some(folder) = request.log.parent() {
@@ -222,13 +241,20 @@ impl AgentRunner for ClaudeCli {
             .args(["agent", &request.task])
             .args(arguments(request));
         let mut check = StreamCheck::new(request.role);
+        let mut reported = false;
         let finished = process::run(
             command,
             request.prompt.as_bytes(),
             request.role.time_limit(),
+            &self.cancel,
             |line| {
                 let _ = log.write_all(line);
-                check.line(line)
+                let flow = check.line(line);
+                if let Some(session) = check.session().filter(|_| !reported) {
+                    started(session);
+                    reported = true;
+                }
+                flow
             },
         )?;
         let stopped = if finished.timed_out {
@@ -253,6 +279,7 @@ mod tests {
             instructions: String::new(),
             schema: json!({"type": "object"}),
             log: Default::default(),
+            resume: None,
         }
     }
 
@@ -335,6 +362,20 @@ mod tests {
             report(Role::Planner, &[INIT]).end,
             AgentEnd::Failed(_)
         ));
+    }
+
+    #[test]
+    fn a_resumed_run_names_its_session_and_the_start_gives_it() {
+        let mut resumed = request(Role::Planner);
+        resumed.resume = Some("abc".into());
+        let args = arguments(&resumed);
+        let position = args.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(args[position + 1], "abc");
+
+        let mut check = StreamCheck::new(Role::Planner);
+        let init = INIT.replace("{\"type\"", "{\"session_id\":\"s-1\",\"type\"");
+        let _ = check.line(init.as_bytes());
+        assert_eq!(check.session(), Some("s-1"));
     }
 
     #[test]

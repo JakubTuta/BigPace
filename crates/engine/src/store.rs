@@ -1,11 +1,13 @@
 //! Projects, tasks and their history in SQLite. Records are stored as JSON.
 
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::path::Path;
+use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow};
-use rusqlite::{Connection, OptionalExtension, params};
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::state::Event;
 use crate::task::{Project, Task};
 
 pub struct Store {
@@ -17,17 +19,43 @@ pub struct Entry {
     pub text: String,
 }
 
-/// Held while the engine works, so the command line and the app can't run at the same time.
+/// Held by the one process that runs agents.
 pub struct Lock {
     _file: File,
 }
 
-pub fn lock(folder: &Path) -> Result<Lock> {
+/// The engine lock, or `None` if another process is already working.
+pub fn try_lock(folder: &Path) -> Result<Option<Lock>> {
     std::fs::create_dir_all(folder)?;
     let file = File::create(folder.join("engine.lock"))?;
-    file.try_lock()
-        .map_err(|_| anyhow!("Dev Agent is already working in another window"))?;
-    Ok(Lock { _file: file })
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Lock { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// What a person asked of a task that is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    Stop,
+    Pause,
+}
+
+impl Request {
+    fn name(self) -> &'static str {
+        match self {
+            Request::Stop => "stop",
+            Request::Pause => "pause",
+        }
+    }
+
+    pub fn event(self) -> Event {
+        match self {
+            Request::Stop => Event::Stop,
+            Request::Pause => Event::Pause,
+        }
+    }
 }
 
 impl Store {
@@ -35,7 +63,11 @@ impl Store {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        Self::with(Connection::open(path)?)
+        let db = Connection::open(path)?;
+        // The worker and the commands write to the same file.
+        db.busy_timeout(Duration::from_secs(10))?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        Self::with(db)
     }
 
     fn with(db: Connection) -> Result<Self> {
@@ -47,7 +79,13 @@ impl Store {
              CREATE TABLE IF NOT EXISTS events (
                  task_id INTEGER NOT NULL,
                  at TEXT NOT NULL DEFAULT (datetime('now')),
-                 text TEXT NOT NULL);",
+                 text TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS requests (task_id INTEGER PRIMARY KEY, kind TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS sessions (
+                 task_id INTEGER PRIMARY KEY,
+                 step TEXT NOT NULL,
+                 session TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         Ok(Self { db })
     }
@@ -77,24 +115,49 @@ impl Store {
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
 
+    /// Runs `work` while no other process can write.
+    fn alone<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let transaction = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        let out = work()?;
+        transaction.commit()?;
+        Ok(out)
+    }
+
     /// Stores a new task. `build` gets the id the task will have.
     pub fn add_task(&self, build: impl FnOnce(u64) -> Task) -> Result<Task> {
-        // AUTOINCREMENT remembers removed tasks, so their ids and branch names aren't reused.
-        let last: Option<i64> = self
-            .db
-            .query_row(
-                "SELECT seq FROM sqlite_sequence WHERE name = 'tasks'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let next = last.unwrap_or(0) as u64 + 1;
-        let task = build(next);
-        self.db.execute(
-            "INSERT INTO tasks (id, data) VALUES (?1, ?2)",
-            params![task.id as i64, serde_json::to_string(&task)?],
-        )?;
-        Ok(task)
+        self.alone(|| {
+            // AUTOINCREMENT remembers removed tasks, so their ids and branch names aren't
+            // reused.
+            let last: Option<i64> = self
+                .db
+                .query_row(
+                    "SELECT seq FROM sqlite_sequence WHERE name = 'tasks'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let task = build(last.unwrap_or(0) as u64 + 1);
+            self.db.execute(
+                "INSERT INTO tasks (id, data) VALUES (?1, ?2)",
+                params![task.id as i64, serde_json::to_string(&task)?],
+            )?;
+            Ok(task)
+        })
+    }
+
+    /// Reads, changes and saves a task in one go. For changes made while the task may be
+    /// touched by another process.
+    pub fn update_task(
+        &self,
+        id: u64,
+        change: impl FnOnce(&mut Task) -> Result<()>,
+    ) -> Result<Task> {
+        self.alone(|| {
+            let mut task = self.task(id)?;
+            change(&mut task)?;
+            self.save_task(&task)?;
+            Ok(task)
+        })
     }
 
     pub fn save_task(&self, task: &Task) -> Result<()> {
@@ -123,11 +186,111 @@ impl Store {
     }
 
     pub fn delete_task(&self, id: u64) -> Result<()> {
+        for table in ["events", "requests", "sessions"] {
+            self.db.execute(
+                &format!("DELETE FROM {table} WHERE task_id = ?1"),
+                [id as i64],
+            )?;
+        }
         self.db
             .execute("DELETE FROM tasks WHERE id = ?1", [id as i64])?;
-        self.db
-            .execute("DELETE FROM events WHERE task_id = ?1", [id as i64])?;
         Ok(())
+    }
+
+    pub fn set_request(&self, task: u64, request: Request) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO requests (task_id, kind) VALUES (?1, ?2)",
+            params![task as i64, request.name()],
+        )?;
+        Ok(())
+    }
+
+    pub fn request(&self, task: u64) -> Result<Option<Request>> {
+        let kind: Option<String> = self
+            .db
+            .query_row(
+                "SELECT kind FROM requests WHERE task_id = ?1",
+                [task as i64],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(kind.map(|kind| match kind.as_str() {
+            "pause" => Request::Pause,
+            _ => Request::Stop,
+        }))
+    }
+
+    /// The request for a task, removing it.
+    pub fn take_request(&self, task: u64) -> Result<Option<Request>> {
+        let request = self.request(task)?;
+        if request.is_some() {
+            self.db
+                .execute("DELETE FROM requests WHERE task_id = ?1", [task as i64])?;
+        }
+        Ok(request)
+    }
+
+    /// Tasks that have a request waiting.
+    pub fn requested(&self) -> Result<Vec<u64>> {
+        let mut query = self.db.prepare("SELECT task_id FROM requests")?;
+        let rows = query.query_map([], |row| row.get::<_, i64>(0))?;
+        rows.map(|id| Ok(id? as u64)).collect()
+    }
+
+    /// The session of the agent that was working on `step` of the task, if it was cut off.
+    pub fn session(&self, task: u64, step: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT session FROM sessions WHERE task_id = ?1 AND step = ?2",
+                params![task as i64, step],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_session(&self, task: u64, step: &str, session: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO sessions (task_id, step, session) VALUES (?1, ?2, ?3)",
+            params![task as i64, step, session],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_session(&self, task: u64) -> Result<()> {
+        self.db
+            .execute("DELETE FROM sessions WHERE task_id = ?1", [task as i64])?;
+        Ok(())
+    }
+
+    /// Until when no agent should be started, in Unix seconds. The limit is account-wide.
+    pub fn limit_until(&self) -> Result<u64> {
+        let value: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'limit_until'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    pub fn set_limit_until(&self, until: u64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('limit_until', ?1)",
+            [until.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// A Unix time as local hours and minutes.
+    pub fn clock(&self, unix: u64) -> Result<String> {
+        Ok(self.db.query_row(
+            "SELECT strftime('%H:%M', ?1, 'unixepoch', 'localtime')",
+            [unix as i64],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn log(&self, task: u64, text: &str) -> Result<()> {
@@ -156,31 +319,12 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::State;
     use crate::task::Size;
 
     #[test]
     fn a_removed_tasks_id_is_not_used_again() {
         let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        let task = |id| Task {
-            id,
-            project: "p".into(),
-            title: "t".into(),
-            description: String::new(),
-            done_when: vec![],
-            size: Size::Small,
-            plan_first: true,
-            max_rounds: 3,
-            state: State::New,
-            branch: String::new(),
-            base_commit: None,
-            tests_commit: None,
-            plan: None,
-            feedback: None,
-            review: None,
-            check_report: None,
-            warnings: vec![],
-        };
+        let task = |id| Task::new(id, "p".into(), "t".into(), vec![], Size::Small);
         assert_eq!(store.add_task(task).unwrap().id, 1);
         store.delete_task(1).unwrap();
         assert_eq!(store.add_task(task).unwrap().id, 2);

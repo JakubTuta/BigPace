@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod checks;
 pub mod claude;
+pub mod commands;
 pub mod git;
 pub mod models;
 pub mod pipeline;
@@ -13,3 +14,4 @@ pub mod sandbox;
 pub mod state;
 pub mod store;
 pub mod task;
+pub mod worker;

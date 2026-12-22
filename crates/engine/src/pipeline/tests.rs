@@ -15,7 +15,9 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::agent::{AgentReport, AgentRequest};
+use crate::commands;
 use crate::sandbox::CommandResult;
+use crate::store::Request;
 use crate::task::{Checks, Size};
 
 fn git(folder: &Path, args: &[&str]) -> Result<String> {
@@ -100,10 +102,14 @@ struct FakeAgent {
     root: PathBuf,
     turns: RefCell<VecDeque<Turn>>,
     prompts: RefCell<Vec<String>>,
+    /// The session each run was asked to continue.
+    resumed: RefCell<Vec<Option<String>>>,
+    /// A request a person makes while the next run is going.
+    interrupt: RefCell<Option<(PathBuf, Request)>>,
 }
 
 impl AgentRunner for FakeAgent {
-    fn run(&self, request: &AgentRequest) -> Result<AgentReport> {
+    fn run(&self, request: &AgentRequest, started: &mut dyn FnMut(&str)) -> Result<AgentReport> {
         let turn = self.turns.borrow_mut().pop_front().expect("an extra run");
         assert_eq!(turn.role, request.role);
         for (path, content) in turn.files {
@@ -112,6 +118,12 @@ impl AgentRunner for FakeAgent {
             fs::write(file, content)?;
         }
         self.prompts.borrow_mut().push(request.prompt.clone());
+        self.resumed.borrow_mut().push(request.resume.clone());
+        let number = self.resumed.borrow().len();
+        started(&format!("session-{number}"));
+        if let Some((database, what)) = self.interrupt.borrow_mut().take() {
+            Store::open(&database)?.set_request(1, what)?;
+        }
         Ok(AgentReport {
             end: turn.end,
             usage: None,
@@ -202,30 +214,25 @@ impl Fixture {
             })
             .unwrap();
         let task = store
-            .add_task(|id| Task {
-                id,
-                project: "demo".into(),
-                title: "Say hello".into(),
-                description: String::new(),
-                done_when: vec!["feature.txt says hello".into()],
-                size: Size::Normal,
-                plan_first,
-                max_rounds: 3,
-                state: State::New,
-                branch: Task::branch_name(id, "Say hello"),
-                base_commit: None,
-                tests_commit: None,
-                plan: None,
-                feedback: None,
-                review: None,
-                check_report: None,
-                warnings: vec![],
+            .add_task(|id| {
+                let done_when = vec!["feature.txt says hello".into()];
+                let mut task = Task::new(
+                    id,
+                    "demo".into(),
+                    "Say hello".into(),
+                    done_when,
+                    Size::Normal,
+                );
+                task.plan_first = plan_first;
+                task
             })
             .unwrap();
         let agent = FakeAgent {
             root: root.clone(),
             turns: RefCell::new(turns.into()),
             prompts: RefCell::default(),
+            resumed: RefCell::default(),
+            interrupt: RefCell::default(),
         };
         Self {
             folder,
@@ -246,8 +253,23 @@ impl Fixture {
         }
     }
 
+    /// What `devagent task run` does: queue the task, then work on it.
     fn run(&self) -> Task {
-        self.engine().run(self.task).unwrap()
+        commands::start(&self.store, self.task, None).unwrap();
+        self.advance()
+    }
+
+    fn advance(&self) -> Task {
+        self.engine().advance(self.task).unwrap()
+    }
+
+    fn more(&self, turns: Vec<Turn>) {
+        self.agent.turns.borrow_mut().extend(turns);
+    }
+
+    fn during_next_run(&self, request: Request) {
+        let database = self.folder.path().join("data/test.db");
+        *self.agent.interrupt.borrow_mut() = Some((database, request));
     }
 
     /// Runs git in the user's repository.
@@ -279,7 +301,8 @@ fn a_task_goes_from_plan_to_a_branch_in_the_users_repository() {
         ],
     );
     assert_eq!(fixture.run().state, State::PlanReady);
-    let task = fixture.engine().approve(fixture.task).unwrap();
+    commands::approve(&fixture.store, fixture.task).unwrap();
+    let task = fixture.advance();
     assert_eq!(task.state, State::Done);
     assert!(fixture.all_turns_used());
 
@@ -414,18 +437,157 @@ fn a_disputed_test_goes_back_to_the_tester() {
     assert!(fixture.agent.prompts.borrow()[3].contains("wrong word"));
 }
 
-#[test]
-fn a_usage_limit_waits_and_continues_at_the_same_step() {
-    let limit = ending(Role::Planner, AgentEnd::UsageLimit { resets_at: 7 });
-    let fixture = Fixture::new(false, vec![limit]);
-    assert_eq!(*need(&fixture.run()), Need::UsageLimit { resets_at: 7 });
+fn limit(role: Role) -> Turn {
+    ending(role, AgentEnd::UsageLimit { resets_at: 7 })
+}
 
-    fixture
-        .agent
-        .turns
-        .borrow_mut()
-        .extend([plan("docs"), good_implementer(), reviewer(true)]);
+/// The wait is over, as the worker would find once the reset time had passed.
+fn reset_passes(fixture: &Fixture) -> Task {
+    fixture.store.set_limit_until(0).unwrap();
+    commands::wake(&fixture.store, u64::MAX).unwrap();
+    fixture.advance()
+}
+
+#[test]
+fn a_usage_limit_waits_and_continues_the_same_session() {
+    let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
+    let task = fixture.run();
+    assert!(matches!(task.state, State::Waiting { until, .. } if until > now()));
+
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    assert_eq!(reset_passes(&fixture).state, State::Done);
+    let resumed = fixture.agent.resumed.borrow();
+    assert_eq!(resumed[1].as_deref(), Some("session-1"));
+    assert_eq!(resumed[2], None, "the next step starts fresh");
+    assert!(fixture.agent.prompts.borrow()[1].starts_with("You were interrupted"));
+}
+
+#[test]
+fn a_task_that_keeps_hitting_the_limit_needs_you() {
+    let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
+    fixture.run();
+    for _ in 0..2 {
+        fixture.more(vec![limit(Role::Planner)]);
+        assert!(matches!(
+            reset_passes(&fixture).state,
+            State::Waiting { .. }
+        ));
+    }
+    fixture.more(vec![limit(Role::Planner)]);
+    assert_eq!(*need(&reset_passes(&fixture)), Need::ResumeFailed);
+
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
     assert_eq!(fixture.run().state, State::Done);
+}
+
+#[test]
+fn no_agent_starts_while_the_account_is_at_its_limit() {
+    let fixture = Fixture::new(false, vec![]);
+    fixture.store.set_limit_until(now() + 3600).unwrap();
+    let task = fixture.run();
+    assert!(matches!(task.state, State::Waiting { .. }));
+    assert_eq!(task.limit_hits, 0, "held back, not a failed resume");
+}
+
+#[test]
+fn a_question_waits_for_the_answer_and_continues_with_it() {
+    let asking = Turn {
+        end: AgentEnd::Ok(json!({"summary": "", "question": "Which greeting?"})),
+        ..implementer(vec![])
+    };
+    let fixture = Fixture::new(false, vec![plan("docs"), asking]);
+    assert_eq!(
+        *need(&fixture.run()),
+        Need::Question {
+            text: "Which greeting?".into()
+        }
+    );
+    assert!(commands::start(&fixture.store, fixture.task, None).is_err());
+
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    commands::answer(&fixture.store, fixture.task, "say hello").unwrap();
+    assert_eq!(fixture.advance().state, State::Done);
+    assert_eq!(
+        fixture.agent.resumed.borrow()[2].as_deref(),
+        Some("session-2")
+    );
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(prompts[2].contains("say hello"));
+    assert!(
+        prompts[3].contains("say hello"),
+        "the reviewer hears it too"
+    );
+}
+
+#[test]
+fn pausing_cuts_the_step_short_and_resuming_continues_it() {
+    let fixture = Fixture::new(false, vec![plan("docs"), good_implementer()]);
+    commands::start(&fixture.store, fixture.task, None).unwrap();
+    fixture.during_next_run(Request::Pause);
+    let task = fixture.advance();
+    assert!(
+        matches!(task.state, State::Paused { .. }),
+        "{:?}",
+        task.state
+    );
+    assert!(task.plan.is_none(), "the cut-off step's result is dropped");
+
+    // the planner is asked again, in the same conversation
+    fixture.agent.turns.borrow_mut().push_front(plan("docs"));
+    fixture.more(vec![reviewer(true)]);
+    assert_eq!(fixture.run().state, State::Done);
+    assert_eq!(
+        fixture.agent.resumed.borrow()[1].as_deref(),
+        Some("session-1")
+    );
+}
+
+#[test]
+fn a_stopped_task_starts_its_step_afresh_when_retried() {
+    let fixture = Fixture::new(false, vec![plan("docs")]);
+    commands::start(&fixture.store, fixture.task, None).unwrap();
+    fixture.during_next_run(Request::Stop);
+    assert!(matches!(fixture.advance().state, State::Stopped { .. }));
+
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    assert_eq!(fixture.run().state, State::Done);
+    assert_eq!(fixture.agent.resumed.borrow()[1], None);
+}
+
+#[test]
+fn after_a_crash_the_step_continues_in_its_session() {
+    let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
+    fixture.run();
+    // as if the app had died while the planner was running
+    fixture
+        .store
+        .update_task(fixture.task, |task| {
+            task.state = State::Planning;
+            Ok(())
+        })
+        .unwrap();
+    fixture.store.set_limit_until(0).unwrap();
+
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    assert_eq!(fixture.advance().state, State::Done);
+    assert_eq!(
+        fixture.agent.resumed.borrow()[1].as_deref(),
+        Some("session-1")
+    );
+}
+
+#[test]
+fn a_retry_note_reaches_the_next_agent() {
+    let fixture = Fixture::new(
+        false,
+        vec![ending(Role::Planner, AgentEnd::Failed("oops".into()))],
+    );
+    fixture.run();
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    commands::start(&fixture.store, fixture.task, Some("keep it short".into())).unwrap();
+    assert_eq!(fixture.advance().state, State::Done);
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(prompts[1..].iter().all(|p| p.contains("keep it short")));
 }
 
 #[test]

@@ -18,10 +18,14 @@ use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{Plan, Project, Review, Size, Task};
+use crate::worker::now;
 
 /// Never committed, whatever the project's .gitignore says.
 const ALWAYS_EXCLUDED: &str = "node_modules/\ntarget/\n.venv/\n__pycache__/\n*.pyc\n\
                                .pytest_cache/\n";
+
+/// Automatic continues in a row, after usage limits, before a person is asked.
+const MAX_RESUMES: u32 = 3;
 
 pub struct Engine<'a> {
     pub store: &'a Store,
@@ -32,8 +36,16 @@ pub struct Engine<'a> {
 }
 
 #[derive(Deserialize)]
-struct ImplementerAnswer {
+struct WorkerAnswer {
+    question: Option<String>,
     disputed_test: Option<Dispute>,
+}
+
+impl WorkerAnswer {
+    fn question(&self) -> Option<Event> {
+        let text = self.question.as_deref()?.trim();
+        (!text.is_empty()).then(|| Event::Stuck(Need::Question { text: text.into() }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -49,17 +61,27 @@ enum Answer<T> {
 }
 
 impl Engine<'_> {
-    /// Works on a task until it is done or needs a person. Also how a stuck task is retried.
-    pub fn run(&self, id: u64) -> Result<Task> {
+    /// Runs a task's steps until it is done, needs a person or has to wait. Stop and pause
+    /// requests are acted on between steps; a step they cut short is thrown away.
+    pub fn advance(&self, id: u64) -> Result<Task> {
         let mut task = self.store.task(id)?;
         let project = self.store.project(&task.project)?;
-        match task.state {
-            State::New => self.apply(&mut task, Event::Started)?,
-            State::NeedsYou { .. } => self.apply(&mut task, Event::Retried)?,
-            _ => {}
-        }
-        while task.state.is_running() {
-            let event = self.step(&mut task, &project).unwrap_or_else(|error| {
+        loop {
+            if let Some(request) = self.store.take_request(id)? {
+                if transition(&task.state, request.event(), task.max_rounds).is_ok() {
+                    self.apply(&mut task, request.event())?;
+                }
+                break;
+            }
+            if !task.state.is_running() {
+                break;
+            }
+            let result = self.step(&mut task, &project);
+            if self.store.request(id)?.is_some() {
+                task = self.store.task(id)?;
+                continue;
+            }
+            let event = result.unwrap_or_else(|error| {
                 Event::Stuck(Need::StepFailed {
                     reason: format!("{error:#}"),
                 })
@@ -69,28 +91,15 @@ impl Engine<'_> {
         Ok(task)
     }
 
-    pub fn approve(&self, id: u64) -> Result<Task> {
-        let mut task = self.store.task(id)?;
-        let Some(plan) = &task.plan else {
-            bail!("there is no plan to approve");
-        };
-        let write_tests = plan.task_type.writes_tests_first();
-        self.apply(&mut task, Event::Approved { write_tests })?;
-        self.run(id)
-    }
-
-    pub fn request_changes(&self, id: u64, comment: &str) -> Result<Task> {
-        let mut task = self.store.task(id)?;
-        task.feedback = Some(format!(
-            "The person asked for changes to the plan:\n{comment}"
-        ));
-        self.apply(&mut task, Event::ChangesRequested)?;
-        self.run(id)
-    }
-
     fn apply(&self, task: &mut Task, event: Event) -> Result<()> {
         task.state = transition(&task.state, event, task.max_rounds)?;
-        let label = task.state.label(task.max_rounds);
+        if !task.state.keeps_session() {
+            self.store.clear_session(task.id)?;
+        }
+        let mut label = task.state.label(task.max_rounds);
+        if let State::Waiting { until, .. } = task.state {
+            label = format!("{label} until {}", self.store.clock(until)?);
+        }
         self.store.save_task(task)?;
         self.note(task, &label)
     }
@@ -122,11 +131,16 @@ impl Engine<'_> {
 
     fn ask<T: DeserializeOwned>(
         &self,
-        task: &Task,
+        task: &mut Task,
         role: Role,
         prompt: String,
         last_round: bool,
     ) -> Result<Answer<T>> {
+        // the limit is the account's: one task hitting it holds back the others
+        let until = self.store.limit_until()?;
+        if until > now() {
+            return Ok(Answer::Stop(Event::LimitHit { until }));
+        }
         let base = task
             .base_commit
             .as_deref()
@@ -135,20 +149,35 @@ impl Engine<'_> {
         let project_instructions = self.repo(task).show(base, "CLAUDE.md");
         let model = role.model(task.size, last_round);
         let number = self.store.history(task.id)?.len();
+        let step = format!("{:?}", task.state);
+        let resume = self.store.session(task.id, &step)?;
         let request = AgentRequest {
             task: task.key(),
             role,
             model,
-            prompt,
+            prompt: match &resume {
+                Some(_) => prompts::resume(task),
+                None => prompt,
+            },
             instructions: prompts::instructions(role, project_instructions.as_deref()),
             schema: prompts::schema(role),
             log: self
                 .logs
                 .join(task.key())
                 .join(format!("{number:03}-{}.jsonl", role.name())),
+            resume,
         };
-        self.note(task, &format!("{} started ({model})", role.name()))?;
-        let report = self.agent.run(&request)?;
+        let started = if request.resume.is_some() {
+            "continued"
+        } else {
+            "started"
+        };
+        self.note(task, &format!("{} {started} ({model})", role.name()))?;
+        let mut saved = Ok(());
+        let report = self.agent.run(&request, &mut |session| {
+            saved = self.store.set_session(task.id, &step, session);
+        })?;
+        saved?;
         if let Some(usage) = report.usage {
             let text = format!(
                 "usage: 5-hour {:.0}%, week {:.0}%",
@@ -158,9 +187,20 @@ impl Engine<'_> {
             self.note(task, &text)?;
         }
         Ok(match report.end {
-            AgentEnd::Ok(value) => Answer::Got(parse(role, value)?),
+            AgentEnd::Ok(value) => {
+                task.limit_hits = 0;
+                Answer::Got(parse(role, value)?)
+            }
             AgentEnd::UsageLimit { resets_at } => {
-                Answer::Stop(Event::Stuck(Need::UsageLimit { resets_at }))
+                // a minute's margin, and never a busy loop on a reset time that has passed
+                let until = (resets_at + 60).max(now() + 300);
+                self.store.set_limit_until(until)?;
+                task.limit_hits += 1;
+                Answer::Stop(if task.limit_hits > MAX_RESUMES {
+                    Event::Stuck(Need::ResumeFailed)
+                } else {
+                    Event::LimitHit { until }
+                })
             }
             AgentEnd::Blocked(reason) => Answer::Stop(Event::Stuck(Need::Blocked { reason })),
             AgentEnd::Failed(reason) => Answer::Stop(Event::Stuck(Need::StepFailed { reason })),
@@ -179,6 +219,7 @@ impl Engine<'_> {
         task.feedback = None;
         task.check_report = None;
         task.warnings.clear();
+        self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
 
         if let Some(setup) = &project.checks.setup {
@@ -228,23 +269,31 @@ impl Engine<'_> {
 
     fn write_tests(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let prompt = prompts::worker(task, project);
-        match self.ask::<Value>(task, Role::Tester, prompt, false)? {
-            Answer::Got(_) => {}
+        let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
+            Answer::Got(answer) => answer,
             Answer::Stop(event) => return Ok(event),
+        };
+        if let Some(question) = answer.question() {
+            return Ok(question);
         }
         let repo = self.repo(task);
         let head = repo.head()?;
-        let (tests, others): (Vec<Change>, Vec<Change>) = repo
-            .stage_and_compare(&head)?
-            .into_iter()
-            .partition(|change| protect::is_test_file(&change.path));
-        for change in &others {
-            repo.restore(&head, change)?;
-            self.note(
-                task,
-                &format!("undid the tester's change to {}", change.path),
-            )?;
+        let base = task.base_commit.clone().context("the task has no base")?;
+        for change in repo.stage_and_compare(&head)? {
+            if !protect::is_test_file(&change.path) {
+                repo.restore(&head, &change)?;
+                self.note(
+                    task,
+                    &format!("undid the tester's change to {}", change.path),
+                )?;
+            }
         }
+        // Compared with the base, so tests committed by an interrupted attempt count too.
+        let tests: Vec<Change> = repo
+            .stage_and_compare(&base)?
+            .into_iter()
+            .filter(|change| protect::is_test_file(&change.path))
+            .collect();
         if tests.is_empty() {
             task.feedback = Some("You wrote no test files.".into());
             return Ok(Event::Stuck(Need::NoTestsWritten));
@@ -268,10 +317,13 @@ impl Engine<'_> {
     fn implement(&self, task: &mut Task, project: &Project, round: u32) -> Result<Event> {
         let prompt = prompts::worker(task, project);
         let last = round >= task.max_rounds;
-        let answer: ImplementerAnswer = match self.ask(task, Role::Implementer, prompt, last)? {
+        let answer: WorkerAnswer = match self.ask(task, Role::Implementer, prompt, last)? {
             Answer::Got(answer) => answer,
             Answer::Stop(event) => return Ok(event),
         };
+        if let Some(question) = answer.question() {
+            return Ok(question);
+        }
         let key = task.key();
         let repo = self.repo(task);
         if let Some(dispute) = answer.disputed_test {
