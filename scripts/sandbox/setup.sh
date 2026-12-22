@@ -66,7 +66,8 @@ step "agent user"
 id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$AGENT"
 passwd --lock "$AGENT" >/dev/null
 for group in sudo adm; do gpasswd --delete "$AGENT" "$group" >/dev/null 2>&1 || true; done
-install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/work"
+# work/<task> holds the files an agent sees; git/<task> holds that clone's git folder
+for dir in work git; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 # package caches must exist, or the sandbox cannot grant write access to them
 for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 
@@ -74,9 +75,13 @@ step "configuration"
 install -D -o root -g root -m 644 "$here/managed-settings.json" /etc/claude-code/managed-settings.json
 install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/devagent/srt-checks.json
 install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/devagent/srt-setup.json
+install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/devagent-git
 install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf
 # stop the first-run wizard, which would create a second user with sudo rights
 sed -i '/^command *= *\/usr\/lib\/wsl\/wsl-setup/d' /etc/wsl-distribution.conf
+
+# folders left from a first boot that happened before wsl.conf applied
+for dir in /mnt/[a-z]; do if [ -d "$dir" ] && ! mountpoint -q "$dir"; then rmdir "$dir" 2>/dev/null || true; fi; done
 
 step "done"
 echo "restart the distribution to apply wsl.conf: wsl --terminate devagent"

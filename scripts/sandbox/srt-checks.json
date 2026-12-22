@@ -1,9 +1,22 @@
 {
-  "network": { "allowedDomains": [], "deniedDomains": [] },
+  "network": {
+    "allowedDomains": [],
+    "deniedDomains": []
+  },
   "filesystem": {
-    "denyRead": ["/home/agent/.claude", "/home/agent/.claude.json", "/home/agent/.ssh", "/home/agent/work"],
-    "allowRead": ["."],
-    "allowWrite": [".", "/tmp"],
+    "denyRead": [
+      "/home",
+      "/mnt",
+      "/root"
+    ],
+    "allowRead": [
+      ".",
+      "/home/agent/.cargo"
+    ],
+    "allowWrite": [
+      ".",
+      "/tmp"
+    ],
     "denyWrite": []
   }
 }

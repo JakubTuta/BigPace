@@ -1,16 +1,34 @@
 {
-  "env": { "DISABLE_AUTOUPDATER": "1" },
+  "env": {
+    "DISABLE_AUTOUPDATER": "1"
+  },
+  "includeGitInstructions": false,
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": false,
-    "network": { "allowManagedDomainsOnly": true, "allowedDomains": [] },
-    "filesystem": { "denyRead": ["/home/agent/.claude/projects", "/home/agent/.ssh"] },
+    "network": {
+      "allowManagedDomainsOnly": true,
+      "allowedDomains": []
+    },
+    "filesystem": {
+      "denyRead": [
+        "/home",
+        "/mnt",
+        "/root"
+      ]
+    },
     "credentials": {
       "files": [
-        { "path": "/home/agent/.claude/.credentials.json", "mode": "deny" },
-        { "path": "/home/agent/.claude.json", "mode": "deny" }
+        {
+          "path": "/home/agent/.claude/.credentials.json",
+          "mode": "deny"
+        },
+        {
+          "path": "/home/agent/.claude.json",
+          "mode": "deny"
+        }
       ]
     }
   },

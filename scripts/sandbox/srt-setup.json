@@ -10,9 +10,24 @@
     "deniedDomains": []
   },
   "filesystem": {
-    "denyRead": ["/home/agent/.claude", "/home/agent/.claude.json", "/home/agent/.ssh", "/home/agent/work"],
-    "allowRead": ["."],
-    "allowWrite": [".", "/tmp", "/home/agent/.npm", "/home/agent/.cache", "/home/agent/.cargo"],
+    "denyRead": [
+      "/home",
+      "/mnt",
+      "/root"
+    ],
+    "allowRead": [
+      ".",
+      "/home/agent/.cargo",
+      "/home/agent/.npm",
+      "/home/agent/.cache"
+    ],
+    "allowWrite": [
+      ".",
+      "/tmp",
+      "/home/agent/.npm",
+      "/home/agent/.cache",
+      "/home/agent/.cargo"
+    ],
     "denyWrite": []
   }
 }
