@@ -10,6 +10,8 @@
 #   remove <task>
 set -euo pipefail
 export RUSTUP_HOME=/opt/rust/rustup PATH="$PATH:/opt/rust/cargo/bin"
+# npm would otherwise look for a newer version of itself, where there is no network
+export NO_UPDATE_NOTIFIER=1
 
 sub=${1:?usage: devagent-task <subcommand> ...}
 shift
@@ -22,6 +24,8 @@ name=${1:?missing task name}
 shift
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "devagent-task: bad task name" >&2; exit 64; }
 work=$HOME/work/$name gitdir=$HOME/git/$name runs=$HOME/runs/$name
+# where Claude keeps this task's conversations, which hold the project's code
+sessions=$HOME/.claude/projects/-home-agent-work-$name
 if [[ $sub != create && $sub != remove && ! -d $work ]]; then
   echo "devagent-task: no such task: $name" >&2
   exit 66
@@ -30,7 +34,7 @@ fi
 case $sub in
   create)
     branch=${1:?} base=${2:?}
-    rm -rf "$work" "$gitdir" "$runs"
+    rm -rf "$work" "$gitdir" "$runs" "$sessions"
     mkdir -p "$work" "$runs"
     git init -q --separate-git-dir="$gitdir" "$work"
     cat >"$gitdir/incoming.bundle"
@@ -58,7 +62,7 @@ case $sub in
     exec srt --settings "/etc/devagent/srt-$profile.json" -c "$command" </dev/null 2>&1
     ;;
   remove)
-    rm -rf "$work" "$gitdir" "$runs"
+    rm -rf "$work" "$gitdir" "$runs" "$sessions"
     ;;
   *)
     echo "devagent-task: unknown subcommand: $sub" >&2

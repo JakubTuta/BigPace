@@ -12,6 +12,11 @@ main() {
   cleanup() { rm -rf "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
   result() { if [ "$1" = "$2" ]; then echo "  pass  $3"; else echo "  FAIL  $3 (expected $1, got $2)"; failed=1; fi; }
 
+  if [ ! -f "$checks" ]; then
+    echo "Run this inside the sandbox, not on Windows: see the commands at the top of the script." >&2
+    return 2
+  fi
+
   cleanup
   mkdir -p "$task" "$other" "$HOME/.ssh" "$HOME/.claude"
   echo mine > "$task/own.txt"; echo theirs > "$other/verify-canary-task"
