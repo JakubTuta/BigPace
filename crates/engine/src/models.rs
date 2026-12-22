@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use serde::Serialize;
+
 use crate::task::Size;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,33 @@ impl Role {
         };
         if opus { "opus" } else { "sonnet" }
     }
+}
+
+/// Who gets which model, as Settings shows it.
+#[derive(Debug, Serialize)]
+pub struct ModelRow {
+    pub role: &'static str,
+    pub small: &'static str,
+    pub normal: &'static str,
+    pub critical: &'static str,
+}
+
+pub fn table() -> Vec<ModelRow> {
+    [
+        ("Planner", Role::Planner, false),
+        ("Tester", Role::Tester, false),
+        ("Implementer", Role::Implementer, false),
+        ("Implementer, last round", Role::Implementer, true),
+        ("Reviewer", Role::Reviewer, false),
+    ]
+    .into_iter()
+    .map(|(role, who, last_round)| ModelRow {
+        role,
+        small: who.model(Size::Small, last_round),
+        normal: who.model(Size::Normal, last_round),
+        critical: who.model(Size::Critical, last_round),
+    })
+    .collect()
 }
 
 #[cfg(test)]

@@ -76,7 +76,7 @@ ui/                 (M5) React + TypeScript, from dev-agent-design/
 | Ending `wsl.exe` ends the run | It hangs up the Linux side, so Claude and its commands stop ([sandbox.md](sandbox.md)). A Windows job object does the same if the app dies |
 | One worker, holding a lock | Two processes can't run the same task. Other windows queue work through the database ([0007](decisions/0007-worker-and-commands.md)) |
 
-**Data.** `settings.json`, `bigpace.db` and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows. Task repositories, one per task, live inside the sandbox.
+**Data.** `bigpace.db` (projects, tasks and settings) and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows. Task repositories, one per task, live inside the sandbox.
 
 **Checks** (setup, build, lint, types, tests) are found from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project. Reading CI workflow files first is planned, not built.
 

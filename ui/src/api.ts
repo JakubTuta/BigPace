@@ -76,6 +76,8 @@ export interface ProjectOptions {
   name: string;
   finishes: { value: Finish; label: string; unavailable: string | null }[];
   finish: Finish;
+  plan_first: boolean;
+  max_rounds: number;
 }
 
 export interface NewTask {
@@ -126,8 +128,17 @@ export interface Project {
   detected: Checks;
   source: string | null;
   finishes: ProjectOptions['finishes'];
-  finish: Finish;
+  overrides: Overrides;
+  /** What the app's settings give a project that chooses nothing itself. */
+  app: Pick<ProjectOptions, 'finish' | 'plan_first' | 'max_rounds'>;
   missing: boolean;
+}
+
+/** A project's own choices. Null follows the app's settings. */
+export interface Overrides {
+  finish: Finish | null;
+  plan_first: boolean | null;
+  max_rounds: number | null;
 }
 
 export interface Found {
@@ -164,8 +175,8 @@ export function changeChecks(name: string, checks: Checks): Promise<void> {
   return invoke('change_checks', { name, checks });
 }
 
-export function changeFinish(name: string, finish: Finish): Promise<void> {
-  return invoke('change_finish', { name, finish });
+export function changeOverrides(name: string, overrides: Overrides): Promise<void> {
+  return invoke('change_overrides', { name, overrides });
 }
 
 export function tryCommand(

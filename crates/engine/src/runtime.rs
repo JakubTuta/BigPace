@@ -13,9 +13,6 @@ use crate::sandbox::WslSandbox;
 use crate::store::{self, Store};
 use crate::worker::Worker;
 
-/// Tasks worked on at once. Each one uses the same plan limits.
-pub const PARALLEL: usize = 2;
-
 /// Shows a line about a task.
 pub type Progress = dyn Fn(u64, &str) + Sync;
 
@@ -45,7 +42,7 @@ fn with_engine<T>(
 /// Works on everything that is queued, unless another process already does: then `false`.
 pub fn drive(
     data: &Path,
-    parallel: usize,
+    parallel: Option<usize>,
     watch: bool,
     say: &dyn Fn(&str),
     progress: &Progress,

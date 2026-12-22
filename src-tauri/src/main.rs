@@ -19,7 +19,7 @@ use bigpace_engine::newtask::{self, NewTask, ProjectOptions};
 use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
-use bigpace_engine::runtime::{self, PARALLEL};
+use bigpace_engine::runtime;
 use bigpace_engine::store::{self, Store};
 use bigpace_engine::worker::now;
 use serde::Serialize;
@@ -151,7 +151,7 @@ fn work() {
     thread::spawn(|| {
         loop {
             let worked = store::data_folder()
-                .and_then(|data| runtime::drive(&data, PARALLEL, true, &|_| {}, &|_, _| {}));
+                .and_then(|data| runtime::drive(&data, None, true, &|_| {}, &|_, _| {}));
             if let Err(error) = worked {
                 eprintln!("{error:#}");
             }
@@ -203,7 +203,7 @@ fn main() {
             project_page::choose_project_folder,
             project_page::add_project,
             project_page::change_checks,
-            project_page::change_finish,
+            project_page::change_overrides,
             project_page::try_command
         ])
         .run(tauri::generate_context!())

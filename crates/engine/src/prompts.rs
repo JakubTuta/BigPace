@@ -19,10 +19,9 @@ pub fn instructions(role: Role, project_instructions: Option<&str>) -> String {
         Role::Planner => {
             "You plan one change to the code in this folder. You can only read. Read what you \
              need, then answer with a short, concrete plan. Choose task_type honestly: new \
-             behaviour is a feature, a correction is a bugfix. List in risky_areas anything that \
-             touches authentication or permissions, payments, database migrations, secrets or \
-             configuration, CI or deployment files, or deletes data: only what this change really \
-             touches, and nothing if it touches none. The implementer can't write tests. For a \
+             behaviour is a feature, a correction is a bugfix. List in risky_areas each of the \
+             risky areas named after the task that this change really touches, and nothing if it \
+             touches none. The implementer can't write tests. For a \
              refactor, docs, style or dependencies task that needs new tests, set add_tests. Ask \
              questions only if the task can't be done without the answer."
         }
@@ -129,10 +128,16 @@ pub fn resume(task: &Task) -> String {
     )
 }
 
-pub fn planner(task: &Task, project: &Project) -> String {
+pub fn planner(task: &Task, project: &Project, risky_areas: &[String]) -> String {
     let previous = task.plan.as_ref().map(plan_text).unwrap_or_default();
+    let areas: String = risky_areas.iter().map(|a| format!("- {a}\n")).collect();
+    let areas = if areas.is_empty() {
+        areas
+    } else {
+        format!("\nRisky areas:\n{areas}")
+    };
     format!(
-        "{}{}{previous}{}",
+        "{}{areas}{}{previous}{}",
         task_text(task),
         checks_text(project),
         feedback_text(task)
@@ -230,5 +235,32 @@ pub fn schema(role: Role) -> Value {
             }),
             json!(["summary", "done_when", "findings"]),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::{Checks, Size};
+
+    #[test]
+    fn the_planner_is_told_the_risky_areas() {
+        let task = Task::new(1, "p".into(), "t".into(), vec!["d".into()], Size::Normal);
+        let project = Project {
+            name: "p".into(),
+            repo: "p".into(),
+            base: "main".into(),
+            checks: Checks::default(),
+            author_name: "a".into(),
+            author_email: "a@b".into(),
+            github: None,
+            finish: None,
+            plan_first: None,
+            max_rounds: None,
+            dev_branch: None,
+        };
+        let told = planner(&task, &project, &["Payments".into()]);
+        assert!(told.contains("Risky areas:\n- Payments\n"));
+        assert!(!planner(&task, &project, &[]).contains("Risky areas"));
     }
 }

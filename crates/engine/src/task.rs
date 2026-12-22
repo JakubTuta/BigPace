@@ -63,9 +63,14 @@ pub struct Project {
     /// "owner/name", if the repository's origin is on GitHub.
     #[serde(default)]
     pub github: Option<String>,
-    /// What new tasks do when they're done.
+    /// What new tasks do when they're done, and the two below: the project's own choice, or
+    /// none to follow the app's settings.
     #[serde(default)]
-    pub finish: Finish,
+    pub finish: Option<Finish>,
+    #[serde(default)]
+    pub plan_first: Option<bool>,
+    #[serde(default)]
+    pub max_rounds: Option<u32>,
     #[serde(default)]
     pub dev_branch: Option<String>,
 }

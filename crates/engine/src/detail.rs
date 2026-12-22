@@ -738,7 +738,7 @@ fn used(part: &Value, task: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::{Checks, Finish, Size};
+    use crate::task::{Checks, Size};
     use crate::worker::now;
 
     fn task(state: State) -> Task {
@@ -801,7 +801,9 @@ mod tests {
                 author_name: "a".into(),
                 author_email: "a@b".into(),
                 github: None,
-                finish: Finish::KeepBranch,
+                finish: None,
+                plan_first: None,
+                max_rounds: None,
                 dev_branch: None,
             })
             .unwrap();

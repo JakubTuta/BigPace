@@ -328,7 +328,9 @@ impl Fixture {
                 author_name: "Me".into(),
                 author_email: "me@example.com".into(),
                 github: None,
-                finish: Finish::KeepBranch,
+                finish: None,
+                plan_first: None,
+                max_rounds: None,
                 dev_branch: None,
             })
             .unwrap();

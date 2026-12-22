@@ -27,7 +27,8 @@ pub fn now() -> u64 {
 
 pub struct Worker<'a> {
     pub store: &'a Store,
-    pub parallel: usize,
+    /// How many tasks at once; none for what the settings say, as they change.
+    pub parallel: Option<usize>,
     /// Stay running when there is nothing to do.
     pub watch: bool,
     /// Works on one task until it needs a person or has to wait. Runs on its own thread; the
@@ -123,10 +124,14 @@ impl Worker<'_> {
                 }
             }
 
+            let limit = match self.parallel {
+                Some(limit) => limit,
+                None => self.store.settings()?.parallel,
+            };
             let tasks = self.store.tasks()?;
             for task in &tasks {
                 let id = task.id;
-                if active.len() >= self.parallel {
+                if active.len() >= limit {
                     break;
                 }
                 if task.state.is_running() && !active.contains_key(&id) && !broken.contains(&id) {
@@ -137,7 +142,7 @@ impl Worker<'_> {
                 }
             }
 
-            let now_busy: Vec<u64> = if active.len() >= self.parallel {
+            let now_busy: Vec<u64> = if active.len() >= limit {
                 active.keys().copied().collect()
             } else {
                 Vec::new()
@@ -222,7 +227,7 @@ mod tests {
     fn work(store: &Store, advance: &(dyn Fn(u64, Cancel) -> Result<()> + Sync)) {
         Worker {
             store,
-            parallel: 2,
+            parallel: Some(2),
             watch: false,
             advance,
             follow: &|_| Ok(()),

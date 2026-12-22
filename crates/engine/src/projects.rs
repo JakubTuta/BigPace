@@ -12,6 +12,7 @@ use crate::github;
 use crate::newtask::{self, FinishOption};
 use crate::process::{self, Cancel, capture};
 use crate::sandbox::{Profile, Sandbox};
+use crate::settings::{self, Defaults, MOST_ROUNDS};
 use crate::store::Store;
 use crate::task::{Check, Checks, Finish, Project};
 use crate::tools;
@@ -94,7 +95,7 @@ pub struct NewProject {
     pub name: String,
     pub base: String,
     pub checks: Checks,
-    /// None for a pull request on GitHub, and the branch elsewhere.
+    /// None to follow the app's settings.
     pub finish: Option<Finish>,
     /// None for `dev/<login>`.
     pub dev_branch: Option<String>,
@@ -137,13 +138,8 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
     let checks = cleaned(new.checks)?;
 
     let github = github_of(&repo);
-    let finish = new.finish.unwrap_or(if github.is_some() {
-        Finish::PullRequest
-    } else {
-        Finish::KeepBranch
-    });
     ensure!(
-        github.is_some() || !finish.opens_pr(),
+        github.is_some() || !new.finish.is_some_and(Finish::opens_pr),
         "pull requests need an origin on GitHub"
     );
     let dev_branch = match (&github, new.dev_branch) {
@@ -169,7 +165,9 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         base,
         checks,
         github,
-        finish,
+        finish: new.finish,
+        plan_first: None,
+        max_rounds: None,
         dev_branch,
         repo,
     })
@@ -207,26 +205,43 @@ pub struct ProjectView {
     pub detected: Checks,
     pub source: Option<&'static str>,
     pub finishes: Vec<FinishOption>,
-    pub finish: Finish,
+    /// The project's own choices.
+    pub overrides: Overrides,
+    /// What it would get from the app's settings instead.
+    pub app: Defaults,
     /// The folder isn't where it was.
     pub missing: bool,
 }
 
 pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
+    let settings = store.settings()?;
     Ok(store
         .projects()?
         .into_iter()
-        .map(|project| ProjectView {
-            detected: checks::detect(&project.repo),
-            source: checks::source(&project.repo),
-            finishes: newtask::choices(&project),
-            missing: !project.repo.is_dir(),
-            name: project.name,
-            repo: project.repo,
-            base: project.base,
-            github: project.github,
-            checks: project.checks,
-            finish: project.finish,
+        .map(|project| {
+            let following = Project {
+                finish: None,
+                plan_first: None,
+                max_rounds: None,
+                ..project.clone()
+            };
+            ProjectView {
+                detected: checks::detect(&project.repo),
+                source: checks::source(&project.repo),
+                finishes: newtask::choices(&project),
+                missing: !project.repo.is_dir(),
+                app: settings::defaults(&following, &settings),
+                overrides: Overrides {
+                    finish: project.finish,
+                    plan_first: project.plan_first,
+                    max_rounds: project.max_rounds,
+                },
+                name: project.name,
+                repo: project.repo,
+                base: project.base,
+                github: project.github,
+                checks: project.checks,
+            }
         })
         .collect())
 }
@@ -238,17 +253,33 @@ pub fn change_checks(store: &Store, name: &str, checks: Checks) -> Result<()> {
     store.save_project(&project)
 }
 
-/// Changes what new tasks do when they're done.
-pub fn change_finish(store: &Store, name: &str, finish: Finish) -> Result<()> {
+/// What a project chooses for itself. None follows the app's settings.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Overrides {
+    pub finish: Option<Finish>,
+    pub plan_first: Option<bool>,
+    pub max_rounds: Option<u32>,
+}
+
+/// Changes what new tasks in the project start with.
+pub fn change_overrides(store: &Store, name: &str, overrides: Overrides) -> Result<()> {
     let mut project = store.project(name)?;
     if let Some(why) = newtask::choices(&project)
         .into_iter()
-        .find(|choice| choice.value == finish)
+        .find(|choice| Some(choice.value) == overrides.finish)
         .and_then(|choice| choice.unavailable)
     {
         anyhow::bail!("that can't be chosen: {why}");
     }
-    project.finish = finish;
+    ensure!(
+        overrides
+            .max_rounds
+            .is_none_or(|rounds| (1..=MOST_ROUNDS).contains(&rounds)),
+        "a task has 1 to {MOST_ROUNDS} rounds"
+    );
+    project.finish = overrides.finish;
+    project.plan_first = overrides.plan_first;
+    project.max_rounds = overrides.max_rounds;
     store.save_project(&project)
 }
 
@@ -367,7 +398,7 @@ mod tests {
 
         let store = Store::open(&folder.path().join("test.db")).unwrap();
         let project = build(new(found), &no_login).unwrap();
-        assert_eq!(project.finish, Finish::KeepBranch);
+        assert_eq!(project.finish, None);
         add(&store, &project).unwrap();
         let mut again = project.clone();
         assert!(add(&store, &again).is_err());
@@ -391,7 +422,11 @@ mod tests {
         assert_eq!((saved.setup, saved.test.as_str()), (None, "npm run unit"));
         checks.test.clear();
         assert!(change_checks(&store, "thing", checks).is_err());
-        assert!(change_finish(&store, "thing", Finish::PullRequest).is_err());
+        let pull_request = Overrides {
+            finish: Some(Finish::PullRequest),
+            ..Overrides::default()
+        };
+        assert!(change_overrides(&store, "thing", pull_request).is_err());
     }
 
     #[test]

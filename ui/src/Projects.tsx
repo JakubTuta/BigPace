@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   addProject,
   changeChecks,
-  changeFinish,
+  changeOverrides,
   chooseProjectFolder,
   readAutoMergeRefusal,
   readProjects,
@@ -11,11 +11,20 @@ import {
   type Checks,
   type Finish,
   type Found,
+  type Overrides,
   type Overview,
   type Project,
 } from './api';
 import { Icon } from './Icon';
 import { moveFocus } from './TaskList';
+
+/** The app's "When it's done", as the "App default" choice words it. */
+const appFinish: Record<Finish, string> = {
+  pull_request: 'open a PR',
+  auto_merge: 'merge when checks pass',
+  dev_branch: 'integration branch',
+  keep_branch: 'keep the branch',
+};
 
 /** The commands as the engine would keep them, to tell whether anything changed. */
 function tidy(checks: Checks): string {
@@ -292,11 +301,12 @@ interface PanelProps {
   onRun: (slot: string, command: string) => void;
   onConfirm: () => Promise<void>;
   onUndo: () => void;
-  onFinish: (finish: Finish) => Promise<void>;
+  onOverrides: (overrides: Overrides) => Promise<void>;
 }
 
 function ProjectPanel(props: PanelProps) {
-  const { project, draft, runs, trying, onDraft, onRun, onConfirm, onUndo, onFinish } = props;
+  const { project, draft, runs, trying, onDraft, onRun, onConfirm, onUndo, onOverrides } =
+    props;
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const changed = tidy(draft) !== tidy(project.checks);
@@ -318,6 +328,8 @@ function ProjectPanel(props: PanelProps) {
     setError(null);
     action.catch((reason) => setError(String(reason)));
   };
+  const override = (part: Partial<Overrides>) =>
+    attempt(onOverrides({ ...project.overrides, ...part }));
 
   return (
     <main className="panel project">
@@ -395,25 +407,62 @@ function ProjectPanel(props: PanelProps) {
       </section>
 
       <section className="commands">
-        <h2>Only for this project</h2>
-        <div className="field finish-field">
-          <label htmlFor="project-finish">When a task is done</label>
-          <select
-            id="project-finish"
-            value={project.finish}
-            onChange={(event) => attempt(onFinish(event.target.value as Finish))}
-          >
-            {project.finishes.map((finish) => {
-              const why =
-                finish.unavailable ?? (finish.value === 'auto_merge' ? refusal : null);
-              return (
-                <option key={finish.value} value={finish.value} disabled={why !== null}>
-                  {why ? `${finish.label} (${why})` : finish.label}
+        <div>
+          <h2>Only for this project</h2>
+          <p>"App default" follows Settings.</p>
+        </div>
+        <div className="overrides">
+          <div className="field">
+            <label htmlFor="project-plan">Plan first</label>
+            <select
+              id="project-plan"
+              value={String(project.overrides.plan_first)}
+              onChange={(event) =>
+                override({ plan_first: JSON.parse(event.target.value) as boolean | null })
+              }
+            >
+              <option value="null">App default ({project.app.plan_first ? 'on' : 'off'})</option>
+              <option value="true">On</option>
+              <option value="false">Off</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="project-rounds">Fix rounds</label>
+            <select
+              id="project-rounds"
+              value={String(project.overrides.max_rounds)}
+              onChange={(event) =>
+                override({ max_rounds: JSON.parse(event.target.value) as number | null })
+              }
+            >
+              <option value="null">App default ({project.app.max_rounds})</option>
+              {[1, 2, 3, 4, 5].map((count) => (
+                <option key={count} value={count}>
+                  {count}
                 </option>
-              );
-            })}
-          </select>
-          <p className="hint">For new tasks. Each task can still choose its own.</p>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="project-finish">When a task is done</label>
+            <select
+              id="project-finish"
+              value={project.overrides.finish ?? ''}
+              onChange={(event) =>
+                override({ finish: (event.target.value || null) as Finish | null })
+              }
+            >
+              <option value="">App default ({appFinish[project.app.finish]})</option>
+              {project.finishes.map((finish) => {
+                const why = finish.unavailable ?? (finish.value === 'auto_merge' ? refusal : null);
+                return (
+                  <option key={finish.value} value={finish.value} disabled={why !== null}>
+                    {why ? `${finish.label} (${why})` : finish.label}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
         </div>
       </section>
     </main>
@@ -541,8 +590,8 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
             forget(open.name);
             onToast('Commands confirmed');
           }}
-          onFinish={async (finish) => {
-            await changeFinish(open.name, finish);
+          onOverrides={async (overrides) => {
+            await changeOverrides(open.name, overrides);
             await reload();
           }}
         />

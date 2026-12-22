@@ -5,10 +5,10 @@ use std::sync::Mutex;
 use anyhow::{Result, anyhow};
 use bigpace_engine::github;
 use bigpace_engine::process::Cancel;
-use bigpace_engine::projects::{self, Found, NewProject, ProjectView, Trial, Tried};
+use bigpace_engine::projects::{self, Found, NewProject, Overrides, ProjectView, Trial, Tried};
 use bigpace_engine::sandbox::WslSandbox;
 use bigpace_engine::store;
-use bigpace_engine::task::{Checks, Finish};
+use bigpace_engine::task::Checks;
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -51,8 +51,8 @@ pub fn change_checks(name: String, checks: Checks) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn change_finish(name: String, finish: Finish) -> Result<(), String> {
-    said(open_store().and_then(|store| projects::change_finish(&store, &name, finish)))
+pub fn change_overrides(name: String, overrides: Overrides) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_overrides(&store, &name, overrides)))
 }
 
 /// "Run once". One at a time: they share a folder in the sandbox.

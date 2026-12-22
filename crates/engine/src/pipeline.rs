@@ -291,7 +291,7 @@ impl Engine<'_> {
     }
 
     fn plan(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        let prompt = prompts::planner(task, project);
+        let prompt = prompts::planner(task, project, &self.store.settings()?.risky_areas);
         let plan: Plan = match self.ask(task, Role::Planner, prompt, false)? {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),

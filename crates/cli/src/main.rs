@@ -13,8 +13,9 @@ use bigpace_engine::github::{self, Gh};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
-use bigpace_engine::runtime::{self, PARALLEL};
+use bigpace_engine::runtime;
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
+use bigpace_engine::settings::{self, Settings};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
@@ -43,13 +44,14 @@ enum Top {
     },
     /// What the agent runs took: rounds, time, tokens and plan usage
     Stats,
-    /// Work on every queued task, two at a time, waiting out usage limits
+    /// Work on every queued task, waiting out usage limits
     Work {
         /// Keep running when there is nothing to do, and pick up new work
         #[arg(long)]
         watch: bool,
-        #[arg(long, default_value_t = PARALLEL as u8, value_parser = clap::value_parser!(u8).range(1..=4))]
-        parallel: u8,
+        /// Tasks at once; the app's setting (2 unless changed) if not given
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
+        parallel: Option<u8>,
     },
 }
 
@@ -196,7 +198,7 @@ fn main() -> Result<()> {
         Top::Inbox { project } => inbox(&store, project),
         Top::Stats => stats_report(&store),
         Top::Work { watch, parallel } => {
-            if !drive(&data, parallel.into(), watch)? {
+            if !drive(&data, parallel.map(Into::into), watch)? {
                 bail!("Big Pace is already working in another window");
             }
             list(&store)
@@ -205,7 +207,7 @@ fn main() -> Result<()> {
 }
 
 /// Works on everything that is queued, unless another process already does.
-fn drive(data: &Path, parallel: usize, watch: bool) -> Result<bool> {
+fn drive(data: &Path, parallel: Option<usize>, watch: bool) -> Result<bool> {
     let say = |text: &str| println!("{text}");
     let progress = |id: u64, text: &str| println!("[{id}] {text}");
     runtime::drive(data, parallel, watch, &say, &progress)
@@ -213,7 +215,7 @@ fn drive(data: &Path, parallel: usize, watch: bool) -> Result<bool> {
 
 /// Continues a task that was just queued, and says where it ended up.
 fn follow(store: &Store, data: &Path, id: u64) -> Result<()> {
-    if drive(data, PARALLEL, false)? {
+    if drive(data, None, false)? {
         report(store, &store.task(id)?)
     } else {
         println!("Queued. The running worker picks it up.");
@@ -405,7 +407,7 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                 },
                 &github::login,
             )?;
-            print_project(&project);
+            print_project(&project, &store.settings()?);
             println!(
                 "These commands run inside the sandbox. Commits are authored as {} <{}>.",
                 project.author_name, project.author_email
@@ -417,8 +419,9 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
             println!("Added {}.", project.name);
         }
         ProjectCommand::List => {
+            let settings = store.settings()?;
             for project in store.projects()? {
-                print_project(&project);
+                print_project(&project, &settings);
             }
         }
     }
@@ -433,7 +436,7 @@ fn confirmed(question: &str) -> Result<bool> {
     Ok(answer.trim().eq_ignore_ascii_case("y"))
 }
 
-fn print_project(project: &Project) {
+fn print_project(project: &Project, app: &Settings) {
     println!(
         "{} ({}, from {})",
         project.name,
@@ -454,7 +457,7 @@ fn print_project(project: &Project) {
     if let Some(github) = &project.github {
         println!("  GitHub: {github}");
     }
-    let finish = match project.finish {
+    let finish = match settings::defaults(project, app).finish {
         Finish::PullRequest => "open a pull request, you merge".to_string(),
         Finish::AutoMerge => "merge when the required checks pass".to_string(),
         Finish::DevBranch => format!(
@@ -479,7 +482,8 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             no_plan_first,
         } => {
             let settings = store.project(&project)?;
-            let finish = when_done.map(Finish::from).unwrap_or(settings.finish);
+            let defaults = settings::defaults(&settings, &store.settings()?);
+            let finish = when_done.map(Finish::from).unwrap_or(defaults.finish);
             ensure!(
                 settings.github.is_some() || !finish.opens_pr(),
                 "pull requests need an origin on GitHub: add the project again once it has one"
@@ -511,7 +515,8 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             };
             let task = store.add_task(|id| {
                 let mut task = Task::new(id, project, title, done_when, size);
-                task.plan_first = !no_plan_first;
+                task.plan_first = !no_plan_first && defaults.plan_first;
+                task.max_rounds = defaults.max_rounds;
                 task.finish = finish;
                 match issue {
                     Some(issue) => {

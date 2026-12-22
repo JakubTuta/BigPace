@@ -5,18 +5,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands;
 use crate::github::Forge;
+use crate::settings::{self, MOST_ROUNDS};
 use crate::store::Store;
 use crate::task::{Finish, Project, Size, Task};
-
-/// The most fix rounds the form offers.
-const MOST_ROUNDS: u32 = 5;
 
 #[derive(Debug, Serialize)]
 pub struct ProjectOptions {
     pub name: String,
     /// The "When it's done" choices, in the order shown.
     pub finishes: Vec<FinishOption>,
+    /// What the form starts from.
     pub finish: Finish,
+    pub plan_first: bool,
+    pub max_rounds: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,13 +59,19 @@ pub(crate) fn choices(project: &Project) -> Vec<FinishOption> {
 
 /// Every project, without asking GitHub anything.
 pub fn options(store: &Store) -> Result<Vec<ProjectOptions>> {
+    let settings = store.settings()?;
     Ok(store
         .projects()?
         .into_iter()
-        .map(|project| ProjectOptions {
-            finishes: choices(&project),
-            finish: project.finish,
-            name: project.name,
+        .map(|project| {
+            let defaults = settings::defaults(&project, &settings);
+            ProjectOptions {
+                finishes: choices(&project),
+                finish: defaults.finish,
+                plan_first: defaults.plan_first,
+                max_rounds: defaults.max_rounds,
+                name: project.name,
+            }
         })
         .collect())
 }
@@ -155,7 +162,9 @@ mod tests {
                 author_name: "a".into(),
                 author_email: "a@b".into(),
                 github: None,
-                finish: Finish::KeepBranch,
+                finish: None,
+                plan_first: None,
+                max_rounds: None,
                 dev_branch: None,
             })
             .unwrap();

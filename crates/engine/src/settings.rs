@@ -1,0 +1,168 @@
+//! The app's own settings, and what a new task gets when nobody chose for it: the project's
+//! choice, or else the app's.
+
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::newtask;
+use crate::task::{Finish, Project};
+
+pub const MOST_ROUNDS: u32 = 5;
+/// Tasks share one plan's limits, so more than a few at once only fills the window sooner.
+pub const MOST_PARALLEL: usize = 4;
+/// An area is a few words for the planner, not a document.
+const LONGEST_AREA: usize = 80;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub plan_first: bool,
+    pub finish: Finish,
+    pub max_rounds: u32,
+    /// Tasks worked on at once.
+    pub parallel: usize,
+    /// A plan that touches one of these waits for approval.
+    pub risky_areas: Vec<String>,
+    /// The person says usage credits are off in claude.ai. Nothing here can check it.
+    pub credits_off: bool,
+    /// Ctrl+Shift+D opens a new task from anywhere.
+    pub quick_add: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            plan_first: true,
+            finish: Finish::PullRequest,
+            max_rounds: 3,
+            parallel: 2,
+            risky_areas: [
+                "Authentication and permissions",
+                "Payments",
+                "Database migrations",
+                "Secrets and configuration",
+                "CI and deployment files",
+                "Deleting data",
+            ]
+            .map(String::from)
+            .to_vec(),
+            credits_off: false,
+            quick_add: false,
+        }
+    }
+}
+
+impl Settings {
+    /// Areas trimmed, without empty and repeated ones. Numbers out of range are refused.
+    pub fn cleaned(mut self) -> Result<Self> {
+        ensure!(
+            (1..=MOST_ROUNDS).contains(&self.max_rounds),
+            "a task has 1 to {MOST_ROUNDS} rounds"
+        );
+        ensure!(
+            (1..=MOST_PARALLEL).contains(&self.parallel),
+            "1 to {MOST_PARALLEL} tasks can be worked on at once"
+        );
+        let mut areas: Vec<String> = Vec::new();
+        for area in &self.risky_areas {
+            // one line: each becomes a line of the planner's prompt
+            let area = area.split_whitespace().collect::<Vec<_>>().join(" ");
+            ensure!(
+                area.chars().count() <= LONGEST_AREA,
+                "an area is at most {LONGEST_AREA} characters"
+            );
+            if !area.is_empty() && !areas.iter().any(|a| a.eq_ignore_ascii_case(&area)) {
+                areas.push(area);
+            }
+        }
+        self.risky_areas = areas;
+        Ok(self)
+    }
+}
+
+/// What a new task in a project starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Defaults {
+    pub finish: Finish,
+    pub plan_first: bool,
+    pub max_rounds: u32,
+}
+
+/// The project's choices, filled in from the app's. An app-wide "When it's done" that a
+/// project can't do, such as a pull request without GitHub, gives way to one it can.
+pub fn defaults(project: &Project, settings: &Settings) -> Defaults {
+    let possible = |finish| {
+        newtask::choices(project)
+            .iter()
+            .any(|choice| choice.value == finish && choice.unavailable.is_none())
+    };
+    Defaults {
+        finish: project.finish.unwrap_or_else(|| {
+            [settings.finish, Finish::PullRequest]
+                .into_iter()
+                .find(|&finish| possible(finish))
+                .unwrap_or(Finish::KeepBranch)
+        }),
+        plan_first: project.plan_first.unwrap_or(settings.plan_first),
+        max_rounds: project.max_rounds.unwrap_or(settings.max_rounds),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::Checks;
+
+    fn project(github: Option<&str>) -> Project {
+        Project {
+            name: "p".into(),
+            repo: "p".into(),
+            base: "main".into(),
+            checks: Checks::default(),
+            author_name: "a".into(),
+            author_email: "a@b".into(),
+            github: github.map(Into::into),
+            finish: None,
+            plan_first: None,
+            max_rounds: None,
+            dev_branch: None,
+        }
+    }
+
+    #[test]
+    fn a_project_follows_the_app_where_it_has_no_choice_of_its_own() {
+        let settings = Settings {
+            finish: Finish::DevBranch,
+            max_rounds: 2,
+            ..Settings::default()
+        };
+        let mut on_github = project(Some("me/p"));
+        // no integration branch, so the next best
+        assert_eq!(defaults(&on_github, &settings).finish, Finish::PullRequest);
+        on_github.dev_branch = Some("dev/me".into());
+        assert_eq!(defaults(&on_github, &settings).finish, Finish::DevBranch);
+        assert_eq!(
+            defaults(&project(None), &settings).finish,
+            Finish::KeepBranch
+        );
+
+        on_github.plan_first = Some(false);
+        on_github.max_rounds = Some(5);
+        let got = defaults(&on_github, &settings);
+        assert_eq!((got.plan_first, got.max_rounds), (false, 5));
+    }
+
+    #[test]
+    fn settings_are_tidied_and_checked() {
+        let messy = Settings {
+            risky_areas: vec![" Payments\n ".into(), "payments".into(), "".into()],
+            ..Settings::default()
+        };
+        assert_eq!(messy.cleaned().unwrap().risky_areas, ["Payments"]);
+        let too_many = Settings {
+            parallel: 9,
+            ..Settings::default()
+        };
+        assert!(too_many.cleaned().is_err());
+    }
+}

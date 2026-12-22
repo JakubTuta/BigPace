@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::agent::Usage;
+use crate::settings::Settings;
 use crate::state::Event;
 use crate::stats::Run;
 use crate::task::{Project, Task};
@@ -291,6 +292,28 @@ impl Store {
     pub fn clear_session(&self, task: u64) -> Result<()> {
         self.db
             .execute("DELETE FROM sessions WHERE task_id = ?1", [task as i64])?;
+        Ok(())
+    }
+
+    /// The app's settings; the defaults until something is changed.
+    pub fn settings(&self) -> Result<Settings> {
+        let data: Option<String> = self
+            .db
+            .query_row("SELECT value FROM settings WHERE name = 'app'", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(match data {
+            Some(data) => serde_json::from_str(&data)?,
+            None => Settings::default(),
+        })
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('app', ?1)",
+            [serde_json::to_string(settings)?],
+        )?;
         Ok(())
     }
 

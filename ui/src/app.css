@@ -1083,8 +1083,10 @@ code {
   color: var(--signal-error);
 }
 
-.finish-field {
-  max-width: 360px;
+.overrides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-20) var(--space-32);
 }
 
 .facts {

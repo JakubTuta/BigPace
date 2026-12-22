@@ -34,10 +34,10 @@ interface Draft {
   description: string;
   criteria: string[];
   size: Size;
-  planFirst: boolean;
-  keepFixing: boolean;
-  rounds: number;
-  /** Null for what the project does by itself. */
+  /** Null, here and below, for what the project does by itself. */
+  planFirst: boolean | null;
+  keepFixing: boolean | null;
+  rounds: number | null;
   finish: Finish | null;
 }
 
@@ -47,9 +47,9 @@ const empty: Draft = {
   description: '',
   criteria: [''],
   size: 'normal',
-  planFirst: true,
-  keepFixing: true,
-  rounds: 3,
+  planFirst: null,
+  keepFixing: null,
+  rounds: null,
   finish: null,
 };
 
@@ -140,8 +140,11 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
     finishes.find((f) => f.value === wanted && !f.unavailable) ??
     finishes.find((f) => !f.unavailable);
 
-  const planFirst = draft.planFirst || critical;
-  const rounds = draft.keepFixing ? draft.rounds : 1;
+  const planFirst = critical || (draft.planFirst ?? chosen?.plan_first ?? true);
+  const usual = chosen?.max_rounds ?? 3;
+  const keepFixing = draft.keepFixing ?? usual > 1;
+  const stopAfter = draft.rounds ?? (usual > 1 ? usual : 3);
+  const rounds = keepFixing ? stopAfter : 1;
   const criteria = draft.criteria.map((item) => item.trim()).filter(Boolean);
   const missing = {
     project: chosen ? null : 'Choose a project',
@@ -194,7 +197,7 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
   const summary = [
     'Starts now',
     planFirst ? 'plans first' : 'no plan step',
-    rounds === 1 ? (draft.keepFixing ? '1 round' : 'one attempt') : `up to ${rounds} rounds`,
+    rounds === 1 ? (keepFixing ? '1 round' : 'one attempt') : `up to ${rounds} rounds`,
     finish && outcomes[finish.value],
   ]
     .filter(Boolean)
@@ -330,15 +333,15 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
             <div className="field">
               <Switch
                 name="Keep fixing"
-                hint={draft.keepFixing ? 'Until tests and review pass' : 'One attempt only'}
-                on={draft.keepFixing}
+                hint={keepFixing ? 'Until tests and review pass' : 'One attempt only'}
+                on={keepFixing}
                 onChange={(on) => change({ keepFixing: on })}
               />
-              {draft.keepFixing && (
+              {keepFixing && (
                 <label className="stop-after">
                   Stop after
                   <select
-                    value={draft.rounds}
+                    value={stopAfter}
                     onChange={(event) => change({ rounds: Number(event.target.value) })}
                   >
                     {[1, 2, 3, 4, 5].map((count) => (

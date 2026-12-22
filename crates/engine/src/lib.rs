@@ -20,6 +20,7 @@ pub mod protect;
 pub mod publish;
 pub mod runtime;
 pub mod sandbox;
+pub mod settings;
 pub mod state;
 pub mod stats;
 pub mod store;
