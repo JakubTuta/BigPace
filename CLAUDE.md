@@ -20,6 +20,7 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 
 ## How we work
 - The user is the only author on git and GitHub. No `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PRs, issues or comments.
+- Work directly on `main`: no feature branches or pull requests. Commit all work there and push. (This is about building Dev Agent; the rule above on what the app may merge still applies.)
 - Small commits. Once there is code: `cargo fmt`, `cargo clippy` and tests pass before each commit.
 - Test engine logic with `FakeAgent`, not real Claude runs; real runs use the user's limit.
 - Run `scripts/sandbox/verify.sh` after changing anything in `scripts/sandbox/` (see `docs/sandbox.md`).
