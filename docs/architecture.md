@@ -53,6 +53,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 crates/engine/      all logic, no UI
   state.rs          pure function: (state, event) -> next state
   pipeline.rs       the steps above and their checks
+  overview.rs       what the app shows: groups, short states, counts
   commands.rs       what a person can do to a task; changes the database only
   worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
   publish.rs        keeps the branch, or opens the pull request and follows it

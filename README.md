@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-It is used from the command line for now. The desktop app is being built and so far opens an empty window: see [the milestones](docs/architecture.md#7-milestones).
+It is used from the command line for now. The desktop app is being built: so far it lists your tasks and how much of your plan is used, and changes nothing. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 

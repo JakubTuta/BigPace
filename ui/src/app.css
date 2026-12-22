@@ -1,3 +1,10 @@
+/* Measurements from the design guide, sections 3 and 4. Colors only through tokens. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {
@@ -6,30 +13,445 @@ body,
 }
 
 body {
+  overflow: hidden;
   background: var(--surface-window);
   color: var(--text-primary);
+  font: var(--type-control);
   font-family: var(--font-text);
+  user-select: none;
 }
 
-.start {
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--line-control);
+}
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+/* quiet things darken or lighten by a layer over whatever they sit on */
+.layered:hover {
+  background-image: linear-gradient(var(--overlay-hover), var(--overlay-hover));
+}
+
+.layered:active {
+  background-image: linear-gradient(var(--overlay-press), var(--overlay-press));
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+strong {
+  font-weight: 600;
+}
+
+code {
+  font: var(--type-code);
+  user-select: text;
+}
+
+.icon {
+  flex: 0 0 auto;
+}
+
+.state-needs {
+  color: var(--state-needs);
+}
+.state-running {
+  color: var(--state-running);
+}
+.state-waiting,
+.state-paused {
+  color: var(--state-waiting);
+}
+.state-queued,
+.state-stopped {
+  color: var(--state-queued);
+}
+.state-done {
+  color: var(--state-done);
+}
+
+[class^='state-'] {
+  display: inline-flex;
+}
+
+/* frame */
+.app {
+  display: flex;
+  height: 100%;
+  min-height: var(--window-min-height);
+}
+
+.menu {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-20) var(--space-12);
+}
+
+.menu-item {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  height: 100%;
+  gap: 6px;
+  width: 72px;
+  height: 64px;
+  border-radius: var(--radius-row);
+  color: var(--text-secondary);
+  font: var(--type-menu);
 }
 
-.start h1 {
-  margin: 0;
-  font-family: var(--font-display);
+.menu-item[aria-current] {
+  background-color: var(--surface-panel);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
-.start p {
-  margin: 0;
+.menu-item.last {
+  margin-top: auto;
+}
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* header */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12) var(--space-28);
+  min-height: 88px;
+  padding: var(--space-16) var(--space-32) var(--space-16) var(--space-16);
+}
+
+.counts,
+.header-end,
+.count {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.counts {
+  gap: var(--space-24);
+  padding-left: var(--space-16);
+}
+
+.count {
+  gap: var(--space-8);
+}
+
+.header-end {
+  gap: var(--space-28);
+}
+
+.plan {
+  font: var(--type-meta);
+  font-weight: 600;
+}
+
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.usage-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.usage-text strong {
+  color: var(--text-primary);
+}
+
+.usage-track,
+.usage-used {
+  height: 4px;
+  border-radius: 2px;
+}
+
+.usage-track {
+  background: var(--line-subtle);
+}
+
+.usage-used {
+  background: var(--text-secondary);
+}
+
+.usage.caution .icon {
+  color: var(--signal-caution);
+}
+.usage.caution .usage-used {
+  background: var(--signal-caution);
+}
+.usage.error .icon {
+  color: var(--signal-error);
+}
+.usage.error .usage-used {
+  background: var(--signal-error);
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--control-height);
+  padding: 0 18px;
+  border-radius: var(--radius-field);
+  font: var(--type-label);
+  white-space: nowrap;
+}
+
+.button.light {
+  background: var(--text-primary);
+  color: var(--text-on-light);
+}
+
+.button:not(:disabled):hover {
+  filter: brightness(1.07);
+}
+
+.button:disabled {
+  opacity: 0.55;
+}
+
+/* body */
+.app-error {
+  padding: 0 var(--space-32) var(--space-12);
+  color: var(--signal-error);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  gap: var(--space-32);
+  min-height: 0;
+  padding: 0 var(--space-32) var(--space-32) var(--space-16);
+}
+
+.list-column {
+  display: flex;
+  flex: 0 1 400px;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 300px;
+  min-height: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--chip-height);
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+.chip[aria-pressed='true'] {
+  background-color: var(--surface-control);
+  box-shadow: inset 0 0 0 1px var(--text-secondary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.chip-count {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: var(--control-height);
+  padding: var(--space-8) var(--space-16);
+  border-radius: var(--radius-row);
+  background: var(--surface-attention);
+  font: var(--type-meta);
+}
+
+.notice button {
+  margin-left: auto;
+  min-height: 28px;
+  border-radius: var(--radius-field);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The padding leaves room for focus outlines inside the scrolling box. The scrollbar sits in the
+   gap between the columns, so the rows keep their width. */
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+  min-height: 0;
+  margin: -4px -12px -4px -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.group-heading {
+  padding: 0 var(--space-16);
+  font: var(--type-meta);
+  font-weight: 600;
   color: var(--text-secondary);
 }
 
-.start code {
-  font-family: var(--font-mono);
+.group-heading.state-needs {
+  color: var(--state-needs);
+}
+
+.group-heading:has(.done-toggle) {
+  padding: 0;
+}
+
+.group-empty {
+  padding: var(--space-8) var(--space-16);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.done-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-row);
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 14px;
+  min-height: var(--row-min-height);
+  padding: 10px var(--space-16);
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.row[aria-current] {
+  background-color: var(--surface-panel);
+}
+
+.row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-title,
+.row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-title {
+  font: var(--type-row-title);
+}
+
+.row-meta {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.row-time {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+/* main panel */
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+  padding: var(--space-36) clamp(24px, 3.4vw, 40px);
+  overflow-y: auto;
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  user-select: text;
+}
+
+.panel-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-20);
+  color: var(--text-secondary);
+}
+
+.panel-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-weight: 600;
+}
+
+.panel h1 {
+  font: var(--type-page-title);
+  overflow-wrap: anywhere;
+}
+
+.panel-note {
+  color: var(--text-secondary);
+  font: var(--type-body);
 }
