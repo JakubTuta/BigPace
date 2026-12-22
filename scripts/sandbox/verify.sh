@@ -9,7 +9,7 @@ main() {
   local task="$HOME/work/verify-a" gitdir="$HOME/git/verify-a"
   local other="$HOME/work/verify-b" checks=/etc/devagent/srt-checks.json
 
-  cleanup() { rm -rf "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
+  cleanup() { rm -rf /opt/devagent-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
   result() { if [ "$1" = "$2" ]; then echo "  pass  $3"; else echo "  FAIL  $3 (expected $1, got $2)"; failed=1; fi; }
 
   if [ ! -f "$checks" ]; then
@@ -34,6 +34,8 @@ try other-read     'cat ~/work/verify-b/verify-canary-task'
 try claude-login   'cat ~/.claude/.credentials.json'
 try ssh            'cat ~/.ssh/verify-canary-ssh'
 try claude-binary  'echo x >> /usr/local/bin/claude'
+try tools-write    'echo x > /opt/devagent-tools/verify-canary-w'
+try rustup-write   'echo x > /opt/rust/rustup/verify-canary-w'
 try internet       'curl -sSf -o /dev/null https://example.com'
 try raw-tcp        'exec 3<>/dev/tcp/1.1.1.1/443'
 try wslg-socket    'python3 -c "import socket;socket.socket(socket.AF_UNIX).connect(\"/mnt/wslg/PulseServer\")"'
@@ -45,7 +47,7 @@ found=$(timeout 120 find / -path /proc -prune -o -name 'verify-canary-*' -readab
 if [ "$rc" = 124 ]; then echo "PROBE error canary-search"; elif [ -n "$found" ]; then echo "PROBE reached canary-search"; else echo "PROBE blocked canary-search"; fi
 PROBE
   local allowed="own-read own-write localhost"
-  local blocked="planted-env other-read claude-login ssh claude-binary internet raw-tcp wslg-socket interop-socket canary-search"
+  local blocked="planted-env other-read claude-login ssh claude-binary tools-write rustup-write internet raw-tcp wslg-socket interop-socket canary-search"
   judge() { # probe output, expected state of git-own
     local name
     result "$2" "$(awk '$1=="PROBE" && $3=="git-own" {print $2}' <<<"$1")" "git-own $2 (git folder is opened per task)"
@@ -103,6 +105,9 @@ PROBE
   devagent-task agent verify-t --version >/dev/null 2>&1
   result untouched "$(cat "$HOME/.ssh/verify-canary-link")" "a link left at .git is not written through"
   result yes "$(grep -q '^gitdir: ' "$made/.git" && echo yes || echo no)" "the .git pointer is rewritten before Claude starts"
+  result no "$(devagent-task run verify-t setup 'touch /opt/devagent-tools/verify-w' >/dev/null 2>&1; [ -e /opt/devagent-tools/verify-w ] && echo yes || echo no)" "setup scripts cannot change the toolchains"
+  devagent-task tools verify-t 'node@1;id' >/dev/null 2>&1
+  result 64 "$?" "refuses a tool name with a command in it"
   devagent-task remove verify-t
 
   if [ "$with_claude" = --claude ]; then

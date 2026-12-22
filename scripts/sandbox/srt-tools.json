@@ -1,0 +1,22 @@
+{
+  "network": {
+    "allowedDomains": [
+      "nodejs.org",
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "releases.astral.sh",
+      "static.rust-lang.org"
+    ],
+    "deniedDomains": []
+  },
+  "filesystem": {
+    "denyRead": ["/home", "/mnt", "/root"],
+    "allowRead": [],
+    "allowWrite": ["/tmp", "/opt/devagent-tools", "/opt/rust/rustup"],
+    "denyWrite": []
+  }
+}

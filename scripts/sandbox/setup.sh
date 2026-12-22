@@ -72,10 +72,18 @@ for dir in work git runs; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$A
 # package caches must exist, or the sandbox cannot grant write access to them
 for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 
+step "tool folders"
+# Toolchains projects ask for are downloaded here, by the tools step only: the sandboxes around
+# project code and agents can read these folders but not write them.
+install -d -o "$AGENT" -g "$AGENT" -m 755 /opt/devagent-tools
+chown -R "$AGENT:$AGENT" /opt/rust/rustup
+
 step "configuration"
 install -D -o root -g root -m 644 "$here/managed-settings.json" /etc/claude-code/managed-settings.json
 install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/devagent/srt-checks.json
 install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/devagent/srt-setup.json
+install -D -o root -g root -m 644 "$here/srt-tools.json" /etc/devagent/srt-tools.json
+install -o root -g root -m 755 "$here/tools.sh" /usr/local/bin/devagent-tools
 install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/devagent-git
 install -o root -g root -m 755 "$here/task.sh" /usr/local/bin/devagent-task
 install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf

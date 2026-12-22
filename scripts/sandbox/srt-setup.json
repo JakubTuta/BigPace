@@ -2,6 +2,7 @@
   "network": {
     "allowedDomains": [
       "registry.npmjs.org",
+      "registry.yarnpkg.com",
       "pypi.org",
       "files.pythonhosted.org",
       "index.crates.io",

@@ -6,12 +6,19 @@
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
 #   agent <task> <claude arguments...>   runs Claude in the task folder, prompt on stdin
+#   tools <task> <tool>...               gets the toolchains the project asks for
 #   run <task> checks|setup <command>    runs a project command inside the command sandbox
 #   remove <task>
 set -euo pipefail
 export RUSTUP_HOME=/opt/rust/rustup PATH="$PATH:/opt/rust/cargo/bin"
 # npm would otherwise look for a newer version of itself, where there is no network
 export NO_UPDATE_NOTIFIER=1
+# keep what a package manager installs where the checks can read it: in the task folder
+export YARN_ENABLE_GLOBAL_CACHE=false YARN_ENABLE_TELEMETRY=0 YARN_ENABLE_IMMUTABLE_INSTALLS=false
+export UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy POETRY_VIRTUALENVS_IN_PROJECT=true
+export npm_config_store_dir=$HOME/.cache/pnpm-store npm_config_verify_deps_before_run=false
+# by path: a project's own node must not be what runs the sandbox
+srt=(/usr/local/bin/node /usr/local/lib/node_modules/@anthropic-ai/sandbox-runtime/dist/cli.js)
 
 sub=${1:?usage: devagent-task <subcommand> ...}
 shift
@@ -31,6 +38,10 @@ if [[ $sub != create && $sub != remove && ! -d $work ]]; then
   exit 66
 fi
 
+# folders of the toolchains this task's project asked for
+extra=
+[[ -s $runs/path ]] && extra=$(paste -sd: "$runs/path")
+
 case $sub in
   create)
     branch=${1:?} start=${2:?}
@@ -48,18 +59,38 @@ case $sub in
   exclude)
     cat >>"$gitdir/info/exclude"
     ;;
+  tools)
+    for tool in "$@"; do
+      [[ $tool =~ ^[a-z]+(@[A-Za-z0-9._/,:-]+)?$ ]] || { echo "devagent-task: bad tool" >&2; exit 64; }
+    done
+    # nothing of the task is opened to this step
+    cd /tmp
+    if ! out=$("${srt[@]}" --settings /etc/devagent/srt-tools.json -c "devagent-tools $*" \
+      </dev/null 2>"$runs/tools.log"); then
+      cat "$runs/tools.log"
+      exit 1
+    fi
+    grep '^/opt/devagent-tools/' <<<"$out" >"$runs/path" || true
+    ;;
   agent)
     # The pointer file may have been replaced, by a fake repository or a link. Remove, then write.
     rm -rf "$work/.git"
     printf 'gitdir: %s\n' "$gitdir" >"$work/.git"
     cd "$work"
-    exec claude "$@"
+    [[ -n $extra ]] && export PATH="$extra:$PATH"
+    exec /usr/local/bin/claude "$@"
     ;;
   run)
     profile=${1:?} command=${2:?}
     [[ $profile == checks || $profile == setup ]] || { echo "devagent-task: bad profile" >&2; exit 64; }
     cd "$work"
-    exec srt --settings "/etc/devagent/srt-$profile.json" -c "$command" </dev/null 2>&1
+    # srt points TMPDIR at a folder it doesn't make, and some tools insist that it exists
+    # all network goes through srt's proxy, and Yarn only looks for it under its own names
+    [[ $profile == setup ]] &&
+      command="export YARN_HTTP_PROXY=\"\$HTTP_PROXY\" YARN_HTTPS_PROXY=\"\$HTTPS_PROXY\"; $command"
+    command="mkdir -p \"\${TMPDIR:-/tmp}\"; $command"
+    [[ -n $extra ]] && command="export PATH='$extra':\"\$PATH\"; $command"
+    exec "${srt[@]}" --settings "/etc/devagent/srt-$profile.json" -c "$command" </dev/null 2>&1
     ;;
   remove)
     rm -rf "$work" "$gitdir" "$runs" "$sessions"
