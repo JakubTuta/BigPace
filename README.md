@@ -1,12 +1,12 @@
 # Dev Agent
 
-Takes a coding task and has Claude agents plan it, write tests, implement and review it. The result is a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
+Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-So far it is a command-line tool that works on local repositories. GitHub issues, pull requests and the desktop app come next: see [the milestones](docs/architecture.md#7-milestones).
+So far it is a command-line tool. The desktop app comes next: see [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
-1. Install WSL2, Rust and git.
+1. Install WSL2, Rust and git. For GitHub, also the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`.
 2. Build the sandbox from Git Bash: `bash scripts/sandbox/provision.sh`
 3. Sign Claude Code in inside it: `wsl -d devagent --cd "~"`, then `claude auth login`
 4. Build and check: `cargo build --release`, then `target\release\devagent doctor`
@@ -21,6 +21,33 @@ devagent task approve 1                         # or: devagent task changes 1 "k
 devagent task show 1                            # history and result
 devagent task remove 1                          # deletes its sandbox folder; the branch stays
 ```
+
+### GitHub
+
+A project whose `origin` is on GitHub gets pull requests. (If you added it before this version, add it again.)
+
+```powershell
+devagent inbox                                  # open issues assigned to you that aren't tasks yet
+devagent task add --project repository --issue 12
+devagent task run 2                             # a task from an issue always shows you its plan first
+devagent task approve 2                         # implements, opens the pull request, waits for CI
+devagent task changes 2 "..."                   # after reading the pull request, ask for changes
+```
+
+"Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, give `--done-when` yourself. Only the issue's title and description are read, not its comments.
+
+A CI failure goes back to the implementer with the log, using one of the three rounds. `devagent work` notices when you merge.
+
+Set what happens when a task is done with `--when-done`, on `project add` or on one task:
+
+| Option | What happens |
+|---|---|
+| `pr` (default on GitHub) | Opens a pull request. You merge |
+| `auto-merge` | GitHub merges once the required checks pass. Needs auto-merge allowed and required checks on the branch, and is not used for critical or risky tasks. Otherwise it stays yours to merge |
+| `dev-branch` | The pull request goes into `dev/<you>`, and the app merges it once CI passes. You bring that branch to `main` when you like |
+| `keep-branch` | No pull request |
+
+**Before you use it on a shared repository:** CI runs on the agent's code, with whatever secrets your workflows give pull requests, before you have read it. The app stops and asks only when a change edits `.github/`.
 
 While a task is running, or when it needs you, from any window:
 
@@ -41,6 +68,9 @@ Settings, the task database and the run logs are in `%USERPROFILE%\.devagents\`.
 
 - Nothing runs in the background by itself: `devagent work --watch` has to be running. The desktop app will do this.
 - Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
+- Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.
+- `dev/<you>` is created from `main` the first time and is not updated from it after that.
+- A pull request that conflicts with its base is yours to resolve.
 - Check commands come from `package.json`, `Cargo.toml` or `pyproject.toml`, not yet from CI files. Override them with `--setup`, `--test` and `--check`.
 - A project needs a working test command. Agents have no network, so the tester can't add a test framework.
 - No git submodules.

@@ -1,6 +1,6 @@
 # Dev Agent: architecture and decisions
 
-**Status:** Milestone 3 (dependable) done
+**Status:** Milestone 4 (GitHub) done. Next: about five real tasks, then the desktop app
 **Last updated:** 2026-12-22
 
 This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
@@ -25,13 +25,13 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | 1 | Prepare | App | New repository from the latest base branch, setup command, baseline check run. Already failing: ask me |
 | 2 | Plan | Planner | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
 | 3 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
-| 4 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them |
+| 4 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
 | 5 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
 | 6 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
-| 7 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round |
+| 7 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round, with the log. A change to `.github/` is pushed only after I allow it |
 | 8 | Finish | Me or GitHub | Section 5. Task folder removed after merge |
 
-- **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates the planner says why step 4 is skipped, and existing tests must keep passing.
+- **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates step 4 is skipped, unless the planner says tests are asked for. Existing tests must keep passing. The implementer never writes tests.
 - **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
 - **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
@@ -55,6 +55,8 @@ crates/engine/      all logic, no UI
   pipeline.rs       the steps above and their checks
   commands.rs       what a person can do to a task; changes the database only
   worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
+  publish.rs        keeps the branch, or opens the pull request and follows it
+  github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (devagent-task, devagent-git)
   checks.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
@@ -157,7 +159,15 @@ Agents **and** the app's check runs happen only inside a dedicated WSL2 distribu
 | Merge into `dev/<me>` | PR targets that branch; the app merges once checks pass |
 | Keep branch, no PR | Always available |
 
+- The app pushes from Windows with my `git` and `gh` logins. It never forces a push.
+- Auto-merge is also withheld when the change edits how checks run.
+- The app merges into `dev/<me>` only the commit it pushed, and only if the PR still targets that branch.
+- Text that agents or issues wrote can't mention anyone or close an issue: such references are shown as code.
+- A PR task starts from GitHub's copy of the base branch, not the local one.
+
 Commits and PRs made by the app carry my authorship only, with no AI co-author or "generated with" lines.
+
+**Intake from GitHub.** The inbox shows open issues assigned to me. "Done when" comes from the issue's list under that heading or "Acceptance criteria"; without one I write it.
 
 Set as app default, per project or per task. Teammates' PR comments get a **Send to agent** button and are never sent automatically.
 
@@ -187,7 +197,7 @@ The design stays the UI reference. These points override it:
 | M1 | Sandbox: set up the distribution, run Claude Code inside it, repeat the safety tests (done) |
 | M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch (done) |
 | M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery (done) |
-| M4 | GitHub: issue inbox, PR, CI watching, finish options. **Then about five real tasks** and tune before building screens |
+| M4 | GitHub: issue inbox, PR, CI watching, finish options (done). **Then about five real tasks** and tune before building screens |
 | M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup |
 | M6 | Daily use on company repos; tune models, rounds, parallel limit |
 
@@ -214,4 +224,4 @@ The design stays the UI reference. These points override it:
 - [ ] What a run returns when the usage limit is actually hit, and whether resume then loses anything
 - [ ] Minimum Claude Code version with these flags (tested only on 2.1.355)
 - [ ] Tauri notification clicks and buttons on Windows
-- [ ] GitHub auto-merge and required checks on my repos
+- [ ] A successful GitHub auto-merge with required checks (only the refusal has run for real)
