@@ -258,6 +258,7 @@ mod tests {
             plan_first: None,
             max_rounds: None,
             dev_branch: None,
+            env_file: None,
         };
         let told = planner(&task, &project, &["Payments".into()]);
         assert!(told.contains("Risky areas:\n- Payments\n"));

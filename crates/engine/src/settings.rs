@@ -126,6 +126,7 @@ mod tests {
             plan_first: None,
             max_rounds: None,
             dev_branch: None,
+            env_file: None,
         }
     }
 

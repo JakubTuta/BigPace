@@ -36,6 +36,8 @@ pub trait Sandbox {
     fn tools(&self, task: &str, tools: &[String]) -> Result<CommandResult>;
     /// A project command: setup or a check. A failing command is a result, not an error.
     fn run(&self, task: &str, profile: Profile, command: &str) -> Result<CommandResult>;
+    /// Writes a file into the task folder.
+    fn put(&self, task: &str, path: &str, content: &[u8]) -> Result<()>;
     /// Patterns that are never committed.
     fn exclude(&self, task: &str, patterns: &str) -> Result<()>;
     /// Brings the finished branch into the user's repository. Never overwrites a branch.
@@ -154,6 +156,11 @@ impl Sandbox for WslSandbox {
             ok: finished.ok(),
             output,
         })
+    }
+
+    fn put(&self, task: &str, path: &str, content: &[u8]) -> Result<()> {
+        let finished = self.task_command(&["put", task, path], content, GIT_LIMIT)?;
+        expect_ok(&finished, "putting a file into the task")
     }
 
     fn exclude(&self, task: &str, patterns: &str) -> Result<()> {

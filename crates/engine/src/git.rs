@@ -15,6 +15,8 @@ pub struct Change {
 pub struct Repo<'a> {
     pub sandbox: &'a dyn Sandbox,
     pub task: String,
+    /// Files in the folder that are never staged, whatever .gitignore has come to say.
+    pub keep_out: Vec<String>,
 }
 
 impl Repo<'_> {
@@ -29,6 +31,9 @@ impl Repo<'_> {
     /// Stages the folder and lists what differs from `commit`.
     pub fn stage_and_compare(&self, commit: &str) -> Result<Vec<Change>> {
         self.git(&["add", "-A"])?;
+        for path in &self.keep_out {
+            self.git(&["reset", "-q", "--", &format!(":(literal){path}")])?;
+        }
         let listing = self.git(&[
             "diff",
             "--cached",

@@ -116,6 +116,14 @@ MARK
   bigpace-task agent verify-t --version >/dev/null 2>&1
   result untouched "$(cat "$HOME/.ssh/verify-canary-link")" "a link left at .git is not written through"
   result yes "$(grep -q '^gitdir: ' "$made/.git" && echo yes || echo no)" "the .git pointer is rewritten before Claude starts"
+  echo KEY=1 | bigpace-task put verify-t config/.env.test >/dev/null 2>&1
+  result KEY=1 "$(cat "$made/config/.env.test" 2>/dev/null)" "a file given to a task arrives"
+  echo untouched > "$HOME/.ssh/verify-canary-put"
+  ln -s "$HOME/.ssh" "$made/linked"
+  echo changed | bigpace-task put verify-t linked/verify-canary-put >/dev/null 2>&1
+  result untouched "$(cat "$HOME/.ssh/verify-canary-put")" "a link in the task folder can't send that file elsewhere"
+  echo changed | bigpace-task put verify-t ../verify-escape >/dev/null 2>&1
+  result 64 "$?" "refuses a path that leaves the task folder"
   result no "$(bigpace-task run verify-t setup 'touch /opt/bigpace-tools/verify-w' >/dev/null 2>&1; [ -e /opt/bigpace-tools/verify-w ] && echo yes || echo no)" "setup scripts cannot change the toolchains"
   bigpace-task tools verify-t 'node@1;id' >/dev/null 2>&1
   result 64 "$?" "refuses a tool name with a command in it"

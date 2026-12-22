@@ -5,6 +5,7 @@
 #   create <task> <branch> <ref>         a git bundle holding <ref> on stdin
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
+#   put <task> <path>                    a file for the task folder on stdin
 #   agent <task> <claude arguments...>   runs Claude in the task folder, prompt on stdin
 #   tools <task> <tool>...               gets the toolchains the project asks for
 #   run <task> checks|setup <command>    runs a project command inside the command sandbox
@@ -79,6 +80,16 @@ case $sub in
     ;;
   exclude)
     cat >>"$gitdir/info/exclude"
+    ;;
+  put)
+    path=${1:?}
+    [[ $path != /* && /$path/ != */../* ]] || { echo "bigpace-task: bad path" >&2; exit 64; }
+    # Written inside a sandbox that holds only the task folder, so that a link planted there
+    # can't send the file anywhere else.
+    exec bwrap --die-with-parent --new-session --unshare-all \
+      --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+      --dev /dev --tmpfs /tmp --bind "$work" "$work" --chdir "$work" \
+      /bin/sh -c 'mkdir -p -- "$(dirname -- "$1")" && rm -rf -- "$1" && cat >"$1"' sh "$path"
     ;;
   tools)
     for tool in "$@"; do

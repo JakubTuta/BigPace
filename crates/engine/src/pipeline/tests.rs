@@ -95,6 +95,13 @@ impl Sandbox for LocalSandbox {
         })
     }
 
+    fn put(&self, task: &str, path: &str, content: &[u8]) -> Result<()> {
+        let file = self.root.join(task).join(path);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, content)?;
+        Ok(())
+    }
+
     fn exclude(&self, task: &str, patterns: &str) -> Result<()> {
         let file = self.root.join(task).join(".git/info/exclude");
         let mut text = fs::read_to_string(&file).unwrap_or_default();
@@ -340,6 +347,7 @@ impl Fixture {
                 plan_first: None,
                 max_rounds: None,
                 dev_branch: None,
+                env_file: None,
             })
             .unwrap();
         let task = store
@@ -1102,6 +1110,56 @@ fn a_comment_reaches_the_agents_only_when_chosen_and_as_a_quote() {
     let sent: Vec<bool> = shown.iter().map(|one| one.sent).collect();
     assert_eq!(sent, [true, false]);
     assert!(send("1").is_err(), "sent already");
+}
+
+#[test]
+fn a_test_env_file_reaches_the_task_and_is_never_committed() {
+    // the implementer also makes git stop ignoring it
+    let turns = vec![
+        implementer(vec![
+            ("feature.txt", "hello"),
+            (".gitignore", "!.env.test\n"),
+        ]),
+        reviewer(true),
+    ];
+    let mut all = vec![plan("docs")];
+    all.extend(turns);
+    let fixture = Fixture::new(false, all);
+    let mut project = fixture.store.project("demo").unwrap();
+    fs::write(project.repo.join(".gitignore"), ".env*\n").unwrap();
+    git(&project.repo, &["add", "-A"]).unwrap();
+    let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    git(
+        &project.repo,
+        &[&who[..], &["commit", "-qm", "ignore"]].concat(),
+    )
+    .unwrap();
+    fs::write(project.repo.join(".env.test"), "KEY=only-for-tests").unwrap();
+    project.env_file = Some(".env.test".into());
+    fixture.store.save_project(&project).unwrap();
+
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    let given = fixture
+        .folder
+        .path()
+        .join("sandbox")
+        .join(task.key())
+        .join(".env.test");
+    assert_eq!(fs::read_to_string(given).unwrap(), "KEY=only-for-tests");
+    let committed = git(
+        &project.repo,
+        &["ls-tree", "-r", "--name-only", &task.branch],
+    )
+    .unwrap();
+    assert!(committed.contains("feature.txt"));
+    assert!(!committed.contains(".env.test"), "{committed}");
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(
+        prompts
+            .iter()
+            .all(|prompt| !prompt.contains("only-for-tests"))
+    );
 }
 
 #[test]

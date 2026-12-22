@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::checks;
+use crate::envfile;
 use crate::git::Repo;
 use crate::github;
 use crate::newtask::{self, FinishOption};
@@ -169,6 +170,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         plan_first: None,
         max_rounds: None,
         dev_branch,
+        env_file: None,
         repo,
     })
 }
@@ -211,6 +213,7 @@ pub struct ProjectView {
     pub app: Defaults,
     /// The folder isn't where it was.
     pub missing: bool,
+    pub env_file: Option<String>,
 }
 
 pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
@@ -241,6 +244,7 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 base: project.base,
                 github: project.github,
                 checks: project.checks,
+                env_file: project.env_file,
             }
         })
         .collect())
@@ -250,6 +254,20 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
 pub fn change_checks(store: &Store, name: &str, checks: Checks) -> Result<()> {
     let mut project = store.project(name)?;
     project.checks = cleaned(checks)?;
+    store.save_project(&project)
+}
+
+/// Names the file of test values that tasks are given, or none.
+pub fn change_env_file(store: &Store, name: &str, path: Option<String>) -> Result<()> {
+    let mut project = store.project(name)?;
+    project.env_file = match path.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(path) => {
+            // refused here rather than when a task runs into it
+            envfile::read(&project.repo, path)?;
+            Some(envfile::clean(path)?)
+        }
+    };
     store.save_project(&project)
 }
 
@@ -312,8 +330,14 @@ pub fn try_command(sandbox: &dyn Sandbox, project: &Project, trial: &Trial) -> R
         "there is no command to run"
     );
     let start = format!("refs/heads/{}", project.base);
+    let env = match &project.env_file {
+        Some(path) => Some((path, envfile::read(&project.repo, path)?)),
+        None => None,
+    };
     sandbox.create(TRIAL, &project.repo, &start, "try")?;
-    let tried = run_trial(sandbox, setup.as_deref(), command.as_deref());
+    let tried = env
+        .map_or(Ok(()), |(path, content)| sandbox.put(TRIAL, path, &content))
+        .and_then(|()| run_trial(sandbox, setup.as_deref(), command.as_deref()));
     // whatever it left goes, and a failure to tidy up must not hide the result
     let _ = sandbox.remove(TRIAL);
     tried
@@ -329,6 +353,7 @@ fn run_trial(sandbox: &dyn Sandbox, setup: Option<&str>, command: Option<&str>) 
     let repo = Repo {
         sandbox,
         task: TRIAL.into(),
+        keep_out: Vec::new(),
     };
     let head = repo.head()?;
     let wanted = tools::wanted(&|file| repo.show(&head, file));

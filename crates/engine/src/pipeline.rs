@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
 use crate::checks;
+use crate::envfile;
 use crate::git::{Change, Repo};
 use crate::github::{Forge, plain};
 use crate::models::Role;
@@ -134,7 +135,29 @@ impl Engine<'_> {
         Repo {
             sandbox: self.sandbox,
             task: task.key(),
+            keep_out: task.env_files.clone(),
         }
+    }
+
+    /// Puts the project's test values into the task folder, afresh: what ran there since may
+    /// have changed them. Returns what to tell the person if that can't be done.
+    fn place_env(&self, task: &mut Task, project: &Project) -> Result<Option<Event>> {
+        let Some(path) = &project.env_file else {
+            return Ok(None);
+        };
+        let content = match envfile::read(&project.repo, path) {
+            Ok(content) => content,
+            Err(error) => {
+                let output = format!("{error:#}");
+                return Ok(Some(Event::Stuck(Need::SetupFailed { output })));
+            }
+        };
+        if !task.env_files.contains(path) {
+            self.sandbox.exclude(&task.key(), &literal_pattern(path))?;
+            task.env_files.push(path.clone());
+        }
+        self.sandbox.put(&task.key(), path, &content)?;
+        Ok(None)
     }
 
     fn ask<T: DeserializeOwned>(
@@ -250,6 +273,10 @@ impl Engine<'_> {
         task.results.clear();
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
+        task.env_files.clear();
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(stuck);
+        }
 
         // Versions are read from the base commit: what a task writes later can't choose tools.
         let base = task.base_commit.clone().context("the task has no base")?;
@@ -319,6 +346,9 @@ impl Engine<'_> {
             .as_ref()
             .is_none_or(|plan| plan.task_type.writes_tests_first());
         let prompt = prompts::tester(task, project, fail_first);
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(stuck);
+        }
         let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
             Answer::Got(answer) => answer,
             Answer::Stop(event) => return Ok(event),
@@ -348,6 +378,9 @@ impl Engine<'_> {
             task.feedback = Some("You wrote no test files.".into());
             return Ok(Event::Stuck(Need::NoTestsWritten));
         }
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(stuck);
+        }
         let result = self
             .sandbox
             .run(&task.key(), Profile::Checks, &project.checks.test)?;
@@ -373,6 +406,9 @@ impl Engine<'_> {
 
     fn implement(&self, task: &mut Task, project: &Project, round: u32) -> Result<Event> {
         let prompt = prompts::worker(task, project);
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(stuck);
+        }
         let last = round >= task.max_rounds;
         let answer: WorkerAnswer = match self.ask(task, Role::Implementer, prompt, last)? {
             Answer::Got(answer) => answer,
@@ -419,6 +455,9 @@ impl Engine<'_> {
             return Ok(Event::ChecksFailed);
         }
 
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(stuck);
+        }
         if let Some(setup) = &project.checks.setup
             && changes.iter().any(|c| protect::is_manifest(&c.path))
         {

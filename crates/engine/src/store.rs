@@ -514,6 +514,7 @@ mod tests {
             plan_first: None,
             max_rounds: None,
             dev_branch: None,
+            env_file: None,
         };
         store.save_project(&project).unwrap();
         assert!(!store.setup_needed().unwrap());

@@ -107,6 +107,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Files in `~/work/<task>`, git folder in `~/git/<task>` (`git init --separate-git-dir`). Not worktrees: they share hooks and config.
 - Claude keeps each task's conversations in `~/.claude/projects/-home-agent-work-<task>`. They hold project code, so `bigpace-task` deletes them with the task.
 - All git on a task goes through `bigpace-git <task> …`. Exit code 65 means a nested repository: the task becomes *Needs you*. Submodules are therefore not supported.
+- A file the person named for tests (`bigpace-task put`) is written inside a sandbox that holds only the task folder, so a link planted there leads nowhere. After every `git add -A` it is unstaged, so editing `.gitignore` can't get it committed.
 - Move commits out with `bigpace-git <task> bundle create - <range>`, then push from Windows.
 
 **Treat the task folder as hostile**

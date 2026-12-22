@@ -73,6 +73,9 @@ pub struct Project {
     pub max_rounds: Option<u32>,
     #[serde(default)]
     pub dev_branch: Option<String>,
+    /// A file of test values that git ignores, copied into each task.
+    #[serde(default)]
+    pub env_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,6 +141,9 @@ pub struct Task {
     /// Pull request comments the person has sent to the agents.
     #[serde(default)]
     pub sent_comments: Vec<String>,
+    /// Test files put into the task folder. None of them is ever committed.
+    #[serde(default)]
+    pub env_files: Vec<String>,
 }
 
 impl Task {
@@ -189,6 +195,7 @@ impl Task {
             pr: None,
             ci_approved: None,
             sent_comments: Vec::new(),
+            env_files: Vec::new(),
         }
     }
 
