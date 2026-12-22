@@ -104,3 +104,73 @@ export function createTask(task: NewTask): Promise<{ id: number; title: string }
 export function quit(): Promise<void> {
   return invoke('quit');
 }
+
+// The Projects page, matching crates/engine/src/projects.rs.
+export interface Check {
+  name: string;
+  command: string;
+}
+
+export interface Checks {
+  setup: string | null;
+  test: string;
+  others: Check[];
+}
+
+export interface Project {
+  name: string;
+  repo: string;
+  base: string;
+  github: string | null;
+  checks: Checks;
+  detected: Checks;
+  source: string | null;
+  finishes: ProjectOptions['finishes'];
+  finish: Finish;
+  missing: boolean;
+}
+
+export interface Found {
+  repo: string;
+  name: string;
+  base: string;
+  branches: string[];
+  github: string | null;
+  checks: Checks;
+  source: string | null;
+}
+
+export interface Tried {
+  passed: boolean;
+  output: string;
+}
+
+export function readProjects(): Promise<Project[]> {
+  return invoke<Project[]>('project_views');
+}
+
+export function chooseProjectFolder(): Promise<Found | null> {
+  return invoke<Found | null>('choose_project_folder');
+}
+
+export function addProject(found: Found): Promise<string> {
+  const { repo, name, base, checks } = found;
+  return invoke<string>('add_project', {
+    new: { repo, name, base, checks, finish: null, dev_branch: null },
+  });
+}
+
+export function changeChecks(name: string, checks: Checks): Promise<void> {
+  return invoke('change_checks', { name, checks });
+}
+
+export function changeFinish(name: string, finish: Finish): Promise<void> {
+  return invoke('change_finish', { name, finish });
+}
+
+export function tryCommand(
+  name: string,
+  trial: { setup: string | null; command: string | null },
+): Promise<Tried> {
+  return invoke<Tried>('try_command', { name, trial });
+}

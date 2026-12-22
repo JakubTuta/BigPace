@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-Projects are added from the command line for now. The desktop app is being built: it lists your tasks, shows each one, lets you add one, approve, answer, retry, pause and stop, and does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
+The desktop app is being built. So far you can add projects and tasks in it, follow each task, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
@@ -25,7 +25,7 @@ bigpace stats                                  # rounds, time and plan usage, pe
 
 ### The app
 
-Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. **New task** (Ctrl+N) adds a task to a project you added with the command above.
+Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On **Projects**, **Add project** takes a folder, shows the check commands it found for you to confirm, and lets you run each one once in the sandbox. **New task** (Ctrl+N) adds a task.
 
 Closing the window hides it and the work goes on. The tray icon shows whether a task needs you, waits for the usage limit or is running, and Windows notifications tell you when that changes. Quit from the tray icon's menu. Starting the app again brings the open one forward.
 

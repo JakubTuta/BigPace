@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod notify;
+mod project_page;
 mod tray;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -180,6 +181,7 @@ fn main() {
     tauri::Builder::default()
         // first, so a second start only brings the running app forward
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             if let Err(error) = store::data_folder().and_then(|data| notify::register(&data)) {
                 eprintln!("{error:#}");
@@ -196,7 +198,13 @@ fn main() {
             new_task_options,
             auto_merge_refusal,
             create_task,
-            quit
+            quit,
+            project_page::project_views,
+            project_page::choose_project_folder,
+            project_page::add_project,
+            project_page::change_checks,
+            project_page::change_finish,
+            project_page::try_command
         ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");

@@ -56,7 +56,7 @@ export function Header({ overview, onNewTask }: Props) {
           type="button"
           className="button light"
           disabled={noProjects}
-          title={noProjects ? 'Add a project first: bigpace project add' : undefined}
+          title={noProjects ? 'Add a project first, on the Projects page' : undefined}
           onClick={onNewTask}
         >
           <Icon name="plus" size={18} />

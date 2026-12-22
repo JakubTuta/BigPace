@@ -11,7 +11,7 @@ const groups: { group: Group; heading: string; empty: string }[] = [
 ];
 
 /** Up and Down move between the rows. Enter opens one, as for any button. */
-function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+export function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
   if (!step) return;
   const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.row')];

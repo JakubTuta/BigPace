@@ -956,3 +956,148 @@ code {
 .added {
   color: var(--state-done);
 }
+
+/* projects */
+.button.outline {
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  font: var(--type-control);
+}
+
+.button.outline:not(:disabled):hover {
+  filter: none;
+}
+
+.add-project {
+  flex: 0 0 auto;
+  justify-content: center;
+  margin-top: auto;
+}
+
+.project-list {
+  gap: var(--space-4);
+}
+
+.row-icon {
+  display: flex;
+  color: var(--text-secondary);
+}
+
+.row-icon.caution-icon,
+.with-caution .icon {
+  color: var(--signal-caution);
+}
+
+.panel.project {
+  gap: var(--space-40);
+}
+
+.project .panel-head {
+  gap: 10px;
+}
+
+.project-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-24);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+.project .commands h2 {
+  margin: 0;
+  font: var(--type-section-title);
+}
+
+.with-caution,
+.confirmed,
+.run-state,
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.section-head {
+  justify-content: space-between;
+}
+
+.project .commands p.hint {
+  font: var(--type-meta);
+}
+
+.command-line {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.project input,
+.project select {
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+}
+
+.project select {
+  padding: 0 10px;
+}
+
+.project .command-line input {
+  flex: 1;
+  font: var(--type-code);
+}
+
+.project :is(input, select):focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.command-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-16);
+}
+
+.project .commands p.run-state {
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.run-state.passed {
+  color: var(--state-done);
+}
+
+.run-state.failed {
+  color: var(--signal-error);
+}
+
+.finish-field {
+  max-width: 360px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-12) 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.facts code {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+

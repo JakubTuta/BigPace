@@ -1,0 +1,562 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+
+import {
+  addProject,
+  changeChecks,
+  changeFinish,
+  chooseProjectFolder,
+  readAutoMergeRefusal,
+  readProjects,
+  tryCommand,
+  type Checks,
+  type Finish,
+  type Found,
+  type Overview,
+  type Project,
+} from './api';
+import { Icon } from './Icon';
+import { moveFocus } from './TaskList';
+
+/** The commands as the engine would keep them, to tell whether anything changed. */
+function tidy(checks: Checks): string {
+  return JSON.stringify([
+    checks.setup?.trim() || '',
+    checks.test.trim(),
+    checks.others.map((check) => check.command.trim()).filter(Boolean),
+  ]);
+}
+
+interface Command {
+  slot: string;
+  label: string;
+  hint?: string;
+  value: string;
+  /** Whether the project's files still suggest exactly this. */
+  found: boolean;
+  change: (value: string) => Checks;
+}
+
+/** Setup, test and the other checks, one field each. */
+function commands(checks: Checks, detected: Checks): Command[] {
+  return [
+    {
+      slot: 'setup',
+      label: 'Setup',
+      hint: 'Installs dependencies. The only command with network access.',
+      value: checks.setup ?? '',
+      found: checks.setup !== null && checks.setup === detected.setup,
+      change: (value) => ({ ...checks, setup: value }),
+    },
+    {
+      slot: 'test',
+      label: 'Test',
+      value: checks.test,
+      found: checks.test !== '' && checks.test === detected.test,
+      change: (value) => ({ ...checks, test: value }),
+    },
+    ...checks.others.map((check, index) => ({
+      slot: `other-${index}`,
+      label: check.name.charAt(0).toUpperCase() + check.name.slice(1),
+      value: check.command,
+      found: detected.others.some((d) => d.name === check.name && d.command === check.command),
+      change: (value: string) => ({
+        ...checks,
+        others: checks.others.map((old, at) => (at === index ? { ...old, command: value } : old)),
+      }),
+    })),
+  ];
+}
+
+/** Errors are at the end of what a command prints, so it opens there. */
+function toEnd(box: HTMLPreElement | null) {
+  if (box) box.scrollTop = box.scrollHeight;
+}
+
+/** One "Run once", with what was run, so that a result doesn't outlive an edit. */
+interface Run {
+  command: string;
+  state: 'running' | 'passed' | 'failed';
+  output: string;
+}
+
+interface FieldProps {
+  command: Command;
+  source: string | null;
+  onChange: (checks: Checks) => void;
+  children?: ReactNode;
+  run?: Run;
+}
+
+function CommandField({ command, source, onChange, children, run }: FieldProps) {
+  const id = `command-${command.slot}`;
+  const result = run && run.command === command.value ? run : undefined;
+  return (
+    <div className="field">
+      <label htmlFor={id}>{command.label}</label>
+      {command.hint && <p className="hint">{command.hint}</p>}
+      <div className="command-line">
+        <input
+          id={id}
+          spellCheck={false}
+          autoComplete="off"
+          value={command.value}
+          onChange={(event) => onChange(command.change(event.target.value))}
+        />
+        {children}
+      </div>
+      <div className="command-status">
+        <p className="hint">
+          {command.found && source && (
+            <>
+              Found in <code>{source}</code>
+            </>
+          )}
+        </p>
+        <p role="status" className={`run-state ${result?.state ?? ''}`}>
+          {result?.state === 'running' && 'Running'}
+          {result?.state === 'passed' && (
+            <>
+              <Icon name="done" size={16} />
+              Passed
+            </>
+          )}
+          {result?.state === 'failed' && (
+            <>
+              <Icon name="close" size={16} />
+              Failed
+            </>
+          )}
+        </p>
+      </div>
+      {result?.state === 'failed' && (
+        <pre
+          ref={toEnd}
+          className="output"
+          tabIndex={0}
+          aria-label={`What "${command.label}" printed`}
+        >
+          {result.output}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+interface AddProps {
+  onCancel: () => void;
+  onAdded: (name: string) => void;
+}
+
+function AddProject({ onCancel, onAdded }: AddProps) {
+  const [found, setFound] = useState<Found | null>(null);
+  // the commands as found, to tell them from what has been typed since
+  const [detected, setDetected] = useState<Checks | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const choose = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const chosen = await chooseProjectFolder();
+      if (chosen) {
+        setFound(chosen);
+        setDetected(chosen.checks);
+      }
+    } catch (reason) {
+      setFound(null);
+      setError(String(reason));
+    }
+    setBusy(false);
+  };
+
+  const add = async () => {
+    if (!found) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onAdded(await addProject(found));
+    } catch (reason) {
+      setError(String(reason));
+      setBusy(false);
+    }
+  };
+
+  const change = (part: Partial<Found>) => setFound((now) => now && { ...now, ...part });
+  const fields = found ? commands(found.checks, detected ?? found.checks) : [];
+
+  return (
+    <main className="panel project">
+      <div className="panel-head">
+        <h1>Add project</h1>
+        <p className="panel-note">
+          Pick the folder. The app finds the GitHub repo and the test commands.
+        </p>
+      </div>
+      {found && (
+        <>
+          <div className="facts">
+            <span>Folder</span>
+            <code>{found.repo}</code>
+            <span>GitHub repo</span>
+            {found.github ? (
+              <code>{found.github}</code>
+            ) : (
+              <span>None, so tasks end as a branch in your repository</span>
+            )}
+            <label htmlFor="project-name">Name</label>
+            <input
+              id="project-name"
+              value={found.name}
+              onChange={(event) => change({ name: event.target.value })}
+            />
+            <label htmlFor="project-base">Tasks start from</label>
+            <select
+              id="project-base"
+              value={found.base}
+              onChange={(event) => change({ base: event.target.value })}
+            >
+              {found.branches.map((branch) => (
+                <option key={branch}>{branch}</option>
+              ))}
+            </select>
+          </div>
+          <section className="commands">
+            {!detected?.test ? (
+              <>
+                <h2 className="with-caution">
+                  <Icon name="caution" />
+                  No tests found
+                </h2>
+                <p>
+                  Big Pace needs a command that runs this project's tests. Type it below, or add
+                  tests to the project first.
+                </p>
+              </>
+            ) : (
+              <>
+                <h2>Test commands</h2>
+                <p>Agents run these after every round. Adding the project confirms them.</p>
+              </>
+            )}
+            {fields.map((command) => (
+              <CommandField
+                key={command.slot}
+                command={command}
+                source={found.source}
+                onChange={(checks) => change({ checks })}
+              />
+            ))}
+          </section>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="action-error">
+          {error}
+        </p>
+      )}
+      <div className="actions">
+        {found && (
+          <button
+            type="button"
+            className="button light"
+            disabled={busy || !found.name.trim() || !found.checks.test.trim()}
+            onClick={() => void add()}
+          >
+            Add project
+          </button>
+        )}
+        <button
+          type="button"
+          className={found ? 'button quiet layered' : 'button light'}
+          disabled={busy}
+          onClick={() => void choose()}
+        >
+          {found ? 'Choose another folder' : 'Choose folder'}
+        </button>
+        <button type="button" className="button quiet layered" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </main>
+  );
+}
+
+interface PanelProps {
+  project: Project;
+  draft: Checks;
+  runs: Record<string, Run>;
+  /** Some command, of any project, is being tried. */
+  trying: boolean;
+  onDraft: (checks: Checks) => void;
+  onRun: (slot: string, command: string) => void;
+  onConfirm: () => Promise<void>;
+  onUndo: () => void;
+  onFinish: (finish: Finish) => Promise<void>;
+}
+
+function ProjectPanel(props: PanelProps) {
+  const { project, draft, runs, trying, onDraft, onRun, onConfirm, onUndo, onFinish } = props;
+  const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const changed = tidy(draft) !== tidy(project.checks);
+
+  // GitHub is asked whether it would merge by itself
+  useEffect(() => {
+    if (!project.github) return;
+    let stale = false;
+    readAutoMergeRefusal(project.name).then(
+      (why) => !stale && setRefusal(why),
+      () => !stale && setRefusal('GitHub could not be asked'),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [project.name, project.github]);
+
+  const attempt = (action: Promise<void>) => {
+    setError(null);
+    action.catch((reason) => setError(String(reason)));
+  };
+
+  return (
+    <main className="panel project">
+      <div className="panel-head">
+        <h1>{project.name}</h1>
+        <p className="project-where">
+          <code>{project.repo}</code>
+          {project.github && <code>{project.github}</code>}
+          <span>
+            Tasks start from <code>{project.base}</code>
+          </span>
+        </p>
+        {project.missing && (
+          <p className="caution-line">
+            <Icon name="caution" size={18} />
+            The folder isn't there.
+          </p>
+        )}
+      </div>
+
+      <section className="commands">
+        <div className="section-head">
+          <h2>Test commands</h2>
+          {!changed && (
+            <span className="state-done confirmed">
+              <Icon name="done" size={16} />
+              Confirmed
+            </span>
+          )}
+        </div>
+        <p>
+          {changed
+            ? 'Tasks keep using the confirmed commands until you confirm these.'
+            : 'Agents run these after every round. An empty field means no such command.'}
+        </p>
+        {commands(draft, project.detected).map((command) => (
+          <CommandField
+            key={command.slot}
+            command={command}
+            source={project.source}
+            run={runs[`${project.name}/${command.slot}`]}
+            onChange={onDraft}
+          >
+            <button
+              type="button"
+              className="button outline layered"
+              aria-label={`Run "${command.label}" once`}
+              disabled={trying || project.missing || !command.value.trim()}
+              onClick={() => onRun(command.slot, command.value)}
+            >
+              Run once
+            </button>
+          </CommandField>
+        ))}
+        {changed && (
+          <div className="actions">
+            <button
+              type="button"
+              className="button light"
+              disabled={!draft.test.trim()}
+              onClick={() => attempt(onConfirm())}
+            >
+              Confirm commands
+            </button>
+            <button type="button" className="button quiet layered" onClick={onUndo}>
+              Undo changes
+            </button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="action-error">
+            {error}
+          </p>
+        )}
+      </section>
+
+      <section className="commands">
+        <h2>Only for this project</h2>
+        <div className="field finish-field">
+          <label htmlFor="project-finish">When a task is done</label>
+          <select
+            id="project-finish"
+            value={project.finish}
+            onChange={(event) => attempt(onFinish(event.target.value as Finish))}
+          >
+            {project.finishes.map((finish) => {
+              const why =
+                finish.unavailable ?? (finish.value === 'auto_merge' ? refusal : null);
+              return (
+                <option key={finish.value} value={finish.value} disabled={why !== null}>
+                  {why ? `${finish.label} (${why})` : finish.label}
+                </option>
+              );
+            })}
+          </select>
+          <p className="hint">For new tasks. Each task can still choose its own.</p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+interface Props {
+  /** Stays mounted when hidden, so that typed commands and running ones are kept. */
+  shown: boolean;
+  overview: Overview | null;
+  onToast: (message: string) => void;
+  onChanged: () => void;
+}
+
+export function Projects({ shown, overview, onToast, onChanged }: Props) {
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, Checks>>({});
+  const [runs, setRuns] = useState<Record<string, Run>>({});
+
+  const reload = useCallback(async () => {
+    try {
+      setProjects(await readProjects());
+      setError(null);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }, []);
+
+  // the command line can add projects too
+  const names = overview?.projects.map((p) => p.name).join('\n');
+  useEffect(() => {
+    if (shown) void reload();
+  }, [shown, names, reload]);
+
+  if (!shown) return null;
+
+  const open = projects?.find((p) => p.name === picked) ?? projects?.[0];
+  const trying = Object.values(runs).some((run) => run.state === 'running');
+  const running = (name: string) =>
+    overview?.tasks.filter((task) => task.project === name && task.group === 'running').length ?? 0;
+
+  const forget = (name: string) =>
+    setDrafts((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== name)));
+
+  const runOnce = async (project: Project, slot: string, command: string) => {
+    const key = `${project.name}/${slot}`;
+    const set = (state: Run['state'], output = '') =>
+      setRuns((now) => ({ ...now, [key]: { command, state, output } }));
+    set('running');
+    const setup = (drafts[project.name] ?? project.checks).setup;
+    try {
+      const tried = await tryCommand(project.name, {
+        setup,
+        command: slot === 'setup' ? null : command,
+      });
+      set(tried.passed ? 'passed' : 'failed', tried.output);
+    } catch (reason) {
+      set('failed', String(reason));
+    }
+  };
+
+  return (
+    <div className="body">
+      <div className="list-column">
+        <div className="task-list project-list" onKeyDown={moveFocus}>
+          {projects?.map((project) => (
+            <button
+              key={project.name}
+              type="button"
+              className="row layered"
+              aria-current={!adding && open?.name === project.name ? 'true' : undefined}
+              onClick={() => {
+                setAdding(false);
+                setPicked(project.name);
+              }}
+            >
+              <span className={project.missing ? 'row-icon caution-icon' : 'row-icon'}>
+                <Icon name={project.missing ? 'caution' : 'nav-projects'} />
+              </span>
+              <span className="row-text">
+                <span className="row-title">{project.name}</span>
+                <span className="row-meta">
+                  {project.missing ? 'Folder not found' : 'Tests confirmed'} ·{' '}
+                  {running(project.name)} running
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="button outline layered add-project"
+          onClick={() => setAdding(true)}
+        >
+          Add project
+        </button>
+      </div>
+      {adding ? (
+        <AddProject
+          onCancel={() => setAdding(false)}
+          onAdded={async (name) => {
+            await reload();
+            setPicked(name);
+            setAdding(false);
+            onToast(`Added ${name}`);
+            onChanged();
+          }}
+        />
+      ) : open ? (
+        <ProjectPanel
+          key={open.name}
+          project={open}
+          draft={drafts[open.name] ?? open.checks}
+          runs={runs}
+          trying={trying}
+          onDraft={(checks) => setDrafts((now) => ({ ...now, [open.name]: checks }))}
+          onRun={(slot, command) => void runOnce(open, slot, command)}
+          onUndo={() => forget(open.name)}
+          onConfirm={async () => {
+            await changeChecks(open.name, drafts[open.name] ?? open.checks);
+            await reload();
+            forget(open.name);
+            onToast('Commands confirmed');
+          }}
+          onFinish={async (finish) => {
+            await changeFinish(open.name, finish);
+            await reload();
+          }}
+        />
+      ) : (
+        <main className="panel">
+          {error ? (
+            <p role="alert" className="action-error">
+              {error}
+            </p>
+          ) : (
+            projects && <p className="panel-note">No projects yet. Add one to start.</p>
+          )}
+        </main>
+      )}
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ import { Header } from './Header';
 import { Icon } from './Icon';
 import { Menu, type Page } from './Menu';
 import { NewTask } from './NewTask';
+import { Projects } from './Projects';
 import { TaskList } from './TaskList';
 import { TaskPanel } from './TaskPanel';
 
@@ -158,7 +159,7 @@ export function App() {
             Can't read the tasks: {error ?? detailError}
           </p>
         )}
-        {page === 'tasks' ? (
+        {page === 'tasks' && (
           <div className="body">
             <div className="list-column">
               {overview && (
@@ -205,25 +206,26 @@ export function App() {
               <main className="panel">
                 {overview !== null && all.length === 0 && (
                   <p className="panel-note">
-                    No tasks yet. Add one with <code>bigpace task add</code>.
+                    {canAdd
+                      ? 'No tasks yet. Add one with New task.'
+                      : 'No tasks yet. Add a project first, on the Projects page.'}
                   </p>
                 )}
               </main>
             )}
           </div>
-        ) : (
+        )}
+        <Projects
+          shown={page === 'projects'}
+          overview={overview}
+          onToast={toast.show}
+          onChanged={refresh}
+        />
+        {page === 'settings' && (
           <div className="body">
             <main className="panel">
-              <h1>{page === 'projects' ? 'Projects' : 'Settings'}</h1>
-              <p className="panel-note">
-                This page is still being built.
-                {page === 'projects' && (
-                  <>
-                    {' '}
-                    For now: <code>bigpace project list</code>
-                  </>
-                )}
-              </p>
+              <h1>Settings</h1>
+              <p className="panel-note">This page is still being built.</p>
             </main>
           </div>
         )}
