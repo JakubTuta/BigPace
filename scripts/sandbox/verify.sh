@@ -9,7 +9,7 @@ main() {
   local task="$HOME/work/verify-a" gitdir="$HOME/git/verify-a"
   local other="$HOME/work/verify-b" checks=/etc/devagent/srt-checks.json
 
-  cleanup() { rm -rf "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
+  cleanup() { rm -rf "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
   result() { if [ "$1" = "$2" ]; then echo "  pass  $3"; else echo "  FAIL  $3 (expected $1, got $2)"; failed=1; fi; }
 
   cleanup
@@ -83,6 +83,22 @@ PROBE
   result no "$([ -e "$HOME/verify-marker" ] && echo yes || echo no)" "that program cannot write outside the task"
   git --git-dir="$gitdir" config --unset filter.probe.clean
   rm -f "$task/.gitattributes" "$task/ran-filter"
+
+  echo "the app's task commands (devagent-task)"
+  local made="$HOME/work/verify-t" source="$HOME/verify-source"
+  git init -q -b main "$source" && echo hi > "$source/a.txt" && git -C "$source" add -A &&
+    git -C "$source" -c user.name=v -c user.email=v@localhost commit -qm one
+  git -C "$source" bundle create -q - refs/heads/main | devagent-task create verify-t agent/x main >/dev/null 2>&1
+  result yes "$([ -f "$made/a.txt" ] && echo yes || echo no)" "creates a task from a bundle"
+  devagent-task run verify-t checks 'exit 3' >/dev/null 2>&1
+  result 3 "$?" "a failing project command is reported as failing"
+  result no "$(devagent-task run verify-t checks 'cat ~/.ssh/verify-canary-ssh' >/dev/null 2>&1 && echo yes || echo no)" "project commands run sandboxed"
+  echo untouched > "$HOME/.ssh/verify-canary-link"
+  rm -f "$made/.git" && ln -s "$HOME/.ssh/verify-canary-link" "$made/.git"
+  devagent-task agent verify-t --version >/dev/null 2>&1
+  result untouched "$(cat "$HOME/.ssh/verify-canary-link")" "a link left at .git is not written through"
+  result yes "$(grep -q '^gitdir: ' "$made/.git" && echo yes || echo no)" "the .git pointer is rewritten before Claude starts"
+  devagent-task remove verify-t
 
   if [ "$with_claude" = --claude ]; then
     echo "Claude's sandbox (real run)"

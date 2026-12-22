@@ -66,8 +66,9 @@ step "agent user"
 id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$AGENT"
 passwd --lock "$AGENT" >/dev/null
 for group in sudo adm; do gpasswd --delete "$AGENT" "$group" >/dev/null 2>&1 || true; done
-# work/<task> holds the files an agent sees; git/<task> holds that clone's git folder
-for dir in work git; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
+# work/<task> holds the files an agent sees, git/<task> its git folder, runs/<task> what the app
+# gives an agent and the agent must not change
+for dir in work git runs; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 # package caches must exist, or the sandbox cannot grant write access to them
 for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 
@@ -76,6 +77,7 @@ install -D -o root -g root -m 644 "$here/managed-settings.json" /etc/claude-code
 install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/devagent/srt-checks.json
 install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/devagent/srt-setup.json
 install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/devagent-git
+install -o root -g root -m 755 "$here/task.sh" /usr/local/bin/devagent-task
 install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf
 # stop the first-run wizard, which would create a second user with sudo rights
 sed -i '/^command *= *\/usr\/lib\/wsl\/wsl-setup/d' /etc/wsl-distribution.conf
