@@ -11,9 +11,11 @@ use serde_json::Value;
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
 use crate::checks;
 use crate::git::{Change, Repo};
+use crate::github::{Forge, plain};
 use crate::models::Role;
 use crate::prompts;
 use crate::protect;
+use crate::publish;
 use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
@@ -31,8 +33,10 @@ pub struct Engine<'a> {
     pub store: &'a Store,
     pub sandbox: &'a dyn Sandbox,
     pub agent: &'a dyn AgentRunner,
+    pub forge: &'a dyn Forge,
     pub logs: PathBuf,
-    pub progress: &'a dyn Fn(&str),
+    /// Shows a line about a task.
+    pub progress: &'a dyn Fn(u64, &str),
 }
 
 #[derive(Deserialize)]
@@ -71,6 +75,8 @@ impl Engine<'_> {
                 if transition(&task.state, request.event(), task.max_rounds).is_ok() {
                     self.apply(&mut task, request.event())?;
                 }
+                // the step it cut short may have just told GitHub to merge
+                publish::disarm(self.store, self.forge, id)?;
                 break;
             }
             if !task.state.is_running() {
@@ -105,8 +111,8 @@ impl Engine<'_> {
     }
 
     /// Adds a line to the task's history and shows it.
-    fn note(&self, task: &Task, text: &str) -> Result<()> {
-        (self.progress)(text);
+    pub(crate) fn note(&self, task: &Task, text: &str) -> Result<()> {
+        (self.progress)(task.id, text);
         self.store.log(task.id, text)
     }
 
@@ -117,12 +123,12 @@ impl Engine<'_> {
             State::WritingTests => self.write_tests(task, project),
             State::Implementing { round } => self.implement(task, project, round),
             State::Reviewing { .. } => self.review(task, project),
-            State::Finishing => self.finish(task, project),
+            State::Finishing { .. } => self.finish(task, project),
             _ => bail!("there is no step for this state"),
         }
     }
 
-    fn repo(&self, task: &Task) -> Repo<'_> {
+    pub(crate) fn repo(&self, task: &Task) -> Repo<'_> {
         Repo {
             sandbox: self.sandbox,
             task: task.key(),
@@ -209,8 +215,19 @@ impl Engine<'_> {
 
     fn prepare(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let key = task.key();
+        // A pull request starts from what GitHub has, not from how old the local branch is.
+        let start = if task.finish.opens_pr() {
+            let base = task.pr_base(project);
+            if base != project.base {
+                self.forge
+                    .ensure_branch(&project.repo, base, &project.base)?;
+            }
+            self.forge.fetch(&project.repo, base)?
+        } else {
+            format!("refs/heads/{}", project.base)
+        };
         self.sandbox
-            .create(&key, &project.repo, &project.base, &task.branch)?;
+            .create(&key, &project.repo, &start, &task.branch)?;
         let repo = self.repo(task);
         task.base_commit = Some(repo.head()?);
         task.tests_commit = None;
@@ -254,11 +271,13 @@ impl Engine<'_> {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
+        // an issue is someone else's text: you see what an agent makes of it first
         let needs_approval = task.plan_first
+            || task.issue.is_some()
             || task.size == Size::Critical
             || !plan.risky_areas.is_empty()
             || !plan.questions.is_empty();
-        let write_tests = plan.task_type.writes_tests_first();
+        let write_tests = plan.writes_tests();
         task.plan = Some(plan);
         task.feedback = None;
         Ok(Event::Planned {
@@ -268,7 +287,13 @@ impl Engine<'_> {
     }
 
     fn write_tests(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        let prompt = prompts::worker(task, project);
+        // New behaviour is tested by tests that fail until it exists. Where behaviour isn't
+        // meant to change, tests that fail now would be asking for a change.
+        let fail_first = task
+            .plan
+            .as_ref()
+            .is_none_or(|plan| plan.task_type.writes_tests_first());
+        let prompt = prompts::tester(task, project, fail_first);
         let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
             Answer::Got(answer) => answer,
             Answer::Stop(event) => return Ok(event),
@@ -301,14 +326,21 @@ impl Engine<'_> {
         let result = self
             .sandbox
             .run(&task.key(), Profile::Checks, &project.checks.test)?;
-        if result.ok {
+        if fail_first && result.ok {
             task.feedback = Some(
                 "The tests passed before the change existed. Make them check what is missing."
                     .into(),
             );
             return Ok(Event::Stuck(Need::NewTestsPass));
         }
-        repo.commit(author(project), &format!("test: {}", task.title))?;
+        if !fail_first && !result.ok {
+            task.feedback = Some(format!(
+                "The tests have to pass before the change, and they failed:\n{}",
+                result.output
+            ));
+            return Ok(Event::Stuck(Need::NewTestsFail));
+        }
+        repo.commit(author(project), &format!("test: {}", plain(&task.title)))?;
         task.tests_commit = Some(repo.head()?);
         task.feedback = None;
         Ok(Event::TestsWritten)
@@ -385,10 +417,13 @@ impl Engine<'_> {
             return Ok(Event::ChecksFailed);
         }
         // Commits what was staged before the checks ran, so their output stays out.
-        let message = if task.review.is_some() {
-            format!("{}: review fixes", task.title)
+        let title = plain(&task.title);
+        let message = if task.pr.is_some() {
+            format!("{title}: fixes")
+        } else if task.review.is_some() {
+            format!("{title}: review fixes")
         } else {
-            task.title.clone()
+            title
         };
         let committed = repo.commit(author(project), &message)?;
         if !committed && task.base_commit.as_deref() == Some(head.as_str()) {
@@ -429,16 +464,6 @@ impl Engine<'_> {
         } else {
             Event::ReviewFailed
         })
-    }
-
-    fn finish(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        let base = task
-            .base_commit
-            .as_deref()
-            .context("the task has no base")?;
-        self.sandbox
-            .export(&task.key(), &project.repo, base, &task.branch)?;
-        Ok(Event::Exported)
     }
 }
 

@@ -2,7 +2,7 @@
 # Installed as devagent-task. Everything the app does with a task, besides git, goes through
 # here, so the app never builds a shell command line.
 #   auth                                 the Claude login as JSON
-#   create <task> <branch> <base>        a git bundle holding <base> on stdin
+#   create <task> <branch> <ref>         a git bundle holding <ref> on stdin
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
 #   agent <task> <claude arguments...>   runs Claude in the task folder, prompt on stdin
@@ -33,12 +33,12 @@ fi
 
 case $sub in
   create)
-    branch=${1:?} base=${2:?}
+    branch=${1:?} start=${2:?}
     rm -rf "$work" "$gitdir" "$runs" "$sessions"
     mkdir -p "$work" "$runs"
     git init -q --separate-git-dir="$gitdir" "$work"
     cat >"$gitdir/incoming.bundle"
-    devagent-git "$name" fetch -q "$gitdir/incoming.bundle" "refs/heads/$base"
+    devagent-git "$name" fetch -q "$gitdir/incoming.bundle" "$start"
     devagent-git "$name" checkout -q -b "$branch" FETCH_HEAD
     rm "$gitdir/incoming.bundle"
     ;;

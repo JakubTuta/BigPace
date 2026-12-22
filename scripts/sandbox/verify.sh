@@ -93,7 +93,7 @@ PROBE
   local made="$HOME/work/verify-t" source="$HOME/verify-source"
   git init -q -b main "$source" && echo hi > "$source/a.txt" && git -C "$source" add -A &&
     git -C "$source" -c user.name=v -c user.email=v@localhost commit -qm one
-  git -C "$source" bundle create -q - refs/heads/main | devagent-task create verify-t agent/x main >/dev/null 2>&1
+  git -C "$source" bundle create -q - refs/heads/main | devagent-task create verify-t agent/x refs/heads/main >/dev/null 2>&1
   result yes "$([ -f "$made/a.txt" ] && echo yes || echo no)" "creates a task from a bundle"
   devagent-task run verify-t checks 'exit 3' >/dev/null 2>&1
   result 3 "$?" "a failing project command is reported as failing"

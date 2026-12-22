@@ -15,6 +15,41 @@ pub enum Size {
     Critical,
 }
 
+/// "When it's done".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finish {
+    /// Open a pull request; the person merges it.
+    PullRequest,
+    /// Let GitHub merge the pull request once the required checks pass.
+    AutoMerge,
+    /// Merge into the person's own integration branch once CI passes.
+    DevBranch,
+    #[default]
+    KeepBranch,
+}
+
+impl Finish {
+    pub fn opens_pr(self) -> bool {
+        self != Finish::KeepBranch
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    /// The commit that was pushed last, and when (Unix seconds).
+    pub head: String,
+    pub pushed_at: u64,
+    /// GitHub has been told to merge it once it may.
+    #[serde(default)]
+    pub auto_merge: bool,
+    /// The commit CI last failed on.
+    #[serde(default)]
+    pub failed_head: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
@@ -25,6 +60,14 @@ pub struct Project {
     /// Commits the app makes carry this authorship only.
     pub author_name: String,
     pub author_email: String,
+    /// "owner/name", if the repository's origin is on GitHub.
+    #[serde(default)]
+    pub github: Option<String>,
+    /// What new tasks do when they're done.
+    #[serde(default)]
+    pub finish: Finish,
+    #[serde(default)]
+    pub dev_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -71,9 +114,27 @@ pub struct Task {
     /// Usage limits hit in a row, without an agent finishing in between.
     #[serde(default)]
     pub limit_hits: u32,
+    #[serde(default)]
+    pub finish: Finish,
+    /// The GitHub issue the task came from.
+    #[serde(default)]
+    pub issue: Option<u64>,
+    #[serde(default)]
+    pub pr: Option<PullRequest>,
+    /// A commit whose changes to CI files the person has allowed to be pushed.
+    #[serde(default)]
+    pub ci_approved: Option<String>,
 }
 
 impl Task {
+    /// The branch a pull request for this task goes into.
+    pub fn pr_base<'a>(&self, project: &'a Project) -> &'a str {
+        match (self.finish, &project.dev_branch) {
+            (Finish::DevBranch, Some(branch)) => branch,
+            _ => &project.base,
+        }
+    }
+
     /// The task's folder name inside the sandbox.
     pub fn key(&self) -> String {
         format!("t-{}", self.id)
@@ -107,6 +168,10 @@ impl Task {
             warnings: Vec::new(),
             notes: Vec::new(),
             limit_hits: 0,
+            finish: Finish::KeepBranch,
+            issue: None,
+            pr: None,
+            ci_approved: None,
         }
     }
 
@@ -155,6 +220,16 @@ pub struct Plan {
     pub questions: Vec<String>,
     #[serde(default)]
     pub test_approach: String,
+    /// Tests are asked for although the behaviour isn't meant to change.
+    #[serde(default)]
+    pub add_tests: bool,
+}
+
+impl Plan {
+    /// Whether the tester runs before the implementer, who can't write tests.
+    pub fn writes_tests(&self) -> bool {
+        self.task_type.writes_tests_first() || self.add_tests
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -41,11 +41,15 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
             | State::Stopped { .. }
             | State::Waiting { .. } => move_task(store, task, Event::Retried)?,
             State::PlanReady => bail!("the plan is waiting: devagent task approve {id}"),
-            State::Done => bail!("task {id} is already done"),
+            State::Done | State::Merged => bail!("task {id} is already done"),
             _ => {}
         }
         task.notes.extend(note);
         task.limit_hits = 0;
+        // you may have run CI again on GitHub: look once more, even at the same commit
+        if let Some(pr) = &mut task.pr {
+            pr.failed_head = None;
+        }
         Ok(())
     })?;
     if waited {
@@ -55,20 +59,36 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
     Ok(task)
 }
 
+/// Approves a plan, or pushing changes to CI files.
 pub fn approve(store: &Store, id: u64) -> Result<Task> {
     store.update_task(id, |task| {
+        if let State::NeedsYou {
+            need: Need::CiFiles { commit, .. },
+            ..
+        } = &task.state
+        {
+            task.ci_approved = Some(commit.clone());
+            return move_task(store, task, Event::Retried);
+        }
         let Some(plan) = &task.plan else {
             bail!("there is no plan to approve");
         };
-        let write_tests = plan.task_type.writes_tests_first();
+        let write_tests = plan.writes_tests();
         move_task(store, task, Event::Approved { write_tests })
     })
 }
 
+/// Asks for something different: in a plan, or in an open pull request.
 pub fn request_changes(store: &Store, id: u64, comment: &str) -> Result<Task> {
     store.update_task(id, |task| {
+        let what = if task.state.is_watched() {
+            "pull request"
+        } else {
+            "plan"
+        };
         task.notes.push(comment.to_string());
-        task.feedback = Some("Change the plan as the person has said.".into());
+        task.feedback = Some(format!("Change the {what} as the person has said."));
+        task.limit_hits = 0;
         move_task(store, task, Event::ChangesRequested)
     })
 }

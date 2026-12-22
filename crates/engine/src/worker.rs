@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::thread::{self, ScopedJoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 
@@ -13,6 +13,9 @@ use crate::state::State;
 use crate::store::Store;
 
 const TICK: Duration = Duration::from_millis(300);
+/// How often pull requests are looked at: those waiting for CI, and those waiting for a person.
+const CI_EVERY: Duration = Duration::from_secs(15);
+const PR_EVERY: Duration = Duration::from_secs(60);
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -28,6 +31,8 @@ pub struct Worker<'a> {
     /// Works on one task until it needs a person or has to wait. Runs on its own thread; the
     /// flag ends the task's processes.
     pub advance: &'a (dyn Fn(u64, Cancel) -> Result<()> + Sync),
+    /// Follows the open pull requests; all of them when the flag is set.
+    pub follow: &'a dyn Fn(bool) -> Result<()>,
     pub say: &'a dyn Fn(&str),
 }
 
@@ -54,6 +59,8 @@ impl Worker<'_> {
         // Tasks whose engine failed outright: starting them again would fail the same way.
         let mut broken = HashSet::new();
         let mut announced = 0;
+        let (mut looked, mut looked_at_all) = (None::<Instant>, None::<Instant>);
+        let (mut said_ci, mut follow_error) = (false, String::new());
         loop {
             let finished: Vec<u64> = active
                 .iter()
@@ -82,6 +89,26 @@ impl Worker<'_> {
                 }
             }
 
+            let due = |last: Option<Instant>, every| last.is_none_or(|at| at.elapsed() >= every);
+            if due(looked, CI_EVERY) && self.store.tasks()?.iter().any(|t| t.pr.is_some()) {
+                let all = due(looked_at_all, PR_EVERY);
+                // GitHub being out of reach is no reason to stop working
+                match (self.follow)(all) {
+                    Ok(()) => follow_error.clear(),
+                    Err(error) => {
+                        let error = format!("{error:#}");
+                        if error != follow_error {
+                            (self.say)(&error);
+                            follow_error = error;
+                        }
+                    }
+                }
+                looked = Some(Instant::now());
+                if all {
+                    looked_at_all = looked;
+                }
+            }
+
             let tasks = self.store.tasks()?;
             for task in &tasks {
                 let id = task.id;
@@ -96,6 +123,9 @@ impl Worker<'_> {
                 }
             }
 
+            let checking = tasks
+                .iter()
+                .any(|task| matches!(task.state, State::Checking { .. }));
             if active.is_empty() {
                 let next = tasks
                     .iter()
@@ -114,6 +144,14 @@ impl Worker<'_> {
                         ));
                     }
                     Some(_) => {}
+                    None if checking => {
+                        if !said_ci {
+                            said_ci = true;
+                            (self.say)(
+                                "Waiting for CI. Ctrl+C is safe: `devagent work` continues later.",
+                            );
+                        }
+                    }
                     None if !self.watch => return Ok(()),
                     None => {}
                 }
@@ -128,7 +166,6 @@ mod tests {
     use std::path::Path;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Instant;
 
     use super::*;
     use crate::store::Request;
@@ -164,6 +201,7 @@ mod tests {
             parallel: 2,
             watch: false,
             advance,
+            follow: &|_| Ok(()),
             say: &|_| {},
         }
         .run()

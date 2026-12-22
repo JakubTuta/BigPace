@@ -10,12 +10,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 use devagent_engine::checks;
 use devagent_engine::claude::ClaudeCli;
 use devagent_engine::commands;
+use devagent_engine::github::{self, Gh};
 use devagent_engine::pipeline::Engine;
 use devagent_engine::process::{Cancel, end_children_with_this_process};
+use devagent_engine::publish;
 use devagent_engine::sandbox::{Sandbox, WslSandbox};
 use devagent_engine::state::{Need, State};
 use devagent_engine::store::{self, Request, Store};
-use devagent_engine::task::{Check, Project, Size, Task};
+use devagent_engine::task::{Check, Finish, Project, Size, Task};
 use devagent_engine::worker::Worker;
 
 /// Tasks worked on at once. Each one uses the same plan limits.
@@ -36,6 +38,11 @@ enum Top {
     Project(ProjectCommand),
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Open GitHub issues assigned to you that aren't tasks yet
+    Inbox {
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Work on every queued task, two at a time, waiting out usage limits
     Work {
         /// Keep running when there is nothing to do, and pick up new work
@@ -66,11 +73,40 @@ enum ProjectCommand {
         /// Another check, as name=command; repeatable
         #[arg(long = "check", value_name = "NAME=COMMAND")]
         checks: Vec<String>,
+        /// What new tasks do when they're done; a pull request if the project is on GitHub
+        #[arg(long, value_enum)]
+        when_done: Option<FinishArg>,
+        /// Your integration branch for --when-done dev-branch; defaults to dev/<your login>
+        #[arg(long)]
+        dev_branch: Option<String>,
         /// Don't ask for confirmation
         #[arg(long)]
         yes: bool,
     },
     List,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FinishArg {
+    /// Open a pull request that you merge
+    Pr,
+    /// GitHub merges once the required checks pass
+    AutoMerge,
+    /// Merge into your integration branch once CI passes
+    DevBranch,
+    /// No pull request
+    KeepBranch,
+}
+
+impl From<FinishArg> for Finish {
+    fn from(arg: FinishArg) -> Self {
+        match arg {
+            FinishArg::Pr => Finish::PullRequest,
+            FinishArg::AutoMerge => Finish::AutoMerge,
+            FinishArg::DevBranch => Finish::DevBranch,
+            FinishArg::KeepBranch => Finish::KeepBranch,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -85,13 +121,20 @@ enum TaskCommand {
     Add {
         #[arg(long)]
         project: String,
+        /// Take the title and text from this GitHub issue
         #[arg(long)]
-        title: String,
+        issue: Option<u64>,
+        #[arg(long, required_unless_present = "issue")]
+        title: Option<String>,
         #[arg(long, default_value = "")]
         description: String,
-        /// What must be true when the task is finished; repeatable
-        #[arg(long = "done-when", required = true)]
+        /// What must be true when the task is finished; repeatable. An issue's own "Done when"
+        /// list is used if you give none
+        #[arg(long = "done-when", required_unless_present = "issue")]
         done_when: Vec<String>,
+        /// Overrides the project's choice
+        #[arg(long, value_enum)]
+        when_done: Option<FinishArg>,
         #[arg(long, value_enum, default_value_t = SizeArg::Normal)]
         size: SizeArg,
         /// Start on the tests without waiting for you to approve the plan
@@ -179,6 +222,7 @@ fn main() -> Result<()> {
         Top::Doctor => doctor(),
         Top::Project(command) => project(&store, command),
         Top::Task(command) => task(&store, &sandbox, &data, command),
+        Top::Inbox { project } => inbox(&store, project),
         Top::Work { watch, parallel } => {
             if !drive(&store, &data, parallel.into(), watch)? {
                 bail!("Dev Agent is already working in another window");
@@ -188,24 +232,27 @@ fn main() -> Result<()> {
     }
 }
 
-/// Runs the engine on one task, on the worker's thread for it.
-fn advance(data: &Path, id: u64, cancel: Cancel) -> Result<()> {
+/// Runs `work` with an engine of its own, as each thread needs.
+fn with_engine<T>(
+    data: &Path,
+    cancel: Cancel,
+    work: impl FnOnce(&Engine) -> Result<T>,
+) -> Result<T> {
     let store = Store::open(&data.join("devagent.db"))?;
     let sandbox = WslSandbox {
         temp: data.join("temp"),
         cancel: cancel.clone(),
     };
     let agent = ClaudeCli { cancel };
-    let progress = |text: &str| println!("[{id}] {text}");
-    let engine = Engine {
+    let progress = |id: u64, text: &str| println!("[{id}] {text}");
+    work(&Engine {
         store: &store,
         sandbox: &sandbox,
         agent: &agent,
+        forge: &Gh,
         logs: data.join("logs"),
         progress: &progress,
-    };
-    engine.advance(id)?;
-    Ok(())
+    })
 }
 
 /// Works on everything that is queued, unless another process already does.
@@ -218,7 +265,8 @@ fn drive(store: &Store, data: &Path, parallel: usize, watch: bool) -> Result<boo
         store,
         parallel,
         watch,
-        advance: &|id, cancel| advance(data, id, cancel),
+        advance: &|id, cancel| with_engine(data, cancel, |engine| engine.advance(id).map(drop)),
+        follow: &|all| with_engine(data, Cancel::default(), |engine| engine.watch(all)),
         say: &|text| println!("{text}"),
     }
     .run()?;
@@ -264,6 +312,38 @@ fn interrupt(store: &Store, data: &Path, id: u64, request: Request) -> Result<()
     } else {
         println!("{}", label(store, &store.task(id)?)?);
     }
+    if request == Request::Stop {
+        publish::disarm(store, &Gh, id)?;
+    }
+    Ok(())
+}
+
+fn inbox(store: &Store, only: Option<String>) -> Result<()> {
+    let projects = match only {
+        Some(name) => vec![store.project(&name)?],
+        None => store.projects()?,
+    };
+    let tasks = store.tasks()?;
+    let mut empty = true;
+    for project in projects {
+        let Some(repo) = &project.github else {
+            continue;
+        };
+        for issue in github::assigned_issues(repo)? {
+            let taken = tasks
+                .iter()
+                .any(|t| t.project == project.name && t.issue == Some(issue.number));
+            if !taken {
+                empty = false;
+                println!("{}  #{}  {}", project.name, issue.number, issue.title);
+            }
+        }
+    }
+    if empty {
+        println!("No new issues are assigned to you.");
+    } else {
+        println!("\nMake a task: devagent task add --project <name> --issue <number>");
+    }
     Ok(())
 }
 
@@ -289,6 +369,8 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
             setup,
             test,
             checks: extra,
+            when_done,
+            dev_branch,
             yes,
         } => {
             let repo = std::path::absolute(&path)?;
@@ -337,7 +419,36 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                 !found.test.is_empty(),
                 "no test command found: give one with --test"
             );
+            let github = git_output(&repo, &["remote", "get-url", "origin"])
+                .ok()
+                .and_then(|url| github::repo_from_url(&url));
+            let finish = when_done.map(Finish::from).unwrap_or(if github.is_some() {
+                Finish::PullRequest
+            } else {
+                Finish::KeepBranch
+            });
+            ensure!(
+                github.is_some() || !finish.opens_pr(),
+                "pull requests need an origin on GitHub"
+            );
+            let dev_branch = match (&github, dev_branch) {
+                (None, _) => None,
+                (Some(_), Some(branch)) => Some(branch),
+                (Some(_), None) => Some(format!(
+                    "dev/{}",
+                    github::login()
+                        .context("sign in to GitHub with: gh auth login")?
+                        .to_lowercase()
+                )),
+            };
+            ensure!(
+                dev_branch.as_ref() != Some(&base),
+                "the integration branch can't be the base branch"
+            );
             let project = Project {
+                github,
+                finish,
+                dev_branch,
                 name,
                 base,
                 checks: found,
@@ -389,19 +500,59 @@ fn print_project(project: &Project) {
     for check in &project.checks.others {
         println!("  {}: {}", check.name, check.command);
     }
+    if let Some(github) = &project.github {
+        println!("  GitHub: {github}");
+    }
+    let finish = match project.finish {
+        Finish::PullRequest => "open a pull request, you merge".to_string(),
+        Finish::AutoMerge => "merge when the required checks pass".to_string(),
+        Finish::DevBranch => format!(
+            "merge into {} once CI passes",
+            project.dev_branch.as_deref().unwrap_or_default()
+        ),
+        Finish::KeepBranch => "keep the branch".to_string(),
+    };
+    println!("  when it's done: {finish}");
 }
 
 fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) -> Result<()> {
     match command {
         TaskCommand::Add {
             project,
+            issue,
             title,
             description,
-            done_when,
+            mut done_when,
+            when_done,
             size,
             no_plan_first,
         } => {
-            store.project(&project)?;
+            let settings = store.project(&project)?;
+            let finish = when_done.map(Finish::from).unwrap_or(settings.finish);
+            ensure!(
+                settings.github.is_some() || !finish.opens_pr(),
+                "pull requests need an origin on GitHub: add the project again once it has one"
+            );
+            let issue = match issue {
+                Some(number) => Some(read_issue(store, &settings, number)?),
+                None => None,
+            };
+            ensure!(
+                issue.is_none() || !no_plan_first,
+                "a task from an issue always waits for you to approve the plan"
+            );
+            if let Some(issue) = &issue
+                && done_when.is_empty()
+            {
+                done_when = github::done_when(&issue.body);
+                ensure!(
+                    !done_when.is_empty(),
+                    "the issue has no \"Done when\" list: give one with --done-when"
+                );
+            }
+            let title = title
+                .or_else(|| issue.as_ref().map(|i| i.title.clone()))
+                .context("give the task a --title")?;
             let size = match size {
                 SizeArg::Small => Size::Small,
                 SizeArg::Normal => Size::Normal,
@@ -409,10 +560,27 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             };
             let task = store.add_task(|id| {
                 let mut task = Task::new(id, project, title, done_when, size);
-                task.description = description;
                 task.plan_first = !no_plan_first;
+                task.finish = finish;
+                match issue {
+                    Some(issue) => {
+                        task.issue = Some(issue.number);
+                        task.description = issue.body;
+                        // your own words stay outside the quoted issue
+                        if !description.is_empty() {
+                            task.notes.push(description);
+                        }
+                    }
+                    None => task.description = description,
+                }
                 task
             })?;
+            if task.issue.is_some() {
+                println!("{}", task.title);
+                for item in &task.done_when {
+                    println!("Done when: {item}");
+                }
+            }
             println!(
                 "Added task {0}. Start it with: devagent task run {0}",
                 task.id
@@ -425,6 +593,9 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             for item in &task.done_when {
                 println!("Done when: {item}");
             }
+            if let Some(issue) = task.issue {
+                println!("From issue {issue}");
+            }
             println!("\nHistory:");
             for entry in store.history(id)? {
                 println!("  {}  {}", entry.at, entry.text);
@@ -435,7 +606,10 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             // a task that is already queued or running needs no change, only a worker
             if !store.task(id)?.state.is_running() {
                 let task = store.task(id)?;
-                if task.state == State::PlanReady || task.state == State::Done {
+                if matches!(
+                    task.state,
+                    State::PlanReady | State::PrOpen | State::Done | State::Merged
+                ) {
                     return report(store, &task);
                 }
                 commands::start(store, id, note)?;
@@ -448,6 +622,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
         }
         TaskCommand::Changes { id, comment } => {
             commands::request_changes(store, id, &comment)?;
+            publish::disarm(store, &Gh, id)?;
             follow(store, data, id)?;
         }
         TaskCommand::Answer { id, text } => {
@@ -463,12 +638,33 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 lock.is_some() || !task.state.is_running(),
                 "the worker is on this task: stop it first with devagent task stop {id}"
             );
+            publish::disarm(store, &Gh, id)?;
             sandbox.remove(&task.key())?;
             store.delete_task(id)?;
             println!("Removed task {id}.");
+            if let Some(pr) = task.pr.filter(|_| task.state != State::Merged) {
+                println!("Its pull request is still on GitHub: {}", pr.url);
+            }
         }
     }
     Ok(())
+}
+
+fn read_issue(store: &Store, project: &Project, number: u64) -> Result<github::Issue> {
+    let repo = project
+        .github
+        .as_deref()
+        .context("this project isn't on GitHub. If it has a GitHub origin now, add it again")?;
+    let taken = store
+        .tasks()?
+        .into_iter()
+        .find(|t| t.project == project.name && t.issue == Some(number));
+    if let Some(task) = taken {
+        bail!("issue {number} is already task {}", task.id);
+    }
+    let issue = github::issue(repo, number)?;
+    ensure!(issue.state == "OPEN", "issue {number} is closed");
+    Ok(issue)
 }
 
 /// What the user needs to know about where a task is now.
@@ -509,11 +705,42 @@ fn report(store: &Store, task: &Task) -> Result<()> {
             println!("\nBranch {} is in {}.", task.branch, project.repo.display());
             println!("Look at it:  git diff {}...{}", project.base, task.branch);
         }
+        State::Checking { .. } | State::PrOpen | State::Merged => {
+            let pr = task.pr.as_ref().context("there is no pull request")?;
+            if let Some(review) = &task.review {
+                println!("\n{}", review.summary);
+            }
+            for warning in &task.warnings {
+                println!("Check this: {warning}");
+            }
+            println!("\n{}", pr.url);
+            if task.state != State::Merged {
+                if pr.auto_merge {
+                    println!("GitHub merges it once its rules are met.");
+                } else if task.state == State::PrOpen {
+                    println!("It is yours to merge. `devagent work` notices when you have.");
+                } else {
+                    println!("It continues while `devagent work` is running.");
+                }
+                println!("For changes: devagent task changes {id} \"what to change\"");
+            }
+        }
         State::NeedsYou { need, .. } => {
             if let Some(detail) = need.detail() {
                 println!("\n{detail}");
             }
-            if matches!(need, Need::Question { .. }) {
+            if matches!(need, Need::CiFiles { .. }) {
+                let project = store.project(&task.project)?;
+                println!("\nThese run on GitHub with the repository's secrets once pushed.");
+                println!(
+                    "Look, in {}:  git diff origin/{}...{} -- .github",
+                    project.repo.display(),
+                    task.pr_base(&project),
+                    task.branch
+                );
+                println!("Allow the push:  devagent task approve {id}");
+                println!("Or stop:         devagent task stop {id}");
+            } else if matches!(need, Need::Question { .. }) {
                 println!("\nAnswer with: devagent task answer {id} \"...\"");
             } else {
                 println!("\nTry again with: devagent task run {id} [--note \"...\"]");

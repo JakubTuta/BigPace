@@ -27,8 +27,9 @@ pub struct CommandResult {
 }
 
 pub trait Sandbox {
-    /// A fresh repository for the task, on a new branch from `base` of the user's repository.
-    fn create(&self, task: &str, repo: &Path, base: &str, branch: &str) -> Result<()>;
+    /// A fresh repository for the task, on a new branch from the ref `start` of the user's
+    /// repository.
+    fn create(&self, task: &str, repo: &Path, start: &str, branch: &str) -> Result<()>;
     /// Git on the task. Fails if git fails.
     fn git(&self, task: &str, args: &[&str]) -> Result<String>;
     /// A project command: setup or a check. A failing command is a result, not an error.
@@ -108,12 +109,9 @@ impl WslSandbox {
 }
 
 impl Sandbox for WslSandbox {
-    fn create(&self, task: &str, repo: &Path, base: &str, branch: &str) -> Result<()> {
-        let bundle = host_git(
-            repo,
-            &["bundle", "create", "-", &format!("refs/heads/{base}")],
-        )?;
-        let finished = self.task_command(&["create", task, branch, base], &bundle, GIT_LIMIT)?;
+    fn create(&self, task: &str, repo: &Path, start: &str, branch: &str) -> Result<()> {
+        let bundle = host_git(repo, &["bundle", "create", "-", start])?;
+        let finished = self.task_command(&["create", task, branch, start], &bundle, GIT_LIMIT)?;
         expect_ok(&finished, "creating the task in the sandbox")
     }
 

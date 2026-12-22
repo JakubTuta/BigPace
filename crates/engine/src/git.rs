@@ -88,8 +88,14 @@ impl Repo<'_> {
         self.git(&["diff", "--no-ext-diff", "--no-textconv", from, "HEAD"])
     }
 
-    pub fn diff_stat(&self, from: &str) -> Result<String> {
-        self.git(&["diff", "--stat", from, "HEAD"])
+    /// The paths that differ between `from` and the last commit.
+    pub fn changed(&self, from: &str) -> Result<Vec<String>> {
+        let listing = self.git(&["diff", "--name-only", "--no-renames", "-z", from, "HEAD"])?;
+        Ok(listing
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(String::from)
+            .collect())
     }
 
     /// Files git would add that aren't tracked, folders collapsed, separated by NUL.

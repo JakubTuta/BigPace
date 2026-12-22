@@ -18,8 +18,19 @@ pub enum State {
     Reviewing {
         round: u32,
     },
-    Finishing,
+    Finishing {
+        #[serde(default = "first_round")]
+        round: u32,
+    },
+    /// The branch is kept; there is no pull request.
     Done,
+    /// The pull request is open and CI hasn't finished.
+    Checking {
+        round: u32,
+    },
+    /// CI is done; the pull request is the person's to merge.
+    PrOpen,
+    Merged,
     /// Waiting for a person. `resume` is the step that got stuck.
     NeedsYou {
         need: Need,
@@ -38,21 +49,46 @@ pub enum State {
     },
 }
 
+fn first_round() -> u32 {
+    1
+}
+
 /// Why a task needs a person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Need {
-    SetupFailed { output: String },
-    BaselineFailing { output: String },
+    SetupFailed {
+        output: String,
+    },
+    BaselineFailing {
+        output: String,
+    },
     NoTestsWritten,
     NewTestsPass,
-    TestDisputed { file: String, reason: String },
+    NewTestsFail,
+    TestDisputed {
+        file: String,
+        reason: String,
+    },
     TestsFailing,
     ReviewOpen,
-    Question { text: String },
+    Question {
+        text: String,
+    },
     ResumeFailed,
-    Blocked { reason: String },
-    StepFailed { reason: String },
+    Blocked {
+        reason: String,
+    },
+    StepFailed {
+        reason: String,
+    },
+    CiFailing,
+    /// The change edits `.github/`, which runs with the repository's secrets once pushed.
+    CiFiles {
+        files: String,
+        commit: String,
+    },
+    PrClosed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +109,10 @@ pub enum Event {
     ReviewPassed,
     ReviewFailed,
     Exported,
+    /// Pushed, with a pull request open.
+    Published,
+    CiPassed,
+    Merged,
     Stuck(Need),
     Retried,
     LimitHit {
@@ -91,11 +131,19 @@ impl State {
             State::New
                 | State::PlanReady
                 | State::Done
+                | State::Checking { .. }
+                | State::PrOpen
+                | State::Merged
                 | State::NeedsYou { .. }
                 | State::Waiting { .. }
                 | State::Paused { .. }
                 | State::Stopped { .. }
         )
+    }
+
+    /// True while the task's pull request is being followed on GitHub.
+    pub fn is_watched(&self) -> bool {
+        matches!(self, State::Checking { .. } | State::PrOpen)
     }
 
     /// True if the interrupted agent's conversation is continued later rather than started over.
@@ -122,8 +170,11 @@ impl State {
                 format!("Implementing, round {round} of {max_rounds}")
             }
             State::Reviewing { round } => format!("Reviewing, round {round} of {max_rounds}"),
-            State::Finishing => "Finishing".into(),
+            State::Finishing { .. } => "Finishing".into(),
             State::Done => "Branch kept".into(),
+            State::Checking { .. } => "Waiting for CI".into(),
+            State::PrOpen => "PR ready for you".into(),
+            State::Merged => "Merged".into(),
             State::NeedsYou { need, .. } => format!("Needs you: {}", need.label()),
             State::Waiting { .. } => "Waiting for the usage limit".into(),
             State::Paused { .. } => "Paused by you".into(),
@@ -139,6 +190,7 @@ impl Need {
             Need::BaselineFailing { .. } => "checks fail before any change".into(),
             Need::NoTestsWritten => "the tester wrote no tests".into(),
             Need::NewTestsPass => "the new tests pass before any change".into(),
+            Need::NewTestsFail => "the new tests fail although nothing should change".into(),
             Need::TestDisputed { file, .. } => format!("a test is disputed ({file})"),
             Need::TestsFailing => "checks still fail, no rounds left".into(),
             Need::ReviewOpen => "review changes open, no rounds left".into(),
@@ -146,6 +198,9 @@ impl Need {
             Need::ResumeFailed => "didn't resume after the usage limit".into(),
             Need::Blocked { .. } => "blocked".into(),
             Need::StepFailed { .. } => "a step failed".into(),
+            Need::CiFailing => "CI still fails".into(),
+            Need::CiFiles { .. } => "the change edits CI files".into(),
+            Need::PrClosed => "the pull request was closed without merging".into(),
         }
     }
 
@@ -154,6 +209,7 @@ impl Need {
         match self {
             Need::SetupFailed { output } | Need::BaselineFailing { output } => Some(output),
             Need::Question { text } => Some(text),
+            Need::CiFiles { files, .. } => Some(files),
             Need::TestDisputed { reason, .. }
             | Need::Blocked { reason }
             | Need::StepFailed { reason } => Some(reason),
@@ -167,7 +223,8 @@ fn retried(need: &Need, resume: &State) -> State {
     match need {
         Need::SetupFailed { .. } | Need::BaselineFailing { .. } => State::Preparing,
         // a new set of rounds
-        Need::TestsFailing | Need::ReviewOpen => State::Implementing { round: 1 },
+        Need::TestsFailing | Need::ReviewOpen | Need::CiFailing => State::Implementing { round: 1 },
+        Need::PrClosed => State::Finishing { round: 1 },
         Need::TestDisputed { .. } => State::WritingTests,
         _ => resume.clone(),
     }
@@ -211,10 +268,16 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (WritingTests, Event::TestsWritten) => Implementing { round: 1 },
         (Implementing { round }, Event::ChecksPassed) => Reviewing { round: *round },
         (Implementing { round }, Event::ChecksFailed) => next_round(*round, Need::TestsFailing),
-        (Reviewing { .. }, Event::ReviewPassed) => Finishing,
+        (Reviewing { round }, Event::ReviewPassed) => Finishing { round: *round },
         (Reviewing { round }, Event::ReviewFailed) => next_round(*round, Need::ReviewOpen),
-        (Finishing, Event::Exported) => Done,
-        (state, Event::Stuck(need)) if state.is_running() => NeedsYou {
+        (Finishing { .. }, Event::Exported) => Done,
+        (Finishing { round }, Event::Published) => Checking { round: *round },
+        (Checking { .. }, Event::CiPassed) => PrOpen,
+        (Checking { round }, Event::ChecksFailed) => next_round(*round, Need::CiFailing),
+        // you may merge the pull request whatever the task is doing about it
+        (Checking { .. } | PrOpen | NeedsYou { .. } | Stopped { .. }, Event::Merged) => Merged,
+        (Checking { .. } | PrOpen, Event::ChangesRequested) => Implementing { round: 1 },
+        (state, Event::Stuck(need)) if state.is_running() || state.is_watched() => NeedsYou {
             need,
             resume: Box::new(state.clone()),
         },
@@ -235,7 +298,7 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (NeedsYou { need, resume }, Event::Stop) => Stopped {
             resume: Box::new(retried(need, resume)),
         },
-        (state, Event::Stop) if !matches!(state, Done | Stopped { .. }) => Stopped {
+        (state, Event::Stop) if !matches!(state, Done | Merged | Stopped { .. }) => Stopped {
             resume: Box::new(state.clone()),
         },
         (NeedsYou { need, resume }, Event::Retried) => retried(need, resume),
@@ -394,6 +457,31 @@ mod tests {
         );
         assert!(transition(&State::Done, Event::Stop, 3).is_err());
         assert!(transition(&State::PlanReady, Event::Pause, 3).is_err());
+    }
+
+    #[test]
+    fn a_pull_request_waits_for_ci_and_shares_the_rounds() {
+        let finishing = step(State::Reviewing { round: 2 }, Event::ReviewPassed);
+        let checking = step(finishing, Event::Published);
+        assert_eq!(checking, State::Checking { round: 2 });
+        assert!(!checking.is_running() && checking.is_watched());
+        assert_eq!(
+            step(checking.clone(), Event::ChecksFailed),
+            State::Implementing { round: 3 }
+        );
+        let last = State::Checking { round: 3 };
+        let out = step(last.clone(), Event::ChecksFailed);
+        assert_eq!(out, stuck(Need::CiFailing, last));
+        assert_eq!(step(out, Event::Retried), State::Implementing { round: 1 });
+        let open = step(checking, Event::CiPassed);
+        assert_eq!(step(open.clone(), Event::Merged), State::Merged);
+        assert_eq!(
+            step(open.clone(), Event::ChangesRequested),
+            State::Implementing { round: 1 }
+        );
+        let stopped = step(open.clone(), Event::Stop);
+        assert_eq!(step(stopped, Event::Retried), open);
+        assert!(transition(&State::Merged, Event::Stop, 3).is_err());
     }
 
     #[test]
