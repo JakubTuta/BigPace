@@ -3,6 +3,7 @@
 // no console window behind the app
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod issues;
 mod notify;
 mod project_page;
 mod settings_page;
@@ -147,9 +148,13 @@ fn open_pr(store: &Store, id: u64) -> Result<()> {
         "not a GitHub address: {}",
         pr.url
     );
+    open_in_browser(&pr.url)
+}
+
+fn open_in_browser(address: &str) -> Result<()> {
     // Through Explorer: a browser started as our own child would close with the app.
     process::command("explorer")
-        .arg(&pr.url)
+        .arg(address)
         .spawn()
         .context("could not open the browser")?;
     Ok(())
@@ -239,7 +244,10 @@ fn main() {
             settings_page::save_settings,
             settings_page::set_start_at_login,
             settings_page::check_sign_in,
-            settings_page::system_check
+            settings_page::system_check,
+            issues::read_inbox,
+            issues::read_issue,
+            issues::open_issue
         ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");

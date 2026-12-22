@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 
 import {
   createTask,
+  openIssue,
   readAutoMergeRefusal,
   readTaskOptions,
   type Finish,
+  type IssueDraft,
   type ProjectOptions,
   type Size,
 } from './api';
@@ -40,6 +42,8 @@ interface Draft {
   keepFixing: boolean | null;
   rounds: number | null;
   finish: Finish | null;
+  /** Your own words about an issue. */
+  note: string;
 }
 
 const empty: Draft = {
@@ -52,19 +56,37 @@ const empty: Draft = {
   keepFixing: null,
   rounds: null,
   finish: null,
+  note: '',
 };
+
+/** The form as an issue fills it in. */
+function filledFrom(issue: IssueDraft): Draft {
+  return {
+    ...empty,
+    project: issue.project,
+    title: issue.title,
+    description: issue.body,
+    criteria: issue.done_when.length ? issue.done_when : [''],
+  };
+}
 
 interface Props {
   open: boolean;
   /** The project the list is filtered to, to start from. */
   project: string | null;
+  /** Set to make a task from a GitHub issue; what was typed otherwise is kept apart. */
+  issue: IssueDraft | null;
   onClose: () => void;
   onCreated: (task: { id: number; title: string }, project: string) => void;
 }
 
-export function NewTask({ open, project, onClose, onCreated }: Props) {
+export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
   // stays when the dialog closes
-  const [draft, setDraft] = useState(empty);
+  const [own, setOwn] = useState(empty);
+  const [quoted, setQuoted] = useState(empty);
+  const [filled, setFilled] = useState<IssueDraft | null>(null);
+  const draft = issue ? quoted : own;
+  const setDraft = issue ? setQuoted : setOwn;
   const [projects, setProjects] = useState<ProjectOptions[]>([]);
   const [refusal, setRefusal] = useState<{ project: string; why: string | null } | null>(null);
   const [tried, setTried] = useState(false);
@@ -75,10 +97,18 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
 
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }));
 
+  // each issue starts the form afresh, before anything is shown
+  if (issue !== filled) {
+    setFilled(issue);
+    setTried(false);
+    if (issue) setQuoted(filledFrom(issue));
+  }
+
   useEffect(() => {
     if (!open) return;
     setAdded(null);
-    if (project) setDraft((now) => (now.title ? now : { ...now, project }));
+    setError(null);
+    if (project) setOwn((now) => (now.title ? now : { ...now, project }));
     readTaskOptions().then(setProjects, (reason) => setError(String(reason)));
   }, [open, project]);
 
@@ -114,7 +144,7 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
     finishes.find((f) => f.value === wanted && !f.unavailable) ??
     finishes.find((f) => !f.unavailable);
 
-  const planFirst = critical || (draft.planFirst ?? chosen?.plan_first ?? true);
+  const planFirst = !!issue || critical || (draft.planFirst ?? chosen?.plan_first ?? true);
   const usual = chosen?.max_rounds ?? 3;
   const keepFixing = draft.keepFixing ?? usual > 1;
   const stopAfter = draft.rounds ?? (usual > 1 ? usual : 3);
@@ -123,7 +153,7 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
   const missing = {
     project: chosen ? null : 'Choose a project',
     title: draft.title.trim() ? null : 'Add a title',
-    description: draft.description.trim() ? null : 'Describe the task',
+    description: issue || draft.description.trim() ? null : 'Describe the task',
     criteria: criteria.length ? null : 'Add at least one. The tester writes tests from these.',
   };
   const shown = (name: keyof typeof missing) => (tried ? missing[name] : null);
@@ -152,9 +182,11 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
         plan_first: planFirst,
         max_rounds: rounds,
         finish: finish.value,
+        issue: issue?.number ?? null,
+        note: draft.note,
       });
       setTried(false);
-      change({ title: '', description: '', criteria: [''] });
+      if (!issue) change({ title: '', description: '', criteria: [''] });
       if (another) {
         setAdded(`Created "${task.title}"`);
         title.current?.focus();
@@ -186,7 +218,7 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
         }}
       >
         <header>
-          <h2 id="new-task">New task</h2>
+          <h2 id="new-task">{issue ? `New task from issue #${issue.number}` : 'New task'}</h2>
           <button type="button" className="icon-button layered" aria-label="Close" onClick={onClose}>
             <Icon name="close" />
           </button>
@@ -198,6 +230,7 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
               <select
                 id="project"
                 value={draft.project}
+                disabled={!!issue}
                 onChange={(event) => change({ project: event.target.value, finish: null })}
                 {...invalid('project')}
               >
@@ -222,18 +255,59 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
               />
               {problem('title')}
             </div>
-            <div className="field">
-              <label htmlFor="description">Description</label>
-              <textarea
-                id="description"
-                value={draft.description}
-                onChange={(event) => change({ description: event.target.value })}
-                {...invalid('description')}
-              />
-              {problem('description')}
-            </div>
+            {issue ? (
+              <>
+                <div className="field">
+                  <span className="field-label" id="from-issue">
+                    From the issue
+                  </span>
+                  <div
+                    className="issue-text"
+                    role="region"
+                    aria-labelledby="from-issue"
+                    tabIndex={0}
+                  >
+                    {issue.body.trim() || 'The issue has no description.'}
+                  </div>
+                  <button
+                    type="button"
+                    className="button quiet layered open-issue"
+                    onClick={() =>
+                      void openIssue(issue.project, issue.number).catch((reason) =>
+                        setError(String(reason)),
+                      )
+                    }
+                  >
+                    Open on GitHub
+                  </button>
+                </div>
+                <div className="field">
+                  <label htmlFor="note">Anything to add (optional)</label>
+                  <textarea
+                    id="note"
+                    className="note"
+                    value={draft.note}
+                    onChange={(event) => change({ note: event.target.value })}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="field">
+                <label htmlFor="description">Description</label>
+                <textarea
+                  id="description"
+                  value={draft.description}
+                  onChange={(event) => change({ description: event.target.value })}
+                  {...invalid('description')}
+                />
+                {problem('description')}
+              </div>
+            )}
             <fieldset className="field">
               <legend>Done when</legend>
+              {issue && !issue.done_when.length && (
+                <p className="hint">The issue has no "Done when" list. Write what must be true.</p>
+              )}
               {draft.criteria.map((item, index) => (
                 <div key={index} className="criterion-field">
                   <input
@@ -296,12 +370,14 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
             <Switch
               name="Plan first"
               hint={
-                critical
-                  ? 'Always on for critical tasks'
-                  : 'You approve the plan before any code is written'
+                issue
+                  ? 'Always on for a task from an issue'
+                  : critical
+                    ? 'Always on for critical tasks'
+                    : 'You approve the plan before any code is written'
               }
               on={planFirst}
-              locked={critical}
+              locked={!!issue || critical}
               onChange={(on) => change({ planFirst: on })}
             />
             <div className="field">
@@ -359,14 +435,16 @@ export function NewTask({ open, project, onClose, onCreated }: Props) {
               </p>
             )}
           </div>
-          <button
-            type="button"
-            className="button quiet layered"
-            disabled={sending}
-            onClick={() => void send(true)}
-          >
-            Create and add another
-          </button>
+          {!issue && (
+            <button
+              type="button"
+              className="button quiet layered"
+              disabled={sending}
+              onClick={() => void send(true)}
+            >
+              Create and add another
+            </button>
+          )}
           <button type="submit" className="button light" disabled={sending}>
             Create
           </button>

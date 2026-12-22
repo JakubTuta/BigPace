@@ -1,6 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 
-import type { Group, Row } from './api';
+import type { Group, NewIssue, Row } from './api';
 import { Icon } from './Icon';
 
 const groups: { group: Group; heading: string; empty: string }[] = [
@@ -30,9 +30,16 @@ interface Props {
   doneOpen: boolean;
   onSelect: (id: number) => void;
   onToggleDone: () => void;
+  /** Issues nobody has made a task of yet. */
+  issues: NewIssue[];
+  /** Why some couldn't be read. */
+  problems: string[];
+  onIssue: (issue: NewIssue) => void;
 }
 
-export function TaskList({ tasks, filtered, selected, doneOpen, onSelect, onToggleDone }: Props) {
+export function TaskList(props: Props) {
+  const { tasks, filtered, selected, doneOpen, onSelect, onToggleDone } = props;
+  const { issues, problems, onIssue } = props;
   const rows = (list: Row[]) =>
     list.map((task) => (
       <button
@@ -76,6 +83,34 @@ export function TaskList({ tasks, filtered, selected, doneOpen, onSelect, onTogg
           </section>
         );
       })}
+      {(issues.length > 0 || problems.length > 0) && (
+        <section className="group">
+          <h2 className="group-heading">New issues</h2>
+          {issues.map((issue) => (
+            <button
+              key={`${issue.project}#${issue.number}`}
+              type="button"
+              className="row layered"
+              onClick={() => onIssue(issue)}
+            >
+              <span className="state-queued">
+                <Icon name="issue" />
+              </span>
+              <span className="row-text">
+                <span className="row-title">{issue.title}</span>
+                <span className="row-meta">
+                  #{issue.number} · {issue.project}
+                </span>
+              </span>
+            </button>
+          ))}
+          {problems.length > 0 && (
+            <p className="group-empty" title={problems.join('\n')}>
+              Couldn't read the issues from GitHub.
+            </p>
+          )}
+        </section>
+      )}
       {done.length > 0 && (
         <section className="group">
           <h2 className="group-heading">

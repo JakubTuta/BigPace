@@ -1,4 +1,5 @@
 import { Actions } from './Actions';
+import { openIssue } from './api';
 import type { Detail, Row } from './api';
 import { Icon } from './Icon';
 
@@ -110,6 +111,16 @@ export function TaskPanel({ task, detail, onDone }: Props) {
             {task.label}
           </span>
           <span>{task.project}</span>
+          {detail?.issue != null && (
+            <button
+              type="button"
+              className="issue-link layered"
+              title="Open on GitHub"
+              onClick={() => void openIssue(task.project, detail.issue!).catch(() => {})}
+            >
+              Issue #{detail.issue}
+            </button>
+          )}
         </div>
         <h1>{task.title}</h1>
         {detail && <p className="panel-note">{detail.sentence}</p>}

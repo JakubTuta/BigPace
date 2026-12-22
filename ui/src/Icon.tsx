@@ -8,6 +8,7 @@ const paths = {
   done: 'M4 10.6l4 4 8-9',
   stopped: 'M5 5h10v10H5z',
   close: 'M5 5l10 10M15 5 5 15',
+  issue: 'M10 2.8a7.2 7.2 0 1 0 0 14.4 7.2 7.2 0 0 0 0-14.4zM10 9.9v.2',
   caution: 'M10 3.2 17.5 16.5h-15zM10 8v4M10 14.2v.1',
   plus: 'M10 4v12M4 10h12',
   'chevron-down': 'M5 7.5l5 5 5-5',

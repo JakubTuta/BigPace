@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-The desktop app is being built. So far you can add projects and tasks in it, change the settings, follow each task, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
+The desktop app is being built. So far you can add projects and tasks in it, change the settings, follow each task, start a task from a GitHub issue, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
@@ -29,6 +29,8 @@ Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On *
 
 **Settings** holds what new tasks start with (plan first, fix rounds, what happens when done, tasks at once), the risky areas that make a plan wait for you, start at login, a Ctrl+Shift+D shortcut for a new task from anywhere, and a system check. A project can choose its own on **Projects**, and a task on New task.
 
+**New issues**, under the tasks, holds the open GitHub issues assigned to you that aren't tasks yet. Choosing one opens New task filled in from it. The issue's text is shown but not editable; what you want to add goes in its own field. A task from an issue always shows you its plan first. GitHub is asked every five minutes and when you come back to the window.
+
 Closing the window hides it and the work goes on. The tray icon shows whether a task needs you, waits for the usage limit or is running, and Windows notifications tell you when that changes. Quit from the tray icon's menu. Starting the app again brings the open one forward.
 
 ### GitHub
@@ -43,7 +45,7 @@ bigpace task approve 2                         # implements, opens the pull requ
 bigpace task changes 2 "..."                   # after reading the pull request, ask for changes
 ```
 
-"Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, give `--done-when` yourself. Only the issue's title and description are read, not its comments.
+"Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, write it on New task, or give `--done-when`. Only the issue's title and description are read, not its comments.
 
 A CI failure goes back to the implementer with the log, using one of the three rounds. `bigpace work` notices when you merge.
 
@@ -90,7 +92,6 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 ## Limits of this version
 
 - Work happens only while the app (open or in the tray) or `bigpace work` is running. Quitting ends the running step; it continues next time.
-- A task from a GitHub issue is added from the command line.
 - Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
 - Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.
 - `dev/<you>` is created from `main` the first time and is not updated from it after that.

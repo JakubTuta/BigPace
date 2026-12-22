@@ -53,6 +53,8 @@ export interface Detail {
   sections: { title: string; lines: string[]; code: string | null }[];
   done_when: { text: string; met: boolean | null; evidence: string | null }[];
   timeline: { when: string; text: string }[];
+  /** The GitHub issue the task came from. */
+  issue: number | null;
 }
 
 export function readOverview(): Promise<Overview> {
@@ -89,6 +91,10 @@ export interface NewTask {
   plan_first: boolean;
   max_rounds: number;
   finish: Finish;
+  /** The GitHub issue it comes from; `description` is then the issue's text. */
+  issue: number | null;
+  /** Your own words about the issue. */
+  note: string;
 }
 
 export function readTaskOptions(): Promise<ProjectOptions[]> {
@@ -233,4 +239,37 @@ export function checkSignIn(): Promise<void> {
 
 export function checkSystem(): Promise<SystemCheck> {
   return invoke<SystemCheck>('system_check');
+}
+
+// GitHub issues, matching crates/engine/src/inbox.rs.
+export interface NewIssue {
+  project: string;
+  number: number;
+  title: string;
+}
+
+export interface Inbox {
+  issues: NewIssue[];
+  /** One line per project whose issues couldn't be read. */
+  problems: string[];
+}
+
+export interface IssueDraft {
+  project: string;
+  number: number;
+  title: string;
+  body: string;
+  done_when: string[];
+}
+
+export function readInbox(): Promise<Inbox> {
+  return invoke<Inbox>('read_inbox');
+}
+
+export function readIssue(project: string, number: number): Promise<IssueDraft> {
+  return invoke<IssueDraft>('read_issue', { project, number });
+}
+
+export function openIssue(project: string, number: number): Promise<void> {
+  return invoke('open_issue', { project, number });
 }

@@ -1,11 +1,21 @@
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { quit, readDetail, readOverview, type Detail, type Overview } from './api';
+import {
+  quit,
+  readDetail,
+  readIssue,
+  readOverview,
+  type Detail,
+  type IssueDraft,
+  type NewIssue,
+  type Overview,
+} from './api';
 import { Dialog } from './Dialog';
 import { Filter } from './Filter';
 import { Header } from './Header';
 import { Icon } from './Icon';
+import { useInbox } from './inbox';
 import { Menu, type Page } from './Menu';
 import { NewTask } from './NewTask';
 import { Projects } from './Projects';
@@ -112,6 +122,8 @@ export function App() {
   const [picked, setPicked] = useState<number | null>(null);
   const [doneOpen, setDoneOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  // the issue New task is filled in from, while it is
+  const [issue, setIssue] = useState<IssueDraft | null>(null);
   // a task just made, to be opened as soon as the list has it
   const [made, setMade] = useState<number | null>(null);
 
@@ -123,6 +135,20 @@ export function App() {
   const open = shown.find((task) => task.id === picked) ?? shown[0];
   const canAdd = !!overview?.projects.length;
   const startAdding = () => canAdd && setAdding(true);
+  const inbox = useInbox(overview?.projects.map((p) => p.name).join('\n'));
+  const newIssues = inbox.issues.filter((found) => !project || found.project === project);
+  // a problem line starts with the project it is about
+  const issueProblems = inbox.problems.filter((line) => !project || line.startsWith(`${project}: `));
+  const fromIssue = (found: NewIssue) => {
+    toast.show(`Reading issue #${found.number}`);
+    readIssue(found.project, found.number).then(
+      (draft) => {
+        setIssue(draft);
+        setAdding(true);
+      },
+      (reason) => toast.show(String(reason)),
+    );
+  };
   const tray = useTray(startAdding);
   // once shown, a task stays open when the list changes around it
   const openId = open?.id;
@@ -188,6 +214,9 @@ export function App() {
                     doneOpen={doneOpen}
                     onSelect={setPicked}
                     onToggleDone={() => setDoneOpen(!doneOpen)}
+                    issues={newIssues}
+                    problems={issueProblems}
+                    onIssue={fromIssue}
                   />
                 </>
               )}
@@ -227,7 +256,11 @@ export function App() {
       <NewTask
         open={adding}
         project={project}
-        onClose={() => setAdding(false)}
+        issue={issue}
+        onClose={() => {
+          setAdding(false);
+          setIssue(null);
+        }}
         onCreated={(task, into) => {
           // one that the filter would hide must be seen
           if (project !== null && project !== into) setChosen(null);
@@ -235,6 +268,7 @@ export function App() {
           setMade(task.id);
           toast.show(`Created "${task.title}"`);
           refresh();
+          inbox.reload();
         }}
       />
       <Dialog
