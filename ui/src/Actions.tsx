@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 
 import { act, type Action, type Detail, type TaskIcon } from './api';
 
@@ -28,6 +28,13 @@ export function Actions({ id, detail, icon, onDone }: Props) {
     setError(null);
   };
 
+  // cancelling puts the keyboard back on the button that asked, once
+  const back = useRef<Action['kind'] | null>(null);
+  const cancel = () => {
+    back.current = asked?.kind ?? null;
+    close();
+  };
+
   const send = async (action: Action, seen: string) => {
     setSending(true);
     setError(null);
@@ -43,7 +50,7 @@ export function Actions({ id, detail, icon, onDone }: Props) {
   };
 
   const escape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape') cancel();
   };
 
   if (!detail.actions.length) return null;
@@ -76,7 +83,7 @@ export function Actions({ id, detail, icon, onDone }: Props) {
               type="button"
               className="button quiet layered"
               autoFocus={question.ask.input === 'none'}
-              onClick={close}
+              onClick={cancel}
             >
               {question.ask.cancel}
             </button>
@@ -90,6 +97,11 @@ export function Actions({ id, detail, icon, onDone }: Props) {
               type="button"
               className={index === 0 ? `button ${main}` : 'button quiet layered'}
               disabled={busy}
+              ref={(button) => {
+                if (!button || back.current !== action.kind) return;
+                back.current = null;
+                button.focus();
+              }}
               onClick={() => {
                 if (!action.ask) return void send(action, detail.seen);
                 setError(null);
