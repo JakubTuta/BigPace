@@ -44,6 +44,9 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
             State::Done | State::Merged => bail!("task {id} is already done"),
             _ => {}
         }
+        if let Some(note) = &note {
+            store.log(id, &format!("you told the agents: {note}"))?;
+        }
         task.notes.extend(note);
         task.limit_hits = 0;
         // you may have run CI again on GitHub: look once more, even at the same commit
@@ -86,6 +89,7 @@ pub fn request_changes(store: &Store, id: u64, comment: &str) -> Result<Task> {
         } else {
             "plan"
         };
+        store.log(id, &format!("you asked for changes: {comment}"))?;
         task.notes.push(comment.to_string());
         task.feedback = Some(format!("Change the {what} as the person has said."));
         task.limit_hits = 0;

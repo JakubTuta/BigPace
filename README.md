@@ -20,6 +20,7 @@ devagent task run 1                             # stops when the plan is ready
 devagent task approve 1                         # or: devagent task changes 1 "keep the old signature"
 devagent task show 1                            # history and result
 devagent task remove 1                          # deletes its sandbox folder; the branch stays
+devagent stats                                  # rounds, time and plan usage, per task and role
 ```
 
 ### GitHub

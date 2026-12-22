@@ -1,5 +1,6 @@
 //! `devagent`: drives the engine from the command line.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,6 +17,7 @@ use devagent_engine::process::{Cancel, end_children_with_this_process};
 use devagent_engine::publish;
 use devagent_engine::sandbox::{Sandbox, WslSandbox};
 use devagent_engine::state::{Need, State};
+use devagent_engine::stats::{self, Run, Total};
 use devagent_engine::store::{self, Request, Store};
 use devagent_engine::task::{Check, Finish, Project, Size, Task};
 use devagent_engine::tools;
@@ -44,6 +46,8 @@ enum Top {
         #[arg(long)]
         project: Option<String>,
     },
+    /// What the agent runs took: rounds, time, tokens and plan usage
+    Stats,
     /// Work on every queued task, two at a time, waiting out usage limits
     Work {
         /// Keep running when there is nothing to do, and pick up new work
@@ -224,6 +228,7 @@ fn main() -> Result<()> {
         Top::Project(command) => project(&store, command),
         Top::Task(command) => task(&store, &sandbox, &data, command),
         Top::Inbox { project } => inbox(&store, project),
+        Top::Stats => stats_report(&store),
         Top::Work { watch, parallel } => {
             if !drive(&store, &data, parallel.into(), watch)? {
                 bail!("Dev Agent is already working in another window");
@@ -294,6 +299,63 @@ fn list(store: &Store) -> Result<()> {
             task.project
         );
     }
+    Ok(())
+}
+
+fn stats_report(store: &Store) -> Result<()> {
+    let mut all = Vec::new();
+    println!(
+        "{:>4}  {:<30}  {:>6}  {:>4}  {:>7}  {:>7}  {:>9}  {:>6}",
+        "task", "state", "rounds", "runs", "minutes", "output", "API price", "5-hour"
+    );
+    for task in store.tasks()? {
+        let runs = store.runs(task.id)?;
+        if runs.is_empty() {
+            continue;
+        }
+        let total = Total::of(&runs);
+        println!(
+            "{:>4}  {:<30}  {:>6}  {:>4}  {:>7.1}  {:>6.1}k  {:>9.2}  {:>5.0}%  {}",
+            task.id,
+            label(store, &task)?,
+            stats::rounds(&runs),
+            total.runs,
+            total.seconds / 60.0,
+            total.output_tokens as f64 / 1000.0,
+            total.cost_usd,
+            stats::window_points(&runs),
+            task.title
+        );
+        all.extend(runs);
+    }
+    if all.is_empty() {
+        println!("No agent runs recorded yet.");
+        return Ok(());
+    }
+
+    println!(
+        "\n{:<12}  {:<7}  {:>4}  {:>9}  {:>7}  {:>7}  {:>9}",
+        "role", "model", "runs", "no answer", "minutes", "output", "API price"
+    );
+    let mut kinds: BTreeMap<(&str, &str), Vec<&Run>> = BTreeMap::new();
+    for run in &all {
+        kinds.entry((&run.role, &run.model)).or_default().push(run);
+    }
+    for ((role, model), runs) in kinds {
+        let total = Total::of(runs);
+        println!(
+            "{role:<12}  {model:<7}  {:>4}  {:>9}  {:>7.1}  {:>6.1}k  {:>9.2}",
+            total.runs,
+            total.unanswered,
+            total.seconds / 60.0,
+            total.output_tokens as f64 / 1000.0,
+            total.cost_usd
+        );
+    }
+    println!(
+        "\nAPI price is what the tokens would cost without your plan: for comparing, not a charge.\n\
+         5-hour is how far that window moved during the task's runs, whatever else used it then."
+    );
     Ok(())
 }
 

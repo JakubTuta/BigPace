@@ -227,6 +227,7 @@ impl AgentRunner for FakeAgent {
         Ok(AgentReport {
             end: turn.end,
             usage: None,
+            spent: None,
         })
     }
 }
@@ -461,6 +462,10 @@ fn a_task_goes_from_plan_to_a_branch_in_the_users_repository() {
     let task = fixture.advance();
     assert_eq!(task.state, State::Done);
     assert!(fixture.all_turns_used());
+    let runs = fixture.store.runs(task.id).unwrap();
+    let roles: Vec<_> = runs.iter().map(|run| run.role.as_str()).collect();
+    assert_eq!(roles, ["planner", "tester", "implementer", "reviewer"]);
+    assert_eq!(crate::stats::rounds(&runs), 1);
 
     let branch = &task.branch;
     let log = fixture.project(&["log", "--format=%an|%s", &format!("main..{branch}")]);

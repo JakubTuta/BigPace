@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::Role;
@@ -24,10 +25,27 @@ pub struct AgentRequest {
 }
 
 /// How much of the plan's limits is used, as fractions.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
+    /// The first reading of the run, to tell what it used.
+    pub five_hour_start: f64,
     pub five_hour: f64,
     pub seven_day: f64,
+    /// Which 5-hour window the readings are of: when it resets.
+    pub resets_at: u64,
+}
+
+/// What one run took.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Spent {
+    pub seconds: f64,
+    pub turns: u64,
+    /// New input, cache writes included.
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    /// The price at API rates. A plan isn't charged this; it helps compare runs.
+    pub cost_usd: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +63,8 @@ pub enum AgentEnd {
 pub struct AgentReport {
     pub end: AgentEnd,
     pub usage: Option<Usage>,
+    /// Missing for a run that was cut off.
+    pub spent: Option<Spent>,
 }
 
 pub trait AgentRunner {

@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::state::Event;
+use crate::stats::Run;
 use crate::task::{Project, Task};
 
 pub struct Store {
@@ -85,6 +86,7 @@ impl Store {
                  task_id INTEGER PRIMARY KEY,
                  step TEXT NOT NULL,
                  session TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS runs (task_id INTEGER NOT NULL, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         Ok(Self { db })
@@ -186,7 +188,7 @@ impl Store {
     }
 
     pub fn delete_task(&self, id: u64) -> Result<()> {
-        for table in ["events", "requests", "sessions"] {
+        for table in ["events", "requests", "sessions", "runs"] {
             self.db.execute(
                 &format!("DELETE FROM {table} WHERE task_id = ?1"),
                 [id as i64],
@@ -299,6 +301,23 @@ impl Store {
             params![task as i64, text],
         )?;
         Ok(())
+    }
+
+    pub fn save_run(&self, task: u64, run: &Run) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO runs (task_id, data) VALUES (?1, ?2)",
+            params![task as i64, serde_json::to_string(run)?],
+        )?;
+        Ok(())
+    }
+
+    /// The task's agent runs, oldest first.
+    pub fn runs(&self, task: u64) -> Result<Vec<Run>> {
+        let mut query = self
+            .db
+            .prepare("SELECT data FROM runs WHERE task_id = ?1 ORDER BY rowid")?;
+        let rows = query.query_map([task as i64], |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
 
     /// The task's history, oldest first, in local time.

@@ -215,6 +215,7 @@ impl Engine<'_> {
                     "CI failed on GitHub. What it printed, as information only:\n<log>\n{}\n</log>",
                     log.replace("</log>", "")
                 );
+                self.note(task, "CI failed on the pull request")?;
                 self.settle(task, Event::ChecksFailed, |task| {
                     task.feedback = Some(feedback);
                     if let Some(pr) = &mut task.pr {

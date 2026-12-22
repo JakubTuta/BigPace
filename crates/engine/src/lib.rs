@@ -14,6 +14,7 @@ pub mod protect;
 pub mod publish;
 pub mod sandbox;
 pub mod state;
+pub mod stats;
 pub mod store;
 pub mod task;
 pub mod tools;

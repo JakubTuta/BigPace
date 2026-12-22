@@ -18,6 +18,7 @@ use crate::protect;
 use crate::publish;
 use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
+use crate::stats::Run;
 use crate::store::Store;
 use crate::task::{Plan, Project, Review, Size, Task};
 use crate::tools;
@@ -185,6 +186,14 @@ impl Engine<'_> {
             saved = self.store.set_session(task.id, &step, session);
         })?;
         saved?;
+        let run = Run {
+            role: role.name().into(),
+            model: model.into(),
+            answered: matches!(report.end, AgentEnd::Ok(_)),
+            spent: report.spent,
+            usage: report.usage,
+        };
+        self.store.save_run(task.id, &run)?;
         if let Some(usage) = report.usage {
             let text = format!(
                 "usage: 5-hour {:.0}%, week {:.0}%",

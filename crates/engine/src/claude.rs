@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::agent::{AgentEnd, AgentReport, AgentRequest, AgentRunner, Usage};
+use crate::agent::{AgentEnd, AgentReport, AgentRequest, AgentRunner, Spent, Usage};
 use crate::models::Role;
 use crate::process::{self, Cancel};
 use crate::sandbox::{task_paths, wsl};
@@ -59,6 +59,7 @@ pub struct StreamCheck {
     started: bool,
     limit_reset: Option<u64>,
     usage: Option<Usage>,
+    spent: Option<Spent>,
     end: Option<AgentEnd>,
     session: Option<String>,
 }
@@ -70,6 +71,7 @@ impl StreamCheck {
             started: false,
             limit_reset: None,
             usage: None,
+            spent: None,
             end: None,
             session: None,
         }
@@ -132,9 +134,12 @@ impl StreamCheck {
     fn rate_limit(&mut self, info: &Value) -> ControlFlow<()> {
         let window = |name: &str| info["unifiedWindows"][name]["utilization"].as_f64();
         if let (Some(five_hour), Some(seven_day)) = (window("five_hour"), window("seven_day")) {
+            let resets_at = info["unifiedWindows"]["five_hour"]["resetsAt"].as_u64();
             self.usage = Some(Usage {
+                five_hour_start: self.usage.map_or(five_hour, |usage| usage.five_hour_start),
                 five_hour,
                 seven_day,
+                resets_at: resets_at.unwrap_or(0),
             });
         }
         if info["isUsingOverage"] != false {
@@ -147,6 +152,15 @@ impl StreamCheck {
     }
 
     fn result(&mut self, event: &Value) {
+        let count = |name: &str| event["usage"][name].as_u64().unwrap_or(0);
+        self.spent = Some(Spent {
+            seconds: event["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0,
+            turns: event["num_turns"].as_u64().unwrap_or(0),
+            input_tokens: count("input_tokens") + count("cache_creation_input_tokens"),
+            cached_tokens: count("cache_read_input_tokens"),
+            output_tokens: count("output_tokens"),
+            cost_usd: event["total_cost_usd"].as_f64().unwrap_or(0.0),
+        });
         // `subtype` says "success" even when the run failed.
         self.end = Some(if event["is_error"] != false {
             match self.limit_reset {
@@ -180,6 +194,7 @@ impl StreamCheck {
         AgentReport {
             end,
             usage: self.usage,
+            spent: self.spent,
         }
     }
 }
@@ -286,7 +301,7 @@ mod tests {
     // Shaped like a real run of Claude Code 2.1.355 in the sandbox.
     const INIT: &str = r#"{"type":"system","subtype":"init","apiKeySource":"none","sandbox_enabled":true,"mcp_servers":[],"tools":["Glob","Grep","Read","StructuredOutput"]}"#;
     const LIMITS: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797963000,"isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.17},"seven_day":{"utilization":0.02}}}}"#;
-    const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"codeword":"BLUE"},"result":"x"}"#;
+    const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"codeword":"BLUE"},"result":"x","duration_ms":7500,"num_turns":3,"total_cost_usd":0.5,"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":40}}"#;
 
     fn report(role: Role, lines: &[&str]) -> AgentReport {
         let mut check = StreamCheck::new(role);
@@ -303,6 +318,9 @@ mod tests {
         let report = report(Role::Planner, &[INIT, LIMITS, "not json", DONE]);
         assert_eq!(report.end, AgentEnd::Ok(json!({"codeword": "BLUE"})));
         assert_eq!(report.usage.unwrap().five_hour, 0.17);
+        let spent = report.spent.unwrap();
+        assert_eq!((spent.seconds, spent.turns), (7.5, 3));
+        assert_eq!((spent.input_tokens, spent.output_tokens), (106, 40));
     }
 
     #[test]
