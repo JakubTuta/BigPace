@@ -383,6 +383,10 @@ fn actions(task: &Task) -> Vec<Action> {
                     list.push(with_note("Anything it should know?", "Try again"));
                     list.extend(open_pr());
                 }
+                Need::ConfirmTests { .. } => {
+                    list.push(action(Kind::Approve, "Use this command"));
+                    list.push(with_note("What should it do differently?", "Try again"));
+                }
                 Need::CiFiles { .. } => {
                     let mut allow = asking(
                         Kind::Approve,
@@ -429,7 +433,8 @@ fn step_of(state: &State) -> Option<usize> {
             Need::NoTestsWritten
             | Need::NewTestsPass
             | Need::NewTestsFail
-            | Need::TestDisputed { .. } => Some(1),
+            | Need::TestDisputed { .. }
+            | Need::ConfirmTests { .. } => Some(1),
             Need::CiFiles { .. } => Some(4),
             _ => step_of(resume),
         },
@@ -511,7 +516,10 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
             Need::BaselineFailing { .. } => {
                 "The checks fail before any change, so there is nothing to compare with."
             }
-            Need::NoTestsWritten => "The tester finished without writing a test.",
+            Need::NoTestsWritten => "The tester finished without a test that can be run.",
+            Need::ConfirmTests { .. } => {
+                "The tester set up tests. Read the command before it is used."
+            }
             Need::NewTestsPass => "The new tests already pass, so they don't prove anything yet.",
             Need::NewTestsFail => "The new tests fail although nothing should change.",
             Need::StepFailed { .. } => "A step didn't finish.",
@@ -690,6 +698,13 @@ fn sections(
                 vec![section("Why", vec![format!("`{file}`"), reason.clone()])]
             }
             Need::Question { text } => said("The question", text),
+            Need::ConfirmTests { command, setup } => {
+                let mut sections = vec![output("Test command", command)];
+                if let Some(setup) = setup {
+                    sections.push(output("Setup, with network access", setup));
+                }
+                sections
+            }
             Need::SetupFailed { output: text } => vec![output("Setup output", text)],
             Need::BaselineFailing { output: text } => vec![output("Check output", text)],
             Need::Blocked { reason } => vec![section(
@@ -937,6 +952,8 @@ mod tests {
                 max_rounds: None,
                 dev_branch: None,
                 env_file: None,
+                gate: Default::default(),
+                risky_paths: Vec::new(),
             })
             .unwrap();
         store

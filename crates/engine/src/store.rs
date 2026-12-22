@@ -166,6 +166,12 @@ impl Store {
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
     }
 
+    pub fn delete_project(&self, name: &str) -> Result<()> {
+        self.db
+            .execute("DELETE FROM projects WHERE name = ?1", [name])?;
+        Ok(())
+    }
+
     /// Runs `work` while no other process can write.
     fn alone<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
         let transaction = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
@@ -578,6 +584,8 @@ mod tests {
             max_rounds: None,
             dev_branch: None,
             env_file: None,
+            gate: Default::default(),
+            risky_paths: Vec::new(),
         };
         store.save_project(&project).unwrap();
         assert!(!store.setup_needed().unwrap());

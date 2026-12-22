@@ -151,6 +151,8 @@ mod tests {
                     max_rounds: None,
                     dev_branch: None,
                     env_file: None,
+                    gate: Default::default(),
+                    risky_paths: Vec::new(),
                 })
                 .unwrap();
         }

@@ -64,6 +64,11 @@ pub enum Need {
         output: String,
     },
     NoTestsWritten,
+    /// The tester set tests up where there were none: the command is the person's to allow.
+    ConfirmTests {
+        command: String,
+        setup: Option<String>,
+    },
     NewTestsPass,
     NewTestsFail,
     TestDisputed {
@@ -189,6 +194,7 @@ impl Need {
             Need::SetupFailed { .. } => "project setup failed".into(),
             Need::BaselineFailing { .. } => "checks fail before any change".into(),
             Need::NoTestsWritten => "the tester wrote no tests".into(),
+            Need::ConfirmTests { .. } => "confirm the test command".into(),
             Need::NewTestsPass => "the new tests pass before any change".into(),
             Need::NewTestsFail => "the new tests fail although nothing should change".into(),
             Need::TestDisputed { file, .. } => format!("a test is disputed ({file})"),
@@ -209,6 +215,7 @@ impl Need {
         match self {
             Need::SetupFailed { output } | Need::BaselineFailing { output } => Some(output),
             Need::Question { text } => Some(text),
+            Need::ConfirmTests { command, .. } => Some(command),
             Need::CiFiles { files, .. } => Some(files),
             Need::TestDisputed { reason, .. }
             | Need::Blocked { reason }

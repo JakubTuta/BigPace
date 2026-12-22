@@ -7,7 +7,7 @@ use crate::github::{Ci, NewPr, PrState, PrStatus, plain, quiet};
 use crate::pipeline::Engine;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
-use crate::task::{Finish, Project, PullRequest, Size, Task};
+use crate::task::{Finish, Gate, Project, PullRequest, Size, Task};
 use crate::worker::now;
 
 /// After a push, how long before CI's answer is taken: GitHub needs a moment to start all of it.
@@ -167,6 +167,9 @@ impl Engine<'_> {
         match status.state {
             PrState::Merged => {
                 // the work is on GitHub now; the branch stays in the user's repository
+                if task.test_command.is_some() {
+                    self.adopt_checks(task)?;
+                }
                 if self.settle(task, Event::Merged, |_| {})?
                     && let Err(error) = self.sandbox.remove(&task.key())
                 {
@@ -296,6 +299,23 @@ fn github_of(project: &Project) -> Result<&str> {
     })
 }
 
+impl Engine<'_> {
+    /// Takes the commands a task set up as the project's own, now that its tests are merged.
+    fn adopt_checks(&self, task: &Task) -> Result<()> {
+        let mut project = self.store.project(&task.project)?;
+        if project.gate != Gate::SetUp {
+            return Ok(());
+        }
+        project.gate = Gate::Tests;
+        project.checks.test = task.test_command.clone().unwrap_or_default();
+        if task.setup_command.is_some() {
+            project.checks.setup.clone_from(&task.setup_command);
+        }
+        self.store.save_project(&project)?;
+        self.note(task, "the project now has a test command")
+    }
+}
+
 /// Why this change should not be merged without a person looking.
 fn risk(task: &Task) -> Option<&'static str> {
     if task.size == Size::Critical {
@@ -307,7 +327,7 @@ fn risk(task: &Task) -> Option<&'static str> {
     {
         Some("the plan touches risky areas")
     } else if !task.warnings.is_empty() {
-        Some("the change edits how checks run")
+        Some("there is something to check first")
     } else {
         None
     }

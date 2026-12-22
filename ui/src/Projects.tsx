@@ -1,20 +1,32 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 
 import {
   addProject,
+  changeBranches,
   changeChecks,
   changeEnvFile,
   changeOverrides,
   chooseProjectFolder,
   readAutoMergeRefusal,
   readProjects,
+  removeProject,
+  scoutProject,
   tryCommand,
   type Checks,
   type Finish,
   type Found,
+  type Gate,
   type Overrides,
   type Overview,
   type Project,
+  type Scouted,
 } from './api';
 import { Icon } from './Icon';
 import { moveFocus } from './TaskList';
@@ -25,6 +37,12 @@ const appFinish: Record<Finish, string> = {
   auto_merge: 'merge when checks pass',
   dev_branch: 'integration branch',
   keep_branch: 'keep the branch',
+};
+
+const gateLabel: Record<Gate, string> = {
+  tests: 'Tests confirmed',
+  set_up: 'No tests yet',
+  open: 'No test gate',
 };
 
 /** The commands as the engine would keep them, to tell whether anything changed. */
@@ -80,6 +98,57 @@ function commands(checks: Checks, detected: Checks): Command[] {
       }),
     })),
   ];
+}
+
+/** The scout's commands over the ones there; what it didn't find stays. */
+function merged(current: Checks, scouted: Checks): Checks {
+  const found = new Map(scouted.others.map((check) => [check.name, check]));
+  const others = current.others.map((check) => found.get(check.name) ?? check);
+  return {
+    setup: scouted.setup ?? current.setup,
+    test: scouted.test || current.test,
+    others: [
+      ...others,
+      ...scouted.others.filter((check) => !current.others.some((c) => c.name === check.name)),
+    ],
+  };
+}
+
+/** How one "Ask scout" went. */
+interface Scout {
+  busy: boolean;
+  why?: string;
+  error?: string;
+}
+
+function ScoutButton({ scout, onAsk }: { scout: Scout | undefined; onAsk: () => void }) {
+  return (
+    <button
+      type="button"
+      className="button quiet layered"
+      title="An agent reads the project and suggests the commands. It uses a little of your plan."
+      disabled={scout?.busy}
+      onClick={onAsk}
+    >
+      {scout?.busy ? 'Scout is reading' : 'Ask scout'}
+    </button>
+  );
+}
+
+function ScoutSaid({ scout }: { scout: Scout | undefined }) {
+  if (scout?.error) {
+    return (
+      <p role="alert" className="action-error">
+        {scout.error}
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="hint">
+      {scout?.why &&
+        `Suggested by the scout. Read each command before you confirm it. ${scout.why}`}
+    </p>
+  );
 }
 
 /** Errors are at the end of what a command prints, so it opens there. */
@@ -165,6 +234,19 @@ interface AddProps {
   onPending?: (pending: boolean) => void;
 }
 
+const gates: { value: Gate; label: string; hint: string }[] = [
+  {
+    value: 'set_up',
+    label: 'Let the tester set up tests',
+    hint: 'The first task starts by adding a test setup.',
+  },
+  {
+    value: 'open',
+    label: 'Run without a test gate',
+    hint: 'Tasks in this project get a warning badge.',
+  },
+];
+
 /** A folder, what was found in it, and the buttons that add it. */
 export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
   const [found, setFound] = useState<Found | null>(null);
@@ -172,6 +254,26 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
   const [detected, setDetected] = useState<Checks | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // what to do where no test command is found
+  const [gate, setGate] = useState<Gate | null>(null);
+  const [scout, setScout] = useState<Scout>();
+
+  const ask = async () => {
+    if (!found) return;
+    const { repo, base } = found;
+    setScout({ busy: true });
+    let said: Scouted;
+    try {
+      said = await scoutProject(repo, base);
+    } catch (reason) {
+      return setScout({ busy: false, error: String(reason) });
+    }
+    setScout({ busy: false, why: said.why });
+    // another folder may have been chosen meanwhile
+    setFound(
+      (now) => now && (now.repo === repo ? { ...now, checks: merged(now.checks, said.checks) } : now),
+    );
+  };
 
   const choose = async () => {
     setBusy(true);
@@ -181,6 +283,8 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
       if (chosen) {
         setFound(chosen);
         setDetected(chosen.checks);
+        setGate(null);
+        setScout(undefined);
         onPending?.(true);
       }
     } catch (reason) {
@@ -196,7 +300,7 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
     setBusy(true);
     setError(null);
     try {
-      onAdded(await addProject(found), found);
+      onAdded(await addProject(found, gate ?? 'tests'), found);
     } catch (reason) {
       setError(String(reason));
       setBusy(false);
@@ -205,6 +309,7 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
 
   const change = (part: Partial<Found>) => setFound((now) => now && { ...now, ...part });
   const fields = found ? commands(found.checks, detected ?? found.checks) : [];
+  const typed = Boolean(found?.checks.test.trim());
 
   return (
     <>
@@ -243,10 +348,24 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
                   <Icon name="caution" />
                   No tests found
                 </h2>
-                <p>
-                  Big Pace needs a command that runs this project's tests. Type it below, or add
-                  tests to the project first.
-                </p>
+                <div className="radio-boxes" role="radiogroup" aria-label="Without tests">
+                  {gates.map((choice) => (
+                    <label key={choice.value} className="radio-box">
+                      <input
+                        type="radio"
+                        name="gate"
+                        disabled={typed}
+                        checked={!typed && gate === choice.value}
+                        onChange={() => setGate(choice.value)}
+                      />
+                      <span>
+                        <strong>{choice.label}</strong>
+                        <span>{choice.hint}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p>Or type the command that runs the tests. Adding the project confirms it.</p>
               </>
             ) : (
               <>
@@ -262,6 +381,10 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
                 onChange={(checks) => change({ checks })}
               />
             ))}
+            <div className="actions">
+              <ScoutButton scout={scout} onAsk={() => void ask()} />
+            </div>
+            <ScoutSaid scout={scout} />
           </section>
         </>
       )}
@@ -275,7 +398,7 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
           <button
             type="button"
             className="button light"
-            disabled={busy || !found.name.trim() || !found.checks.test.trim()}
+            disabled={busy || !found.name.trim() || !(typed || gate)}
             onClick={() => void add()}
           >
             Add project
@@ -361,6 +484,164 @@ function EnvFile({ project, onSaved }: { project: Project; onSaved: () => Promis
   );
 }
 
+interface BranchProps {
+  project: Project;
+  onSaved: () => Promise<void>;
+}
+
+/** Where tasks start from, and the branch they can be merged into. */
+function Branches({ project, onSaved }: BranchProps) {
+  const [dev, setDev] = useState(project.dev_branch ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const changed = dev.trim() !== (project.dev_branch ?? '');
+  const save = (base: string, devBranch: string | null) => {
+    setError(null);
+    changeBranches(project.name, base, devBranch)
+      .then(onSaved)
+      .catch((reason) => setError(String(reason)));
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    save(project.base, dev.trim() || null);
+  };
+  return (
+    <section className="commands">
+      <div>
+        <h2>Branches</h2>
+        <p>A change here counts for tasks that have not started.</p>
+      </div>
+      <div className="field">
+        <label htmlFor="project-base">Tasks start from</label>
+        <select
+          id="project-base"
+          value={project.base}
+          onChange={(event) => save(event.target.value, project.dev_branch)}
+        >
+          {!project.branches.includes(project.base) && <option>{project.base}</option>}
+          {project.branches.map((branch) => (
+            <option key={branch}>{branch}</option>
+          ))}
+        </select>
+      </div>
+      {project.github && (
+        <form className="field" onSubmit={submit}>
+          <label htmlFor="project-dev">Integration branch</label>
+          <div className="command-line">
+            <input
+              id="project-dev"
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="None"
+              value={dev}
+              onChange={(event) => setDev(event.target.value)}
+            />
+            <button type="submit" className="button outline layered" disabled={!changed}>
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+      {error && (
+        <p role="alert" className="action-error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** One field for the paths, separated by commas, saved on Enter or on leaving it. */
+function RiskyPaths({ paths, onSave }: { paths: string[]; onSave: (paths: string[]) => void }) {
+  const kept = paths.join(', ');
+  const [text, setText] = useState(kept);
+  useEffect(() => setText(kept), [kept]);
+  const save = () => {
+    const written = text
+      .split(',')
+      .map((path) => path.trim())
+      .filter(Boolean);
+    if (written.join(', ') !== kept) onSave(written);
+  };
+  return (
+    <div className="field">
+      <label htmlFor="project-risky">Risky paths</label>
+      <input
+        id="project-risky"
+        type="text"
+        spellCheck={false}
+        autoComplete="off"
+        placeholder="src/auth, db/migrations"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => event.key === 'Enter' && save()}
+      />
+    </div>
+  );
+}
+
+/** "Remove project", and the question that takes its place. */
+function Remove({ name, onRemove }: { name: string; onRemove: () => Promise<void> }) {
+  const [asked, setAsked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // cancelling puts the keyboard back on the button that asked
+  const back = useRef(false);
+  const cancel = () => {
+    back.current = true;
+    setAsked(false);
+    setError(null);
+  };
+  const remove = () => {
+    setBusy(true);
+    setError(null);
+    onRemove().catch((reason) => {
+      setError(String(reason));
+      setBusy(false);
+    });
+  };
+  return (
+    <section className="commands">
+      {asked ? (
+        <div className="question" onKeyDown={(event) => event.key === 'Escape' && cancel()}>
+          <p>
+            Remove {name} from Big Pace? Its finished tasks go from the list. The folder and its
+            branches stay.
+          </p>
+          <div className="actions">
+            <button type="button" className="button light" disabled={busy} onClick={remove}>
+              Remove project
+            </button>
+            <button type="button" className="button quiet layered" autoFocus onClick={cancel}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="actions">
+          <button
+            type="button"
+            className="button quiet layered"
+            ref={(button) => {
+              if (!button || !back.current) return;
+              back.current = false;
+              button.focus();
+            }}
+            onClick={() => setAsked(true)}
+          >
+            Remove project
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="action-error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 interface PanelProps {
   project: Project;
   draft: Checks;
@@ -372,7 +653,11 @@ interface PanelProps {
   onConfirm: () => Promise<void>;
   onUndo: () => void;
   onOverrides: (overrides: Overrides) => Promise<void>;
-  onEnvFile: () => Promise<void>;
+  /** Something was saved by a part of the page itself. */
+  onSaved: () => Promise<void>;
+  onRemove: () => Promise<void>;
+  scout: Scout | undefined;
+  onScout: () => void;
 }
 
 function ProjectPanel(props: PanelProps) {
@@ -381,6 +666,7 @@ function ProjectPanel(props: PanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const changed = tidy(draft) !== tidy(project.checks);
+  const gated = project.gate === 'tests';
 
   // GitHub is asked whether it would merge by itself
   useEffect(() => {
@@ -424,13 +710,21 @@ function ProjectPanel(props: PanelProps) {
       <section className="commands">
         <div className="section-head">
           <h2>Test commands</h2>
-          {!changed && (
+          {!changed && gated && (
             <span className="state-done confirmed">
               <Icon name="done" size={16} />
               Confirmed
             </span>
           )}
         </div>
+        {!gated && (
+          <p className="caution-line">
+            <Icon name="caution" size={18} />
+            {project.gate === 'set_up'
+              ? 'No tests yet. The next task sets them up. Once its branch is merged, give the command here.'
+              : 'No test gate. Tasks get a warning badge. A test command turns the gate on.'}
+          </p>
+        )}
         <p>
           {changed
             ? 'Tasks keep using the confirmed commands until you confirm these.'
@@ -455,21 +749,25 @@ function ProjectPanel(props: PanelProps) {
             </button>
           </CommandField>
         ))}
-        {changed && (
-          <div className="actions">
-            <button
-              type="button"
-              className="button light"
-              disabled={!draft.test.trim()}
-              onClick={() => attempt(onConfirm())}
-            >
-              Confirm commands
-            </button>
-            <button type="button" className="button quiet layered" onClick={onUndo}>
-              Undo changes
-            </button>
-          </div>
-        )}
+        <div className="actions">
+          {changed && (
+            <>
+              <button
+                type="button"
+                className="button light"
+                disabled={gated && !draft.test.trim()}
+                onClick={() => attempt(onConfirm())}
+              >
+                Confirm commands
+              </button>
+              <button type="button" className="button quiet layered" onClick={onUndo}>
+                Undo changes
+              </button>
+            </>
+          )}
+          {!project.missing && <ScoutButton scout={props.scout} onAsk={props.onScout} />}
+        </div>
+        <ScoutSaid scout={props.scout} />
         {error && (
           <p role="alert" className="action-error">
             {error}
@@ -477,7 +775,13 @@ function ProjectPanel(props: PanelProps) {
         )}
       </section>
 
-      <EnvFile project={project} onSaved={props.onEnvFile} />
+      <Branches
+        key={`${project.base} ${project.dev_branch}`}
+        project={project}
+        onSaved={props.onSaved}
+      />
+
+      <EnvFile project={project} onSaved={props.onSaved} />
 
       <section className="commands">
         <div>
@@ -536,8 +840,14 @@ function ProjectPanel(props: PanelProps) {
               })}
             </select>
           </div>
+          <RiskyPaths
+            paths={project.overrides.risky_paths}
+            onSave={(risky_paths) => override({ risky_paths })}
+          />
         </div>
       </section>
+
+      <Remove name={project.name} onRemove={props.onRemove} />
     </main>
   );
 }
@@ -557,6 +867,7 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
   const [adding, setAdding] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Checks>>({});
   const [runs, setRuns] = useState<Record<string, Run>>({});
+  const [scouts, setScouts] = useState<Record<string, Scout>>({});
 
   const reload = useCallback(async () => {
     try {
@@ -600,6 +911,22 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
     }
   };
 
+  const askScout = async (project: Project) => {
+    const set = (scout: Scout) => setScouts((now) => ({ ...now, [project.name]: scout }));
+    set({ busy: true });
+    try {
+      const said = await scoutProject(project.repo, project.base);
+      // suggestions only fill the fields: the person still confirms them
+      setDrafts((now) => ({
+        ...now,
+        [project.name]: merged(now[project.name] ?? project.checks, said.checks),
+      }));
+      set({ busy: false, why: said.why });
+    } catch (reason) {
+      set({ busy: false, error: String(reason) });
+    }
+  };
+
   return (
     <div className="body">
       <div className="list-column">
@@ -621,7 +948,7 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
               <span className="row-text">
                 <span className="row-title">{project.name}</span>
                 <span className="row-meta">
-                  {project.missing ? 'Folder not found' : 'Tests confirmed'} ·{' '}
+                  {project.missing ? 'Folder not found' : gateLabel[project.gate]} ·{' '}
                   {running(project.name)} running
                 </span>
               </span>
@@ -667,10 +994,21 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
             await changeOverrides(open.name, overrides);
             await reload();
           }}
-          onEnvFile={async () => {
+          onSaved={async () => {
             await reload();
             onToast('Saved');
+            onChanged();
           }}
+          onRemove={async () => {
+            await removeProject(open.name);
+            forget(open.name);
+            setPicked(null);
+            await reload();
+            onToast(`Removed ${open.name}`);
+            onChanged();
+          }}
+          scout={scouts[open.name]}
+          onScout={() => void askScout(open)}
         />
       ) : (
         <main className="panel">

@@ -167,7 +167,7 @@ pub fn run(sandbox: &dyn Sandbox, task: &str, checks: &Checks) -> Result<Outcome
             .iter()
             .map(|c| (c.name.as_str(), c.command.as_str())),
     );
-    for (name, command) in all {
+    for (name, command) in all.filter(|(_, command)| !command.is_empty()) {
         let mut result = sandbox.run(task, Profile::Checks, command)?;
         if !result.ok {
             result = sandbox.run(task, Profile::Checks, command)?;

@@ -12,6 +12,8 @@ pub enum Role {
     Tester,
     Implementer,
     Reviewer,
+    /// Reads a project to find its check commands. No step of a task.
+    Scout,
 }
 
 impl Role {
@@ -21,6 +23,7 @@ impl Role {
             Role::Tester => "tester",
             Role::Implementer => "implementer",
             Role::Reviewer => "reviewer",
+            Role::Scout => "scout",
         }
     }
 
@@ -38,10 +41,18 @@ impl Role {
     }
 
     pub fn time_limit(self) -> Duration {
-        Duration::from_secs(if self.writes() { 30 } else { 15 } * 60)
+        let minutes = match self {
+            Role::Scout => 5,
+            _ if self.writes() => 30,
+            _ => 15,
+        };
+        Duration::from_secs(minutes * 60)
     }
 
     pub fn model(self, size: Size, last_round: bool) -> &'static str {
+        if self == Role::Scout {
+            return "haiku";
+        }
         let opus = match (self, size) {
             (Role::Tester, _) | (_, Size::Small) => false,
             (Role::Implementer, Size::Normal) => last_round,

@@ -390,6 +390,7 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                     checks,
                     finish: when_done.map(Finish::from),
                     dev_branch,
+                    gate: Default::default(),
                 },
                 &github::login,
             )?;

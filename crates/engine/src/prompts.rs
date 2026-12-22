@@ -37,6 +37,12 @@ pub fn instructions(role: Role, project_instructions: Option<&str>) -> String {
              commit. You have no network: to add a dependency, edit the manifest and say so. If \
              a test is wrong, don't work around it: report it in disputed_test."
         }
+        Role::Scout => {
+            "You find the commands that set up and check the project in this folder. You can only \
+             read. Look at its manifests, its CI files and its README. Answer only with commands \
+             you found evidence for, each one line, run from the top folder. The setup command is \
+             the only one with network access. Leave out what the project doesn't have."
+        }
         Role::Reviewer => {
             "You review a change someone else made. You can only read. Judge each \"Done when\" \
              item separately, in the order given, with concrete evidence from the code or tests. \
@@ -95,7 +101,10 @@ fn plan_text(plan: &Plan) -> String {
 }
 
 fn checks_text(project: &Project) -> String {
-    let mut text = format!("\nTests: `{}`\n", project.checks.test);
+    let mut text = match project.checks.test.as_str() {
+        "" => String::from("\nThe project has no test command.\n"),
+        test => format!("\nTests: `{test}`\n"),
+    };
     for check in &project.checks.others {
         text.push_str(&format!("Also checked: `{}`\n", check.command));
     }
@@ -154,14 +163,21 @@ pub fn worker(task: &Task, project: &Project) -> String {
     )
 }
 
-pub fn tester(task: &Task, project: &Project, fail_first: bool) -> String {
+pub fn tester(task: &Task, project: &Project, fail_first: bool, set_up: bool) -> String {
     let expected = if fail_first {
         "Your tests must fail now, because the change is missing."
     } else {
         "This change must not alter behaviour: your tests describe what the code does now and \
          must pass."
     };
-    format!("{}\n{expected}\n", worker(task, project))
+    let set_up = if set_up && project.checks.test.is_empty() {
+        "This project has no tests yet. Set up a test runner for it: this once you may also \
+         change its manifest and test configuration. Put the one command that runs the tests in \
+         test_command, and the command that installs what they need in setup_command.\n"
+    } else {
+        ""
+    };
+    format!("{}\n{set_up}{expected}\n", worker(task, project))
 }
 
 pub fn reviewer(task: &Task, diff: &str) -> String {
@@ -207,7 +223,8 @@ pub fn schema(role: Role) -> Value {
             json!(["summary", "task_type", "steps", "risky_areas", "questions"]),
         ),
         Role::Tester => object(
-            json!({"summary": text, "question": text}),
+            json!({"summary": text, "question": text, "test_command": text,
+                   "setup_command": text}),
             json!(["summary"]),
         ),
         Role::Implementer => object(
@@ -220,6 +237,11 @@ pub fn schema(role: Role) -> Value {
                 ),
             }),
             json!(["summary"]),
+        ),
+        Role::Scout => object(
+            json!({"setup": text, "test": text, "lint": text, "typecheck": text,
+                   "build": text, "why": text}),
+            json!(["why"]),
         ),
         Role::Reviewer => object(
             json!({
@@ -259,6 +281,8 @@ mod tests {
             max_rounds: None,
             dev_branch: None,
             env_file: None,
+            gate: Default::default(),
+            risky_paths: Vec::new(),
         };
         let told = planner(&task, &project, &["Payments".into()]);
         assert!(told.contains("Risky areas:\n- Payments\n"));

@@ -1,14 +1,17 @@
 //! What the Projects page asks of the engine.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{Result, anyhow};
+use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::github;
 use bigpace_engine::process::Cancel;
-use bigpace_engine::projects::{self, Found, NewProject, Overrides, ProjectView, Trial, Tried};
-use bigpace_engine::sandbox::WslSandbox;
-use bigpace_engine::store;
+use bigpace_engine::projects::{
+    self, Found, NewProject, Overrides, ProjectView, Scouted, Trial, Tried,
+};
 use bigpace_engine::task::Checks;
+use bigpace_engine::{runtime, store};
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -60,6 +63,46 @@ pub fn change_overrides(name: String, overrides: Overrides) -> Result<(), String
     said(open_store().and_then(|store| projects::change_overrides(&store, &name, overrides)))
 }
 
+#[tauri::command(async)]
+pub fn change_branches(
+    name: String,
+    base: String,
+    dev_branch: Option<String>,
+) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_branches(&store, &name, &base, dev_branch)))
+}
+
+#[tauri::command(async)]
+pub fn remove_project(name: String) -> Result<(), String> {
+    said((|| {
+        let sandbox = runtime::sandbox(&store::data_folder()?);
+        projects::remove(&open_store()?, &sandbox, &name)
+    })())
+}
+
+/// "Ask scout". One at a time: they share a folder in the sandbox.
+#[tauri::command(async)]
+pub fn scout_project(repo: PathBuf, base: String) -> Result<Scouted, String> {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    said((|| {
+        let _turn = RUNNING
+            .try_lock()
+            .map_err(|_| anyhow!("the scout is still reading another project"))?;
+        let data = store::data_folder()?;
+        let agent = ClaudeCli {
+            cancel: Cancel::default(),
+        };
+        projects::scout(
+            &open_store()?,
+            &runtime::sandbox(&data),
+            &agent,
+            &repo,
+            &base,
+            &data.join("logs"),
+        )
+    })())
+}
+
 /// "Run once". One at a time: they share a folder in the sandbox.
 #[tauri::command(async)]
 pub fn try_command(name: String, trial: Trial) -> Result<Tried, String> {
@@ -69,10 +112,7 @@ pub fn try_command(name: String, trial: Trial) -> Result<Tried, String> {
             .try_lock()
             .map_err(|_| anyhow!("another command is still running"))?;
         let project = open_store()?.project(&name)?;
-        let sandbox = WslSandbox {
-            temp: store::data_folder()?.join("temp"),
-            cancel: Cancel::default(),
-        };
+        let sandbox = runtime::sandbox(&store::data_folder()?);
         projects::try_command(&sandbox, &project, &trial)
     })())
 }

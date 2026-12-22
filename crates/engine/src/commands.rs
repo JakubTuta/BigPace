@@ -168,6 +168,16 @@ pub fn approve(store: &Store, id: u64) -> Result<Task> {
             task.ci_approved = Some(commit.clone());
             return move_task(store, task, Event::Retried);
         }
+        if let State::NeedsYou {
+            need: Need::ConfirmTests { command, setup },
+            ..
+        } = &task.state
+        {
+            task.test_command = Some(command.clone());
+            task.setup_command = setup.clone();
+            task.verify_tests = true;
+            return move_task(store, task, Event::Retried);
+        }
         let Some(plan) = &task.plan else {
             bail!("there is no plan to approve");
         };

@@ -52,6 +52,20 @@ pub fn is_check_config(path: &str) -> bool {
         || path.starts_with(".cargo/")
 }
 
+/// What a tester may also change where it is asked to set tests up. Not the CI files.
+pub fn is_test_setup(path: &str) -> bool {
+    !path.starts_with(".github/")
+        && !path.starts_with(".cargo/")
+        && (is_manifest(path) || is_check_config(path))
+}
+
+/// Whether `path` is the file or in the folder `under`.
+pub fn is_under(path: &str, under: &str) -> bool {
+    let under = under.trim_end_matches('/');
+    path.strip_prefix(under)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// A change here means dependencies may have changed, so setup has to run again.
 pub fn is_manifest(path: &str) -> bool {
     let name = name_of(path);
@@ -101,6 +115,15 @@ mod tests {
         ] {
             assert!(!is_test_file(path), "{path}");
         }
+    }
+
+    #[test]
+    fn a_path_is_under_a_folder_only_at_a_whole_name() {
+        assert!(is_under("src/auth/login.ts", "src/auth/"));
+        assert!(is_under("src/auth.ts", "src/auth.ts"));
+        assert!(!is_under("src/authors.ts", "src/auth"));
+        assert!(is_test_setup("vitest.config.ts") && is_test_setup("package.json"));
+        assert!(!is_test_setup(".github/workflows/ci.yml") && !is_test_setup("src/a.ts"));
     }
 
     #[test]

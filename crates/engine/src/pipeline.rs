@@ -21,7 +21,7 @@ use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::stats::Run;
 use crate::store::Store;
-use crate::task::{Plan, Project, Review, Size, Task};
+use crate::task::{Gate, Plan, Project, Review, Size, Task};
 use crate::tools;
 use crate::worker::now;
 
@@ -46,6 +46,9 @@ pub struct Engine<'a> {
 struct WorkerAnswer {
     question: Option<String>,
     disputed_test: Option<Dispute>,
+    /// From a tester asked to set tests up.
+    test_command: Option<String>,
+    setup_command: Option<String>,
 }
 
 impl WorkerAnswer {
@@ -120,6 +123,12 @@ impl Engine<'_> {
     }
 
     fn step(&self, task: &mut Task, project: &Project) -> Result<Event> {
+        if task.state == State::Preparing {
+            task.test_command = None;
+            task.setup_command = None;
+            task.verify_tests = false;
+        }
+        let project = &effective(project, task);
         match task.state {
             State::Preparing => self.prepare(task, project),
             State::Planning => self.plan(task, project),
@@ -273,6 +282,15 @@ impl Engine<'_> {
         task.results.clear();
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
+        match project.gate {
+            Gate::Tests => {}
+            Gate::SetUp => task
+                .warnings
+                .push("this task sets up the tests: read them before merging".into()),
+            Gate::Open => task
+                .warnings
+                .push("the project has no tests: nothing proves this works".into()),
+        }
         task.env_files.clear();
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(stuck);
@@ -301,12 +319,7 @@ impl Engine<'_> {
         }
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;
         // Whatever setup and the checks leave behind on untouched code is not part of the task.
-        let leftovers: String = repo
-            .untracked()?
-            .split_terminator('\0')
-            .map(literal_pattern)
-            .collect();
-        self.sandbox.exclude(&key, &leftovers)?;
+        self.exclude_leftovers(task, &repo, |_| false)?;
         self.sandbox.git(&key, &["checkout", "-q", "--", "."])?;
         Ok(if outcome.passed {
             Event::Prepared
@@ -318,8 +331,15 @@ impl Engine<'_> {
     }
 
     fn plan(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        let prompt = prompts::planner(task, project, &self.store.settings()?.risky_areas);
-        let plan: Plan = match self.ask(task, Role::Planner, prompt, false)? {
+        let mut areas = self.store.settings()?.risky_areas;
+        areas.extend(
+            project
+                .risky_paths
+                .iter()
+                .map(|path| format!("Changes under `{path}`")),
+        );
+        let prompt = prompts::planner(task, project, &areas);
+        let mut plan: Plan = match self.ask(task, Role::Planner, prompt, false)? {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
@@ -329,6 +349,9 @@ impl Engine<'_> {
             || task.size == Size::Critical
             || !plan.risky_areas.is_empty()
             || !plan.questions.is_empty();
+        // what the project has decides over what the planner says about tests
+        plan.no_tests = project.gate == Gate::Open;
+        plan.add_tests |= project.gate == Gate::SetUp;
         let write_tests = plan.writes_tests();
         task.plan = Some(plan);
         task.feedback = None;
@@ -338,6 +361,22 @@ impl Engine<'_> {
         })
     }
 
+    /// Keeps what setup and checks left in the folder out of the task, apart from `keep`.
+    fn exclude_leftovers(
+        &self,
+        task: &Task,
+        repo: &Repo,
+        keep: impl Fn(&str) -> bool,
+    ) -> Result<()> {
+        let leftovers: String = repo
+            .untracked()?
+            .split_terminator('\0')
+            .filter(|path| !keep(path))
+            .map(literal_pattern)
+            .collect();
+        self.sandbox.exclude(&task.key(), &leftovers)
+    }
+
     fn write_tests(&self, task: &mut Task, project: &Project) -> Result<Event> {
         // New behaviour is tested by tests that fail until it exists. Where behaviour isn't
         // meant to change, tests that fail now would be asking for a change.
@@ -345,29 +384,14 @@ impl Engine<'_> {
             .plan
             .as_ref()
             .is_none_or(|plan| plan.task_type.writes_tests_first());
-        let prompt = prompts::tester(task, project, fail_first);
-        if let Some(stuck) = self.place_env(task, project)? {
+        if !task.verify_tests
+            && let Some(stuck) = self.run_tester(task, project, fail_first)?
+        {
             return Ok(stuck);
         }
-        let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
-            Answer::Got(answer) => answer,
-            Answer::Stop(event) => return Ok(event),
-        };
-        if let Some(question) = answer.question() {
-            return Ok(question);
-        }
+        task.verify_tests = false;
         let repo = self.repo(task);
-        let head = repo.head()?;
         let base = task.base_commit.clone().context("the task has no base")?;
-        for change in repo.stage_and_compare(&head)? {
-            if !protect::is_test_file(&change.path) {
-                repo.restore(&head, &change)?;
-                self.note(
-                    task,
-                    &format!("undid the tester's change to {}", change.path),
-                )?;
-            }
-        }
         // Compared with the base, so tests committed by an interrupted attempt count too.
         let tests: Vec<Change> = repo
             .stage_and_compare(&base)?
@@ -381,9 +405,30 @@ impl Engine<'_> {
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(stuck);
         }
+        // tests that were just set up need what the setup installs
+        let set_up = project.gate == Gate::SetUp;
+        if set_up && let Some(setup) = &project.checks.setup {
+            let result = self
+                .sandbox
+                .run(&task.key(), Profile::Setup, &unlocked(setup))?;
+            if !result.ok {
+                return Ok(Event::Stuck(Need::SetupFailed {
+                    output: result.output,
+                }));
+            }
+            // of what installing wrote, only a new lock file or manifest is part of the change
+            self.exclude_leftovers(task, &repo, protect::is_manifest)?;
+            repo.stage_and_compare(&base)?;
+        }
         let result = self
             .sandbox
             .run(&task.key(), Profile::Checks, &project.checks.test)?;
+        if set_up {
+            // no test ran on the untouched code, so what a run leaves behind is noted now
+            self.exclude_leftovers(task, &repo, |_| false)?;
+            self.sandbox
+                .git(&task.key(), &["checkout", "-q", "--", "."])?;
+        }
         if fail_first && result.ok {
             task.feedback = Some(
                 "The tests passed before the change existed. Make them check what is missing."
@@ -402,6 +447,53 @@ impl Engine<'_> {
         task.tests_commit = Some(repo.head()?);
         task.feedback = None;
         Ok(Event::TestsWritten)
+    }
+
+    /// Has the tests written, and keeps only what a tester may change. Returns what stops the
+    /// step there, if anything does.
+    fn run_tester(
+        &self,
+        task: &mut Task,
+        project: &Project,
+        fail_first: bool,
+    ) -> Result<Option<Event>> {
+        let set_up = project.gate == Gate::SetUp;
+        let prompt = prompts::tester(task, project, fail_first, set_up);
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(Some(stuck));
+        }
+        let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
+            Answer::Got(answer) => answer,
+            Answer::Stop(event) => return Ok(Some(event)),
+        };
+        if let Some(question) = answer.question() {
+            return Ok(Some(question));
+        }
+        let repo = self.repo(task);
+        let head = repo.head()?;
+        for change in repo.stage_and_compare(&head)? {
+            if !protect::is_test_file(&change.path)
+                && !(set_up && protect::is_test_setup(&change.path))
+            {
+                repo.restore(&head, &change)?;
+                self.note(
+                    task,
+                    &format!("undid the tester's change to {}", change.path),
+                )?;
+            }
+        }
+        if !set_up || task.test_command.is_some() {
+            return Ok(None);
+        }
+        // a command the person reads and allows before it is the task's
+        let Some(command) = one_command(answer.test_command) else {
+            task.feedback = Some("Put the command that runs the tests in test_command.".into());
+            return Ok(Some(Event::Stuck(Need::NoTestsWritten)));
+        };
+        Ok(Some(Event::Stuck(Need::ConfirmTests {
+            command,
+            setup: one_command(answer.setup_command),
+        })))
     }
 
     fn implement(&self, task: &mut Task, project: &Project, round: u32) -> Result<Event> {
@@ -438,7 +530,11 @@ impl Engine<'_> {
         let head = repo.head()?;
         let mut changes = repo.stage_and_compare(&head)?;
         let mut undone = Vec::new();
-        for change in changes.iter().filter(|c| protect::is_test_file(&c.path)) {
+        let gated = project.gate != Gate::Open;
+        for change in changes
+            .iter()
+            .filter(|c| gated && protect::is_test_file(&c.path))
+        {
             repo.restore(&head, change)?;
             undone.push(change.path.clone());
         }
@@ -475,6 +571,19 @@ impl Engine<'_> {
             let warning = format!("{} changes how checks or commits work", change.path);
             if !task.warnings.contains(&warning) {
                 task.warnings.push(warning);
+            }
+        }
+
+        for change in &changes {
+            if let Some(path) = project
+                .risky_paths
+                .iter()
+                .find(|path| protect::is_under(&change.path, path))
+            {
+                let warning = format!("{} is in a risky path ({path})", change.path);
+                if !task.warnings.contains(&warning) {
+                    task.warnings.push(warning);
+                }
             }
         }
 
@@ -547,6 +656,27 @@ impl Engine<'_> {
             Event::ReviewFailed
         })
     }
+}
+
+/// The project as this task sees it: where it has no tests of its own, the task's commands.
+fn effective(project: &Project, task: &Task) -> Project {
+    let mut project = project.clone();
+    if project.gate != Gate::Tests {
+        project.checks.test = task.test_command.clone().unwrap_or_default();
+        if task.setup_command.is_some() {
+            project.checks.setup.clone_from(&task.setup_command);
+        }
+    }
+    project
+}
+
+/// An agent's command, if it is one line of a sensible length.
+pub(crate) fn one_command(command: Option<String>) -> Option<String> {
+    let command = command?.trim().to_string();
+    let fine = !command.is_empty()
+        && command.chars().count() <= 200
+        && !command.chars().any(char::is_control);
+    fine.then_some(command)
 }
 
 fn record(task: &mut Task, round: u32, ended: &str) {

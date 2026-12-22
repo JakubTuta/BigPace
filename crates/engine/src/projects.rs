@@ -6,17 +6,24 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
 use crate::checks::{self, Sources};
 use crate::envfile;
 use crate::git::Repo;
 use crate::github;
+use crate::models::Role;
 use crate::newtask::{self, FinishOption};
+use crate::pipeline::one_command;
 use crate::process::{self, Cancel, capture};
+use crate::prompts;
 use crate::sandbox::{Profile, Sandbox};
 use crate::settings::{self, Defaults, MOST_ROUNDS};
+use crate::state::State;
+use crate::stats::Run;
 use crate::store::Store;
-use crate::task::{Check, Checks, Finish, Project};
+use crate::task::{Check, Checks, Finish, Gate, Project, Task};
 use crate::tools;
+use crate::worker::now;
 
 /// The sandbox folder commands are tried in. Task folders are called `t-<number>`.
 const TRIAL: &str = "try";
@@ -63,13 +70,7 @@ pub struct Found {
 
 pub fn inspect(folder: &Path) -> Result<Found> {
     let repo = top(folder)?;
-    let branches: Vec<String> = git(
-        &repo,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )?
-    .lines()
-    .map(str::to_string)
-    .collect();
+    let branches = branches(&repo)?;
     ensure!(!branches.is_empty(), "the repository has no commits yet");
     let current = git(&repo, &["branch", "--show-current"])?;
     let (checks, sources) = checks::detect(&repo);
@@ -101,12 +102,18 @@ pub struct NewProject {
     pub finish: Option<Finish>,
     /// None for `dev/<login>`.
     pub dev_branch: Option<String>,
+    /// What to do where there is no test command.
+    #[serde(default)]
+    pub gate: Gate,
 }
 
 /// Commands as they are kept: trimmed, without the empty ones.
-fn cleaned(checks: Checks) -> Result<Checks> {
+fn cleaned(checks: Checks, gate: Gate) -> Result<Checks> {
     let test = checks.test.trim().to_string();
-    ensure!(!test.is_empty(), "the project needs a test command");
+    ensure!(
+        !test.is_empty() || gate != Gate::Tests,
+        "the project needs a test command"
+    );
     Ok(Checks {
         setup: checks
             .setup
@@ -137,7 +144,12 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         &["rev-parse", "--verify", &format!("refs/heads/{base}")],
     )
     .with_context(|| format!("there is no branch called {base}"))?;
-    let checks = cleaned(new.checks)?;
+    // a test command, where there is one, is what tasks have to pass
+    let gate = match new.checks.test.trim() {
+        "" => new.gate,
+        _ => Gate::Tests,
+    };
+    let checks = cleaned(new.checks, gate)?;
 
     let github = github_of(&repo);
     ensure!(
@@ -160,8 +172,10 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
     );
     Ok(Project {
         author_name: git(&repo, &["config", "user.name"])
+            .ok()
             .context("set git user.name for this repository")?,
         author_email: git(&repo, &["config", "user.email"])
+            .ok()
             .context("set git user.email for this repository")?,
         name,
         base,
@@ -172,6 +186,8 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         max_rounds: None,
         dev_branch,
         env_file: None,
+        gate,
+        risky_paths: Vec::new(),
         repo,
     })
 }
@@ -215,6 +231,23 @@ pub struct ProjectView {
     /// The folder isn't where it was.
     pub missing: bool,
     pub env_file: Option<String>,
+    pub gate: Gate,
+    /// Branches of the folder, and the one "Merge into my integration branch" uses.
+    pub branches: Vec<String>,
+    pub dev_branch: Option<String>,
+}
+
+/// The branches tasks could start from: all but the ones tasks made.
+fn branches(repo: &Path) -> Result<Vec<String>> {
+    let list = git(
+        repo,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )?;
+    Ok(list
+        .lines()
+        .filter(|branch| !branch.starts_with("agent/t-"))
+        .map(str::to_string)
+        .collect())
 }
 
 pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
@@ -240,7 +273,11 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                     finish: project.finish,
                     plan_first: project.plan_first,
                     max_rounds: project.max_rounds,
+                    risky_paths: project.risky_paths,
                 },
+                gate: project.gate,
+                branches: branches(&project.repo).unwrap_or_default(),
+                dev_branch: project.dev_branch,
                 name: project.name,
                 repo: project.repo,
                 base: project.base,
@@ -255,8 +292,77 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
 /// Replaces the commands. Tasks in this project use them from their next step on.
 pub fn change_checks(store: &Store, name: &str, checks: Checks) -> Result<()> {
     let mut project = store.project(name)?;
-    project.checks = cleaned(checks)?;
+    if !checks.test.trim().is_empty() {
+        project.gate = Gate::Tests;
+    }
+    project.checks = cleaned(checks, project.gate)?;
     store.save_project(&project)
+}
+
+/// Changes where tasks start from, and the branch they can be merged into. Tasks that have
+/// started keep what they started from.
+pub fn change_branches(
+    store: &Store,
+    name: &str,
+    base: &str,
+    dev_branch: Option<String>,
+) -> Result<()> {
+    let mut project = store.project(name)?;
+    git(
+        &project.repo,
+        &["rev-parse", "--verify", &format!("refs/heads/{base}")],
+    )
+    .with_context(|| format!("there is no branch called {base}"))?;
+    let dev_branch = dev_branch
+        .map(|branch| branch.trim().to_string())
+        .filter(|branch| !branch.is_empty() && project.github.is_some());
+    if let Some(branch) = &dev_branch {
+        git(&project.repo, &["check-ref-format", "--branch", branch])
+            .with_context(|| format!("{branch} can't be a branch's name"))?;
+        ensure!(
+            branch != base,
+            "the integration branch can't be the base branch"
+        );
+    }
+    project.base = base.into();
+    project.dev_branch = dev_branch;
+    // a choice that can no longer be done gives way to the app's
+    let gone = newtask::choices(&project)
+        .into_iter()
+        .any(|choice| Some(choice.value) == project.finish && choice.unavailable.is_some());
+    if gone {
+        project.finish = None;
+    }
+    store.save_project(&project)
+}
+
+/// Forgets a project and its finished tasks. The folder and its branches are untouched.
+pub fn remove(store: &Store, sandbox: &dyn Sandbox, name: &str) -> Result<()> {
+    store.project(name)?;
+    let tasks: Vec<Task> = store
+        .tasks()?
+        .into_iter()
+        .filter(|task| task.project == name)
+        .collect();
+    let unfinished = tasks
+        .iter()
+        .filter(|task| {
+            !matches!(
+                task.state,
+                State::Done | State::Merged | State::Stopped { .. }
+            )
+        })
+        .count();
+    ensure!(
+        unfinished == 0,
+        "tasks in {name} that aren't finished: {unfinished}. Stop or remove them first"
+    );
+    for task in tasks {
+        // a folder left behind in the sandbox is no reason to keep the project
+        let _ = sandbox.remove(&task.key());
+        store.delete_task(task.id)?;
+    }
+    store.delete_project(name)
 }
 
 /// Names the file of test values that tasks are given, or none.
@@ -274,11 +380,34 @@ pub fn change_env_file(store: &Store, name: &str, path: Option<String>) -> Resul
 }
 
 /// What a project chooses for itself. None follows the app's settings.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Overrides {
     pub finish: Option<Finish>,
     pub plan_first: Option<bool>,
     pub max_rounds: Option<u32>,
+    /// Folders and files where a change is risky, on top of the app's risky areas.
+    #[serde(default)]
+    pub risky_paths: Vec<String>,
+}
+
+/// Paths as they are kept: from the top of the project, with forward slashes, each once.
+fn paths(written: &[String]) -> Result<Vec<String>> {
+    let mut paths: Vec<String> = Vec::new();
+    for path in written {
+        let path = path.trim().replace('\\', "/");
+        let path = path.trim_start_matches("./").trim_matches('/');
+        ensure!(
+            path.chars().count() <= 200
+                && !path.contains('`')
+                && !path.chars().any(char::is_control),
+            "{path} can't be a risky path"
+        );
+        if !path.is_empty() && !paths.iter().any(|other| other == path) {
+            paths.push(path.into());
+        }
+    }
+    ensure!(paths.len() <= 50, "at most 50 risky paths");
+    Ok(paths)
 }
 
 /// Changes what new tasks in the project start with.
@@ -300,6 +429,7 @@ pub fn change_overrides(store: &Store, name: &str, overrides: Overrides) -> Resu
     project.finish = overrides.finish;
     project.plan_first = overrides.plan_first;
     project.max_rounds = overrides.max_rounds;
+    project.risky_paths = paths(&overrides.risky_paths)?;
     store.save_project(&project)
 }
 
@@ -378,6 +508,122 @@ fn run_trial(sandbox: &dyn Sandbox, setup: Option<&str>, command: Option<&str>) 
     ended(ran.ok, &ran.output)
 }
 
+/// The sandbox folder the scout reads; apart from the one commands are tried in.
+const SCOUT: &str = "scout";
+
+/// What the scout suggests. The person confirms the commands before anything uses them.
+#[derive(Debug, Serialize)]
+pub struct Scouted {
+    pub checks: Checks,
+    /// What it went by, in its words.
+    pub why: String,
+}
+
+#[derive(Deserialize)]
+struct ScoutAnswer {
+    setup: Option<String>,
+    test: Option<String>,
+    lint: Option<String>,
+    typecheck: Option<String>,
+    build: Option<String>,
+    #[serde(default)]
+    why: String,
+}
+
+/// Has an agent read a fresh copy of the base branch and suggest the check commands.
+pub fn scout(
+    store: &Store,
+    sandbox: &dyn Sandbox,
+    agent: &dyn AgentRunner,
+    repo: &Path,
+    base: &str,
+    logs: &Path,
+) -> Result<Scouted> {
+    let repo = top(repo)?;
+    let until = store.limit_until()?;
+    ensure!(
+        until <= now(),
+        "the usage limit is reached: try again after {}",
+        store.clock(until)?
+    );
+    sandbox.create(SCOUT, &repo, &format!("refs/heads/{base}"), "scout")?;
+    let scouted = ask_scout(store, sandbox, agent, logs);
+    // a failure to tidy up must not hide the answer
+    let _ = sandbox.remove(SCOUT);
+    scouted
+}
+
+fn ask_scout(
+    store: &Store,
+    sandbox: &dyn Sandbox,
+    agent: &dyn AgentRunner,
+    logs: &Path,
+) -> Result<Scouted> {
+    let folder = Repo {
+        sandbox,
+        task: SCOUT.into(),
+        keep_out: Vec::new(),
+    };
+    let head = folder.head()?;
+    let request = AgentRequest {
+        task: SCOUT.into(),
+        role: Role::Scout,
+        model: Role::Scout.model(Default::default(), false),
+        prompt: "Find the commands that set up, test, lint, type-check and build this project."
+            .into(),
+        instructions: prompts::instructions(
+            Role::Scout,
+            folder.show(&head, "CLAUDE.md").as_deref(),
+        ),
+        schema: prompts::schema(Role::Scout),
+        log: logs.join(SCOUT).join("scout.jsonl"),
+        resume: None,
+    };
+    let report = agent.run(&request, &mut |_| {})?;
+    store.save_run(
+        0,
+        &Run {
+            role: Role::Scout.name().into(),
+            model: request.model.into(),
+            answered: matches!(report.end, AgentEnd::Ok(_)),
+            spent: report.spent,
+            usage: report.usage,
+            at: now(),
+        },
+    )?;
+    let answer: ScoutAnswer = match report.end {
+        AgentEnd::Ok(value) => {
+            serde_json::from_value(value).context("the scout's answer has the wrong shape")?
+        }
+        AgentEnd::UsageLimit { resets_at } => {
+            store.set_limit_until(resets_at + 60)?;
+            anyhow::bail!("the usage limit is reached")
+        }
+        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) => anyhow::bail!("{reason}"),
+    };
+    let others = [
+        ("lint", answer.lint),
+        ("typecheck", answer.typecheck),
+        ("build", answer.build),
+    ];
+    Ok(Scouted {
+        checks: Checks {
+            setup: one_command(answer.setup),
+            test: one_command(answer.test).unwrap_or_default(),
+            others: others
+                .into_iter()
+                .filter_map(|(name, command)| {
+                    Some(Check {
+                        name: name.into(),
+                        command: one_command(command)?,
+                    })
+                })
+                .collect(),
+        },
+        why: answer.why.chars().take(400).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -407,6 +653,7 @@ mod tests {
             checks: found.checks,
             finish: None,
             dev_branch: None,
+            gate: Default::default(),
         }
     }
 

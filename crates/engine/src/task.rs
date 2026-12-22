@@ -50,6 +50,19 @@ pub struct PullRequest {
     pub failed_head: Option<String>,
 }
 
+/// What stands between a change and "done" where tests are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gate {
+    /// The project's test command.
+    #[default]
+    Tests,
+    /// There is none yet: the tester sets tests up, and the person confirms the command.
+    SetUp,
+    /// There is none, and tasks run without.
+    Open,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,
@@ -76,6 +89,11 @@ pub struct Project {
     /// A file of test values that git ignores, copied into each task.
     #[serde(default)]
     pub env_file: Option<String>,
+    #[serde(default)]
+    pub gate: Gate,
+    /// Folders and files where a change is risky.
+    #[serde(default)]
+    pub risky_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -156,6 +174,14 @@ pub struct Task {
     /// `start_at` is when the usage limit resets.
     #[serde(default)]
     pub after_reset: bool,
+    /// The test and setup commands the person allowed for this task, in a project that had none.
+    #[serde(default)]
+    pub test_command: Option<String>,
+    #[serde(default)]
+    pub setup_command: Option<String>,
+    /// The tester is done and its command allowed: what is left is to check the tests.
+    #[serde(default)]
+    pub verify_tests: bool,
 }
 
 impl Task {
@@ -212,6 +238,9 @@ impl Task {
             place: 0,
             start_at: None,
             after_reset: false,
+            test_command: None,
+            setup_command: None,
+            verify_tests: false,
         }
     }
 
@@ -263,12 +292,15 @@ pub struct Plan {
     /// Tests are asked for although the behaviour isn't meant to change.
     #[serde(default)]
     pub add_tests: bool,
+    /// Set by the app: the project runs without tests.
+    #[serde(default)]
+    pub no_tests: bool,
 }
 
 impl Plan {
     /// Whether the tester runs before the implementer, who can't write tests.
     pub fn writes_tests(&self) -> bool {
-        self.task_type.writes_tests_first() || self.add_tests
+        !self.no_tests && (self.task_type.writes_tests_first() || self.add_tests)
     }
 }
 

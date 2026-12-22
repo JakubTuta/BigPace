@@ -226,6 +226,10 @@ export interface Project {
   missing: boolean;
   /** A file of test values that each task gets a copy of. */
   env_file: string | null;
+  gate: Gate;
+  branches: string[];
+  /** The integration branch. */
+  dev_branch: string | null;
 }
 
 /** A project's own choices. Null follows the app's settings. */
@@ -233,6 +237,16 @@ export interface Overrides {
   finish: Finish | null;
   plan_first: boolean | null;
   max_rounds: number | null;
+  risky_paths: string[];
+}
+
+/** What a project's changes have to pass: its tests, tests still to be set up, or nothing. */
+export type Gate = 'tests' | 'set_up' | 'open';
+
+export interface Scouted {
+  checks: Checks;
+  /** What the scout went by. */
+  why: string;
 }
 
 export interface Found {
@@ -259,11 +273,27 @@ export function chooseProjectFolder(): Promise<Found | null> {
   return invoke<Found | null>('choose_project_folder');
 }
 
-export function addProject(found: Found): Promise<string> {
+export function addProject(found: Found, gate: Gate): Promise<string> {
   const { repo, name, base, checks } = found;
   return invoke<string>('add_project', {
-    new: { repo, name, base, checks, finish: null, dev_branch: null },
+    new: { repo, name, base, checks, finish: null, dev_branch: null, gate },
   });
+}
+
+export function changeBranches(
+  name: string,
+  base: string,
+  devBranch: string | null,
+): Promise<void> {
+  return invoke('change_branches', { name, base, devBranch });
+}
+
+export function removeProject(name: string): Promise<void> {
+  return invoke('remove_project', { name });
+}
+
+export function scoutProject(repo: string, base: string): Promise<Scouted> {
+  return invoke<Scouted>('scout_project', { repo, base });
 }
 
 export function changeChecks(name: string, checks: Checks): Promise<void> {
