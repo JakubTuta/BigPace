@@ -73,7 +73,7 @@ Also verified:
 
 ## What the engine must do
 
-The sandbox holds only if the engine keeps to these.
+The sandbox holds only if the engine keeps to these. It does so through `crates/engine/src/sandbox.rs` and two scripts inside the distribution, `devagent-task` (`task.sh`) and `devagent-git` (`task-git.sh`).
 
 **Starting processes**
 - Call `wsl.exe -d devagent --exec`, never `--`. With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.

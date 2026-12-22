@@ -2,7 +2,7 @@
 
 A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
 
-**Status:** Milestones 0 (foundations and spike) and 1 (WSL2 sandbox) done. Next: Milestone 2, one task from the CLI. No application code yet.
+**Status:** Milestones 0 (spike), 1 (WSL2 sandbox) and 2 (one task from the CLI) done. Next: Milestone 3, dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery.
 
 ## Read first
 - `docs/architecture.md`: the decisions. It wins over the design spec where they differ.
@@ -21,7 +21,7 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 ## How we work
 - The user is the only author on git and GitHub. No `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PRs, issues or comments.
 - Work directly on `main`: no feature branches or pull requests. Commit all work there and push. (This is about building Dev Agent; the rule above on what the app may merge still applies.)
-- Small commits. Once there is code: `cargo fmt`, `cargo clippy` and tests pass before each commit.
+- Small commits. `cargo fmt`, `cargo clippy --all-targets` and `cargo test` pass before each commit.
 - Test engine logic with `FakeAgent`, not real Claude runs; real runs use the user's limit.
 - Run `scripts/sandbox/verify.sh` after changing anything in `scripts/sandbox/` (see `docs/sandbox.md`).
 - Record each important choice in `docs/decisions/` (short: context, choice, why, consequences).

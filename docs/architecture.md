@@ -1,6 +1,6 @@
 # Dev Agent: architecture and decisions
 
-**Status:** Milestone 1 (sandbox) done
+**Status:** Milestone 2 (one task from the command line) done
 **Last updated:** 2026-12-22
 
 This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
@@ -51,16 +51,15 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 
 ```
 crates/engine/      all logic, no UI
-  state.rs          pure function: (task, event) -> (new state, actions)
-  pipeline/         the steps above
-  agent/            AgentRunner: ClaudeCli | FakeAgent (replays recorded runs)
-  host/             ProcessHost: runs agents and checks in the WSL2 sandbox
-  checks/           detect, run and compare checks
-  sources/          TaskSource: Local, GitHub
-  github.rs git.rs store.rs limits.rs
+  state.rs          pure function: (state, event) -> next state
+  pipeline.rs       the steps above and their checks
+  claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
+  sandbox.rs        the only way to reach task files (devagent-task, devagent-git)
+  checks.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `devagent`: drives the engine without screens
-src-tauri/          thin shell: commands, tray, notifications
-ui/                 React + TypeScript, from dev-agent-design/
+scripts/sandbox/    builds and checks the WSL2 distribution
+src-tauri/          (M5) thin shell: commands, tray, notifications
+ui/                 (M5) React + TypeScript, from dev-agent-design/
 ```
 
 | Choice | Why |
@@ -74,7 +73,7 @@ ui/                 React + TypeScript, from dev-agent-design/
 
 **Data.** `settings.json`, `devagent.db` and `logs\` live in `%USERPROFILE%\.devagents\` on Windows. Task repositories, one per task, live inside the sandbox.
 
-**Checks** (setup, build, lint, types, tests) are found from CI workflow files first, then `package.json`, `pyproject.toml`, `Cargo.toml`. I confirm them once per project.
+**Checks** (setup, build, lint, types, tests) are found from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project. Reading CI workflow files first is planned, not built.
 
 ## 4. Running agents, safety, billing, limits
 
@@ -179,7 +178,7 @@ The design stays the UI reference. These points override it:
 |---|---|
 | M0 | Foundations and spike (done) |
 | M1 | Sandbox: set up the distribution, run Claude Code inside it, repeat the safety tests (done) |
-| M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch |
+| M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch (done) |
 | M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery |
 | M4 | GitHub: issue inbox, PR, CI watching, finish options. **Then about five real tasks** and tune before building screens |
 | M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup |
