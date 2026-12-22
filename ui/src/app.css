@@ -706,6 +706,22 @@ code {
   font-family: var(--font-display);
 }
 
+.quit {
+  width: 480px;
+}
+
+.quit[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: var(--space-28) var(--space-32);
+}
+
+.quit p {
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
 /* the title and the footer stay; the middle scrolls */
 .new-task {
   width: 1000px;

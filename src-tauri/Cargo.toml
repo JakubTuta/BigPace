@@ -11,4 +11,6 @@ tauri-build = { version = "2", features = [] }
 anyhow = "1"
 bigpace-engine = { path = "../crates/engine" }
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-winrt-notification = "0.8"

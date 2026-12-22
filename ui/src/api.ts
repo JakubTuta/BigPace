@@ -100,3 +100,7 @@ export function readAutoMergeRefusal(project: string): Promise<string | null> {
 export function createTask(task: NewTask): Promise<{ id: number; title: string }> {
   return invoke('create_task', { new: task });
 }
+
+export function quit(): Promise<void> {
+  return invoke('quit');
+}

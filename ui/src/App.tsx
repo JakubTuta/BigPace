@@ -1,6 +1,8 @@
+import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { readDetail, readOverview, type Detail, type Overview } from './api';
+import { quit, readDetail, readOverview, type Detail, type Overview } from './api';
+import { Dialog } from './Dialog';
 import { Filter } from './Filter';
 import { Header } from './Header';
 import { Icon } from './Icon';
@@ -83,6 +85,23 @@ function useToast() {
   return { text: toast?.text, show };
 }
 
+/** What the tray asks of the window: a new task, or whether to quit. */
+function useTray(onNewTask: () => void) {
+  const [quitting, setQuitting] = useState<string | null>(null);
+  const newTask = useRef(onNewTask);
+  newTask.current = onNewTask;
+  useEffect(() => {
+    const asked = [
+      listen('new-task', () => newTask.current()),
+      listen<string>('quit-asked', (event) => setQuitting(event.payload)),
+    ];
+    return () => {
+      asked.forEach((stop) => void stop.then((unlisten) => unlisten()));
+    };
+  }, []);
+  return { quitting, keepRunning: () => setQuitting(null) };
+}
+
 export function App() {
   const { overview, error, refresh } = useOverview();
   const toast = useToast();
@@ -102,6 +121,7 @@ export function App() {
   const open = shown.find((task) => task.id === picked) ?? shown[0];
   const canAdd = !!overview?.projects.length;
   const startAdding = () => canAdd && setAdding(true);
+  const tray = useTray(startAdding);
   // once shown, a task stays open when the list changes around it
   const openId = open?.id;
   const { detail, error: detailError } = useDetail(openId, overview);
@@ -221,6 +241,28 @@ export function App() {
           refresh();
         }}
       />
+      <Dialog
+        open={tray.quitting !== null}
+        labelledBy="quit"
+        className="quit"
+        onClose={tray.keepRunning}
+      >
+        <h2 id="quit">Quit Big Pace?</h2>
+        <p>{tray.quitting}</p>
+        <div className="actions">
+          <button type="button" className="button light" onClick={() => void quit()}>
+            Quit
+          </button>
+          <button
+            type="button"
+            className="button quiet layered"
+            data-focus
+            onClick={tray.keepRunning}
+          >
+            Keep running
+          </button>
+        </div>
+      </Dialog>
       <div role="status" className="toast-place">
         {toast.text && <p className="toast">{toast.text}</p>}
       </div>

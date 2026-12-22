@@ -3,6 +3,10 @@
 // no console window behind the app
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notify;
+mod tray;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -11,12 +15,14 @@ use bigpace_engine::actions;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
 use bigpace_engine::newtask::{self, NewTask, ProjectOptions};
+use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
 use bigpace_engine::runtime::{self, PARALLEL};
 use bigpace_engine::store::{self, Store};
 use bigpace_engine::worker::now;
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 
 /// How long before looking again whether the app should be the one working on tasks.
 const WORKER_RETRY: Duration = Duration::from_secs(5);
@@ -29,10 +35,35 @@ fn said<T>(result: Result<T>) -> Result<T, String> {
     result.map_err(|error| format!("{error:#}"))
 }
 
+fn read_overview() -> Result<Overview> {
+    overview::overview(&open_store()?, now())
+}
+
+/// Brings the window back, wherever it is.
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Quits, asking first if work would be left standing.
+fn ask_to_quit(app: &AppHandle) {
+    match open_store().and_then(|store| notices::quit_question(&store)) {
+        Ok(Some(question)) => {
+            show(app);
+            let _ = app.emit("quit-asked", question);
+        }
+        // nothing to lose, or no telling: don't keep someone who wants to leave
+        _ => app.exit(0),
+    }
+}
+
 /// What the task list shows. Off the main thread, so a busy database never freezes the screens.
 #[tauri::command(async)]
 fn overview() -> Result<Overview, String> {
-    said(open_store().and_then(|store| overview::overview(&store, now())))
+    said(read_overview())
 }
 
 #[tauri::command(async)]
@@ -62,6 +93,12 @@ fn create_task(new: NewTask) -> Result<Created, String> {
                 title: task.title,
             }),
     )
+}
+
+/// The answer to "quit-asked".
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 /// What the main panel shows for one task.
@@ -122,19 +159,44 @@ fn work() {
     });
 }
 
+/// Closing the window only hides it: the work goes on, and Quit is in the tray.
+fn hide_on_close(window: &tauri::Window, event: &WindowEvent) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        api.prevent_close();
+        let _ = window.hide();
+        // once, so that nobody thinks it has gone
+        if !SAID.swap(true, Ordering::Relaxed) {
+            notify::show(
+                window.app_handle(),
+                "Big Pace is still running",
+                "Quit it from its icon in the tray.",
+            );
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
-        .setup(|_| {
+        // first, so a second start only brings the running app forward
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .setup(|app| {
+            if let Err(error) = store::data_folder().and_then(|data| notify::register(&data)) {
+                eprintln!("{error:#}");
+            }
             work();
+            tray::start(app.handle())?;
             Ok(())
         })
+        .on_window_event(hide_on_close)
         .invoke_handler(tauri::generate_handler![
             overview,
             detail,
             act,
             new_task_options,
             auto_merge_refusal,
-            create_task
+            create_task,
+            quit
         ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");

@@ -80,6 +80,8 @@ pub struct Overview {
     pub projects: Vec<ProjectCount>,
     pub counts: Counts,
     pub usage: PlanUsage,
+    /// When the first task waiting for the usage limit continues, as hours and minutes.
+    pub waiting_until: Option<String>,
 }
 
 pub fn overview(store: &Store, now: u64) -> Result<Overview> {
@@ -125,6 +127,16 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
         _ => (row.group, u64::MAX - since),
     });
     let tasks: Vec<Row> = rows.into_iter().map(|(row, _)| row).collect();
+    let waiting_until = store
+        .tasks()?
+        .iter()
+        .filter_map(|task| match task.state {
+            State::Waiting { until, .. } => Some(until),
+            _ => None,
+        })
+        .min()
+        .map(|until| store.clock(until))
+        .transpose()?;
 
     let count = |group| tasks.iter().filter(|row| row.group == group).count();
     let projects = store.projects()?.into_iter().map(|project| {
@@ -142,6 +154,7 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             waiting: count(Group::Waiting),
         },
         usage: usage(store, now)?,
+        waiting_until,
         tasks,
     })
 }

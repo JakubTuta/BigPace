@@ -10,6 +10,7 @@ pub mod git;
 pub mod github;
 pub mod models;
 pub mod newtask;
+pub mod notices;
 pub mod overview;
 pub mod pipeline;
 pub mod process;

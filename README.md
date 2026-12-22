@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-Projects are added from the command line for now. The desktop app is being built: it lists your tasks, shows each one, lets you add one, approve, answer, retry, pause and stop, and does the work while it is open. See [the milestones](docs/architecture.md#7-milestones).
+Projects are added from the command line for now. The desktop app is being built: it lists your tasks, shows each one, lets you add one, approve, answer, retry, pause and stop, and does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
@@ -26,6 +26,8 @@ bigpace stats                                  # rounds, time and plan usage, pe
 ### The app
 
 Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. **New task** (Ctrl+N) adds a task to a project you added with the command above.
+
+Closing the window hides it and the work goes on. The tray icon shows whether a task needs you, waits for the usage limit or is running, and Windows notifications tell you when that changes. Quit from the tray icon's menu. Starting the app again brings the open one forward.
 
 ### GitHub
 
@@ -85,7 +87,8 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 
 ## Limits of this version
 
-- Work happens only while the app or `bigpace work` is running. Closing the app's window ends the running step; there is no tray icon yet.
+- Work happens only while the app (open or in the tray) or `bigpace work` is running. Quitting ends the running step; it continues next time.
+- The app doesn't start with Windows yet.
 - A task from a GitHub issue is added from the command line.
 - Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
 - Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.
@@ -98,6 +101,6 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 
 ## Develop
 
-The desktop app needs Node: run `npm ci` once, then `npm run app` to work on it with live reload, or `npm run app:build` to build `target\release\Big Pace.exe`.
+The desktop app needs Node: run `npm ci` once, then `npm run app` to work on it with live reload, or `npm run app:build` to build `target\release\Big Pace.exe`. Quit the app from the tray before building: Windows locks a running program.
 
 `cargo fmt`, `cargo clippy --all-targets`, `cargo test` and `npm run build` need no sandbox and use none of your plan. `cargo test -- --ignored` and `scripts/sandbox/verify.sh` check the sandbox.
