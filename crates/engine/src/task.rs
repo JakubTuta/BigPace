@@ -96,6 +96,9 @@ pub struct Task {
     pub plan_first: bool,
     pub max_rounds: u32,
     pub state: State,
+    /// When it came into this state (Unix seconds). The store keeps it.
+    #[serde(default)]
+    pub since: u64,
     pub branch: String,
     pub base_commit: Option<String>,
     pub tests_commit: Option<String>,
@@ -159,6 +162,7 @@ impl Task {
             plan_first: true,
             max_rounds: 3,
             state: State::New,
+            since: 0,
             base_commit: None,
             tests_commit: None,
             plan: None,

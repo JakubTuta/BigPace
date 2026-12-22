@@ -1,15 +1,17 @@
 //! Projects, tasks and their history in SQLite. Records are stored as JSON.
 
 use std::fs::{File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::agent::Usage;
 use crate::state::Event;
 use crate::stats::Run;
 use crate::task::{Project, Task};
+use crate::worker::now;
 
 pub struct Store {
     db: Connection,
@@ -18,6 +20,24 @@ pub struct Store {
 pub struct Entry {
     pub at: String,
     pub text: String,
+}
+
+/// Where settings, the database and logs are kept.
+pub fn data_folder() -> Result<PathBuf> {
+    // An empty variable counts as unset: as a path it would mean "the current folder".
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(folder) = set("BIGPACE_HOME") {
+        return Ok(std::path::absolute(folder)?);
+    }
+    let home = set("USERPROFILE")
+        .or_else(|| set("HOME"))
+        .context("there is no home folder")?;
+    Ok(Path::new(&home).join(".bigpace"))
+}
+
+/// The database in the data folder.
+pub fn database(folder: &Path) -> PathBuf {
+    folder.join("bigpace.db")
 }
 
 /// Held by the one process that runs agents.
@@ -138,7 +158,8 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            let task = build(last.unwrap_or(0) as u64 + 1);
+            let mut task = build(last.unwrap_or(0) as u64 + 1);
+            task.since = now();
             self.db.execute(
                 "INSERT INTO tasks (id, data) VALUES (?1, ?2)",
                 params![task.id as i64, serde_json::to_string(&task)?],
@@ -163,9 +184,15 @@ impl Store {
     }
 
     pub fn save_task(&self, task: &Task) -> Result<()> {
+        // here, so that no change of state can forget to note when it happened
+        let mut saved = task.clone();
+        saved.since = match self.task(task.id) {
+            Ok(before) if before.state == task.state => before.since,
+            _ => now(),
+        };
         self.db.execute(
             "UPDATE tasks SET data = ?2 WHERE id = ?1",
-            params![task.id as i64, serde_json::to_string(task)?],
+            params![task.id as i64, serde_json::to_string(&saved)?],
         )?;
         Ok(())
     }
@@ -318,6 +345,52 @@ impl Store {
             .prepare("SELECT data FROM runs WHERE task_id = ?1 ORDER BY rowid")?;
         let rows = query.query_map([task as i64], |row| row.get::<_, String>(0))?;
         rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// When the task's history last grew (Unix seconds).
+    pub fn last_event(&self, task: u64) -> Result<u64> {
+        let at: Option<i64> = self.db.query_row(
+            "SELECT CAST(strftime('%s', max(at)) AS INTEGER) FROM events WHERE task_id = ?1",
+            [task as i64],
+            |row| row.get(0),
+        )?;
+        Ok(at.unwrap_or(0) as u64)
+    }
+
+    /// The last reading of the plan's limits, and when the run that gave it was recorded.
+    pub fn last_usage(&self) -> Result<Option<(Usage, u64)>> {
+        let mut query = self
+            .db
+            .prepare("SELECT data FROM runs ORDER BY rowid DESC LIMIT 20")?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        for data in rows {
+            let run: Run = serde_json::from_str(&data?)?;
+            if let Some(usage) = run.usage {
+                return Ok(Some((usage, run.at)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// When a worker last said it was there (Unix seconds).
+    pub fn worker_seen(&self) -> Result<u64> {
+        let value: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'worker_seen'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    pub fn set_worker_seen(&self, at: u64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('worker_seen', ?1)",
+            [at.to_string()],
+        )?;
+        Ok(())
     }
 
     /// The task's history, oldest first, in local time.

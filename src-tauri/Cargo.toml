@@ -8,4 +8,6 @@ publish.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+anyhow = "1"
+bigpace-engine = { path = "../crates/engine" }
 tauri = { version = "2", features = [] }

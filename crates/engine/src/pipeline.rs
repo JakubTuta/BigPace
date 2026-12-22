@@ -192,6 +192,7 @@ impl Engine<'_> {
             answered: matches!(report.end, AgentEnd::Ok(_)),
             spent: report.spent,
             usage: report.usage,
+            at: now(),
         };
         self.store.save_run(task.id, &run)?;
         if let Some(usage) = report.usage {

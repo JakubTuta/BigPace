@@ -13,6 +13,8 @@ use crate::state::State;
 use crate::store::Store;
 
 const TICK: Duration = Duration::from_millis(300);
+/// How often a worker says it is there.
+const HEARTBEAT: Duration = Duration::from_secs(2);
 /// How often pull requests are looked at: those waiting for CI, and those waiting for a person.
 const CI_EVERY: Duration = Duration::from_secs(15);
 const PR_EVERY: Duration = Duration::from_secs(60);
@@ -47,7 +49,9 @@ impl Worker<'_> {
             if outcome.is_err() {
                 active.values().for_each(|(cancel, _)| cancel.set());
             }
-            outcome
+            // the screens stop showing tasks as running at once, not only when it goes silent
+            let gone = self.store.set_worker_seen(0);
+            outcome.and(gone)
         })
     }
 
@@ -61,7 +65,12 @@ impl Worker<'_> {
         let mut announced = 0;
         let (mut looked, mut looked_at_all) = (None::<Instant>, None::<Instant>);
         let (mut said_ci, mut follow_error) = (false, String::new());
+        let mut heard = None::<Instant>;
         loop {
+            if heard.is_none_or(|at| at.elapsed() >= HEARTBEAT) {
+                self.store.set_worker_seen(now())?;
+                heard = Some(Instant::now());
+            }
             let finished: Vec<u64> = active
                 .iter()
                 .filter(|(_, (_, handle))| handle.is_finished())

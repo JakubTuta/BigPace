@@ -160,6 +160,8 @@ dependencies = [
 name = "bigpace-app"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "bigpace-engine",
  "tauri",
  "tauri-build",
 ]

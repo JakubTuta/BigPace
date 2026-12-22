@@ -14,6 +14,9 @@ pub struct Run {
     pub answered: bool,
     pub spent: Option<Spent>,
     pub usage: Option<Usage>,
+    /// When it ended (Unix seconds).
+    #[serde(default)]
+    pub at: u64,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -80,6 +83,7 @@ mod tests {
                 output_tokens: 50,
                 cost_usd: 0.25,
             }),
+            at: 0,
             usage: Some(Usage {
                 five_hour_start,
                 five_hour,

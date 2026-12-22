@@ -186,19 +186,6 @@ enum TaskCommand {
     },
 }
 
-/// Settings, database and logs.
-fn data_folder() -> Result<PathBuf> {
-    // An empty variable counts as unset: as a path it would mean "the current folder".
-    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(folder) = set("BIGPACE_HOME") {
-        return Ok(std::path::absolute(folder)?);
-    }
-    let home = set("USERPROFILE")
-        .or_else(|| set("HOME"))
-        .context("there is no home folder")?;
-    Ok(Path::new(&home).join(".bigpace"))
-}
-
 fn git_output(repo: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
@@ -217,8 +204,8 @@ fn git_output(repo: &Path, args: &[&str]) -> Result<String> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let data = data_folder()?;
-    let store = Store::open(&data.join("bigpace.db"))?;
+    let data = store::data_folder()?;
+    let store = Store::open(&store::database(&data))?;
     let sandbox = WslSandbox {
         temp: data.join("temp"),
         cancel: Cancel::default(),
@@ -244,7 +231,7 @@ fn with_engine<T>(
     cancel: Cancel,
     work: impl FnOnce(&Engine) -> Result<T>,
 ) -> Result<T> {
-    let store = Store::open(&data.join("bigpace.db"))?;
+    let store = Store::open(&store::database(data))?;
     let sandbox = WslSandbox {
         temp: data.join("temp"),
         cancel: cancel.clone(),
