@@ -24,7 +24,7 @@ devagent task remove 1                          # deletes its sandbox folder; th
 
 ### GitHub
 
-A project whose `origin` is on GitHub gets pull requests. (If you added it before this version, add it again.)
+A project whose `origin` is on GitHub gets pull requests.
 
 ```powershell
 devagent inbox                                  # open issues assigned to you that aren't tasks yet
@@ -64,6 +64,20 @@ Only one window does the work at a time. A command in a second window queues the
 
 Settings, the task database and the run logs are in `%USERPROFILE%\.devagents\`. Set `DEVAGENT_HOME` to use another folder, for example to try something out. The task folders inside the sandbox are named by task number, so **don't keep tasks in two data folders at once**: they would overwrite each other's work.
 
+## Languages and tools
+
+Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything else a project asks for is downloaded before its first task, then reused:
+
+| Tool | Read from |
+|---|---|
+| Another Node version | `.nvmrc`, `.node-version`, `volta.node`, or `engines.node` naming one major version |
+| pnpm, Yarn | `packageManager` in `package.json`, or the lock file |
+| Another Python version | `.python-version`, or a `requires-python` that rules out 3.12 |
+| uv, Poetry | their lock file |
+| Another Rust toolchain | `rust-toolchain` or `rust-toolchain.toml` |
+
+`devagent project list` shows what each project will get. Check commands are chosen when a project is added, so **if you added one before this version, add it again**.
+
 ## Limits of this version
 
 - Nothing runs in the background by itself: `devagent work --watch` has to be running. The desktop app will do this.
@@ -73,7 +87,8 @@ Settings, the task database and the run logs are in `%USERPROFILE%\.devagents\`.
 - A pull request that conflicts with its base is yours to resolve.
 - Check commands come from `package.json`, `Cargo.toml` or `pyproject.toml`, not yet from CI files. Override them with `--setup`, `--test` and `--check`.
 - A project needs a working test command. Agents have no network, so the tester can't add a test framework.
-- No git submodules.
+- No private package registries, git submodules or Git LFS.
+- Only what is listed above can be installed: no system packages, other languages, or services such as a database or Docker.
 
 ## Develop
 

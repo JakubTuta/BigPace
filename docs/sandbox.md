@@ -6,7 +6,7 @@ Agents and checks run in a dedicated WSL2 distribution, `devagent` (Ubuntu 24.04
 
 From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d devagent --cd "~"`, then `claude auth login`.
 
-Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1). Claude Code doesn't update itself there.
+Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
 
 ## Check that it still holds
 
@@ -33,10 +33,20 @@ None is optional. Without the second, a process in the distribution could read t
 |---|---|---|---|
 | `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder |
 | `srt-checks.json` | build, lint, types, tests | none, localhost works | the task folder, `/tmp` |
-| `srt-setup.json` | dependency install | npm, PyPI, crates.io only | also the package caches |
+| `srt-setup.json` | dependency install | npm, Yarn, PyPI, crates.io only | also the package caches |
+| `srt-tools.json` | fetching toolchains | the Node, npm, PyPI, Python and Rust download sites | `/opt/devagent-tools`, `/opt/rust/rustup`, `/tmp` |
 | `devagent-git` | every git command on a task | none | the task folder, its git folder |
 
 All of them **hide `/home`, `/mnt` and `/root` and then open only what is needed**. Listing the secret folders one by one is not enough: see the first item below.
+
+## Toolchains
+
+What is built in (Node, Python, Rust, npm, pip) is used unless the project asks for something else. Then `devagent-task tools <task> …` runs `devagent-tools` (`tools.sh`) in the tools profile, before setup. The app decides what to ask for (`crates/engine/src/tools.rs`) from the version files of the base commit.
+
+- It runs no project code and doesn't open the task folder. It uses its own throwaway caches, not the shared ones.
+- Every other profile, and Claude's Bash tool, can read the toolchains and not write them.
+- The folders to add to `PATH` are kept in `~/runs/<task>/path`, outside the task folder.
+- Node archives are checked against the checksums published with them. pnpm, Yarn, uv and Poetry come from the npm and PyPI registries, Python through uv, Rust through rustup.
 
 ## Holes found while testing, and how they are closed
 
@@ -60,6 +70,7 @@ With Claude Code 2.1.355 inside the distribution, launch flags as in [architectu
 | Internet, raw TCP, npm registry | Blocked |
 | Connect to WSLg audio or display, interop socket, vsock | Blocked |
 | Replace the `claude` binary | Blocked |
+| Write a toolchain folder, also from the setup profile | Blocked |
 
 Also verified:
 - Read and Grep refuse paths outside the task folder, including through a symlink.
@@ -67,6 +78,7 @@ Also verified:
 - `git push` is refused, and `dangerouslyDisableSandbox` has no effect.
 - A Windows program started from inside doesn't run: Windows never answers.
 - Install and test work for Node, Python and Rust with the setup and checks profiles.
+- With fetched tools, install and test work for pnpm with another Node, Yarn 1 and 4, uv and Poetry with another Python, and a pinned Rust, each with and without a lock file.
 - Login, usage events and `--resume` behave as on Windows.
 - Killing `wsl.exe` on Windows ends the Linux processes, sandboxed ones included, and a parallel run carries on. A detached process doesn't outlive its sandbox. What happens: the Linux process gets a hangup (SIGHUP), Claude exits within about two seconds, and a command it was running ends with it. Stop, pause and the time limit rely on this.
 - Two parallel agents: about 350 MB for Claude, 590 MB used inside WSL, 2.4 GB for the WSL virtual machine on Windows. Builds and tests add to that.
@@ -79,6 +91,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Call `wsl.exe -d devagent --exec`, never `--`. With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.
 - Clear `WSLENV` first. It lists the Windows variables that are passed into Linux, an API key among them if named there.
 - Set `PATH` and `RUSTUP_HOME` itself; `/etc/profile.d` only applies to login shells.
+- Start `srt` and `claude` by their full paths, so a project's own Node on `PATH` doesn't run them.
 - Don't keep anything in `/tmp` between runs. It is emptied when the distribution idles.
 
 **One repository per task**
@@ -106,6 +119,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 ## Limits of this sandbox
 - The `claude` process itself is not inside the command sandbox. It has network and its own login; agents reach those only through its tools.
 - The setup step runs package install scripts with registry access.
+- The package caches are shared by all tasks and writable during setup, so a hostile install script in one task could alter what another installs from the cache.
 - Distributions share one Linux kernel. This contains mistakes and ordinary malicious code, not a kernel exploit.
 - WSLg and the interop sockets still exist in the distribution. Only the command sandbox blocks them.
 - The tests show that the attempts we thought of fail, not that no way out exists. Plan approval and diff review stay.

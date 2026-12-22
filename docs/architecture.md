@@ -22,7 +22,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | # | Step | Who | What the app enforces |
 |---|---|---|---|
 | 0 | Intake | Me | Local form or GitHub issue. At least one "Done when" item before Start. Issues wait in an inbox until I start them |
-| 1 | Prepare | App | New repository from the latest base branch, setup command, baseline check run. Already failing: ask me |
+| 1 | Prepare | App | New repository from the latest base branch, the toolchains the project pins, setup command, baseline check run. Already failing: ask me |
 | 2 | Plan | Planner | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
 | 3 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
 | 4 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
