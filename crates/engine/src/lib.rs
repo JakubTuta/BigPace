@@ -1,4 +1,4 @@
-//! Dev Agent engine. Code decides what happens to a task; agents only do the work inside a step.
+//! Big Pace engine. Code decides what happens to a task; agents only do the work inside a step.
 
 pub mod agent;
 pub mod checks;

@@ -138,7 +138,7 @@ impl Worker<'_> {
                     Some(until) if until != announced => {
                         announced = until;
                         (self.say)(&format!(
-                            "Waiting for the usage limit until {}. Ctrl+C is safe: `devagent work` \
+                            "Waiting for the usage limit until {}. Ctrl+C is safe: `bigpace work` \
                              continues later.",
                             self.store.clock(until)?
                         ));
@@ -148,7 +148,7 @@ impl Worker<'_> {
                         if !said_ci {
                             said_ci = true;
                             (self.say)(
-                                "Waiting for CI. Ctrl+C is safe: `devagent work` continues later.",
+                                "Waiting for CI. Ctrl+C is safe: `bigpace work` continues later.",
                             );
                         }
                     }

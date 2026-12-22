@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Configures the "devagent" WSL2 distribution. Run by provision.sh, as root, inside it.
+# Configures the "bigpace" WSL2 distribution. Run by provision.sh, as root, inside it.
 # Safe to run again. Versions and checksums are pinned: change them deliberately.
 set -euo pipefail
 
@@ -15,7 +15,7 @@ AGENT=agent
 
 here=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
-[ "${WSL_DISTRO_NAME:-}" = devagent ] || { echo "refusing: this is not the devagent distribution" >&2; exit 1; }
+[ "${WSL_DISTRO_NAME:-}" = bigpace ] || { echo "refusing: this is not the bigpace distribution" >&2; exit 1; }
 
 step() { printf '\n== %s\n' "$*"; }
 fetch() { # url sha256 destination
@@ -56,7 +56,7 @@ if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
   "$tmp/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" -c clippy -c rustfmt
 fi
 "$CARGO_HOME/bin/rustup" default "$RUST_VERSION" >/dev/null
-cat > /etc/profile.d/devagent.sh <<'PROFILE'
+cat > /etc/profile.d/bigpace.sh <<'PROFILE'
 export RUSTUP_HOME=/opt/rust/rustup
 export PATH="$PATH:/opt/rust/cargo/bin"
 PROFILE
@@ -69,24 +69,24 @@ for group in sudo adm; do gpasswd --delete "$AGENT" "$group" >/dev/null 2>&1 || 
 # work/<task> holds the files an agent sees, git/<task> its git folder, runs/<task> what the app
 # gives an agent and the agent must not change
 for dir in work git runs caches; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
-# package caches must exist, or the sandbox cannot grant write access to them; devagent-task
+# package caches must exist, or the sandbox cannot grant write access to them; bigpace-task
 # mounts each task's own over them
 for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 
 step "tool folders"
 # Toolchains projects ask for are downloaded here, by the tools step only: the sandboxes around
 # project code and agents can read these folders but not write them.
-install -d -o "$AGENT" -g "$AGENT" -m 755 /opt/devagent-tools
+install -d -o "$AGENT" -g "$AGENT" -m 755 /opt/bigpace-tools
 chown -R "$AGENT:$AGENT" /opt/rust/rustup
 
 step "configuration"
 install -D -o root -g root -m 644 "$here/managed-settings.json" /etc/claude-code/managed-settings.json
-install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/devagent/srt-checks.json
-install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/devagent/srt-setup.json
-install -D -o root -g root -m 644 "$here/srt-tools.json" /etc/devagent/srt-tools.json
-install -o root -g root -m 755 "$here/tools.sh" /usr/local/bin/devagent-tools
-install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/devagent-git
-install -o root -g root -m 755 "$here/task.sh" /usr/local/bin/devagent-task
+install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/bigpace/srt-checks.json
+install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/bigpace/srt-setup.json
+install -D -o root -g root -m 644 "$here/srt-tools.json" /etc/bigpace/srt-tools.json
+install -o root -g root -m 755 "$here/tools.sh" /usr/local/bin/bigpace-tools
+install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/bigpace-git
+install -o root -g root -m 755 "$here/task.sh" /usr/local/bin/bigpace-task
 install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf
 # stop the first-run wizard, which would create a second user with sudo rights
 sed -i '/^command *= *\/usr\/lib\/wsl\/wsl-setup/d' /etc/wsl-distribution.conf
@@ -95,4 +95,4 @@ sed -i '/^command *= *\/usr\/lib\/wsl\/wsl-setup/d' /etc/wsl-distribution.conf
 for dir in /mnt/[a-z]; do if [ -d "$dir" ] && ! mountpoint -q "$dir"; then rmdir "$dir" 2>/dev/null || true; fi; done
 
 step "done"
-echo "restart the distribution to apply wsl.conf: wsl --terminate devagent"
+echo "restart the distribution to apply wsl.conf: wsl --terminate bigpace"

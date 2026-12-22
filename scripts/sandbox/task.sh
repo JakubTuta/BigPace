@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installed as devagent-task. Everything the app does with a task, besides git, goes through
+# Installed as bigpace-task. Everything the app does with a task, besides git, goes through
 # here, so the app never builds a shell command line.
 #   auth                                 the Claude login as JSON
 #   create <task> <branch> <ref>         a git bundle holding <ref> on stdin
@@ -22,7 +22,7 @@ export npm_config_store_dir=$HOME/.cache/pnpm-store npm_config_verify_deps_befor
 # by path: a project's own node must not be what runs the sandbox
 srt=(/usr/local/bin/node /usr/local/lib/node_modules/@anthropic-ai/sandbox-runtime/dist/cli.js)
 
-sub=${1:?usage: devagent-task <subcommand> ...}
+sub=${1:?usage: bigpace-task <subcommand> ...}
 shift
 if [[ $sub == auth ]]; then
   cd
@@ -31,13 +31,13 @@ fi
 
 name=${1:?missing task name}
 shift
-[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "devagent-task: bad task name" >&2; exit 64; }
+[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "bigpace-task: bad task name" >&2; exit 64; }
 work=$HOME/work/$name gitdir=$HOME/git/$name runs=$HOME/runs/$name
 # where Claude keeps this task's conversations, which hold the project's code
 sessions=$HOME/.claude/projects/-home-agent-work-$name
 own=$HOME/caches/$name
 if [[ $sub != create && $sub != remove && ! -d $work ]]; then
-  echo "devagent-task: no such task: $name" >&2
+  echo "bigpace-task: no such task: $name" >&2
   exit 66
 fi
 
@@ -70,8 +70,8 @@ case $sub in
     mkdir -p "$work" "$runs"
     git init -q --separate-git-dir="$gitdir" "$work"
     cat >"$gitdir/incoming.bundle"
-    devagent-git "$name" fetch -q "$gitdir/incoming.bundle" "$start"
-    devagent-git "$name" checkout -q -b "$branch" FETCH_HEAD
+    bigpace-git "$name" fetch -q "$gitdir/incoming.bundle" "$start"
+    bigpace-git "$name" checkout -q -b "$branch" FETCH_HEAD
     rm "$gitdir/incoming.bundle"
     ;;
   instructions)
@@ -82,16 +82,16 @@ case $sub in
     ;;
   tools)
     for tool in "$@"; do
-      [[ $tool =~ ^[a-z]+(@[A-Za-z0-9._/,:-]+)?$ ]] || { echo "devagent-task: bad tool" >&2; exit 64; }
+      [[ $tool =~ ^[a-z]+(@[A-Za-z0-9._/,:-]+)?$ ]] || { echo "bigpace-task: bad tool" >&2; exit 64; }
     done
     # nothing of the task is opened to this step
     cd /tmp
-    if ! out=$("${srt[@]}" --settings /etc/devagent/srt-tools.json -c "devagent-tools $*" \
+    if ! out=$("${srt[@]}" --settings /etc/bigpace/srt-tools.json -c "bigpace-tools $*" \
       </dev/null 2>"$runs/tools.log"); then
       cat "$runs/tools.log"
       exit 1
     fi
-    grep '^/opt/devagent-tools/' <<<"$out" >"$runs/path" || true
+    grep '^/opt/bigpace-tools/' <<<"$out" >"$runs/path" || true
     ;;
   agent)
     # The pointer file may have been replaced, by a fake repository or a link. Remove, then write.
@@ -103,7 +103,7 @@ case $sub in
     ;;
   run)
     profile=${1:?} command=${2:?}
-    [[ $profile == checks || $profile == setup ]] || { echo "devagent-task: bad profile" >&2; exit 64; }
+    [[ $profile == checks || $profile == setup ]] || { echo "bigpace-task: bad profile" >&2; exit 64; }
     cd "$work"
     # srt points TMPDIR at a folder it doesn't make, and some tools insist that it exists
     # all network goes through srt's proxy, and Yarn only looks for it under its own names
@@ -111,13 +111,13 @@ case $sub in
       command="export YARN_HTTP_PROXY=\"\$HTTP_PROXY\" YARN_HTTPS_PROXY=\"\$HTTPS_PROXY\"; $command"
     command="mkdir -p \"\${TMPDIR:-/tmp}\"; $command"
     [[ -n $extra ]] && command="export PATH='$extra':\"\$PATH\"; $command"
-    in_own_folders "${srt[@]}" --settings "/etc/devagent/srt-$profile.json" -c "$command" </dev/null 2>&1
+    in_own_folders "${srt[@]}" --settings "/etc/bigpace/srt-$profile.json" -c "$command" </dev/null 2>&1
     ;;
   remove)
     delete "$work" "$gitdir" "$runs" "$sessions" "$own"
     ;;
   *)
-    echo "devagent-task: unknown subcommand: $sub" >&2
+    echo "bigpace-task: unknown subcommand: $sub" >&2
     exit 64
     ;;
 esac

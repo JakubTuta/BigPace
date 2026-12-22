@@ -1,4 +1,4 @@
-//! `devagent`: drives the engine from the command line.
+//! `bigpace`: drives the engine from the command line.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -8,20 +8,20 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 
-use devagent_engine::checks;
-use devagent_engine::claude::ClaudeCli;
-use devagent_engine::commands;
-use devagent_engine::github::{self, Gh};
-use devagent_engine::pipeline::Engine;
-use devagent_engine::process::{Cancel, end_children_with_this_process};
-use devagent_engine::publish;
-use devagent_engine::sandbox::{Sandbox, WslSandbox};
-use devagent_engine::state::{Need, State};
-use devagent_engine::stats::{self, Run, Total};
-use devagent_engine::store::{self, Request, Store};
-use devagent_engine::task::{Check, Finish, Project, Size, Task};
-use devagent_engine::tools;
-use devagent_engine::worker::Worker;
+use bigpace_engine::checks;
+use bigpace_engine::claude::ClaudeCli;
+use bigpace_engine::commands;
+use bigpace_engine::github::{self, Gh};
+use bigpace_engine::pipeline::Engine;
+use bigpace_engine::process::{Cancel, end_children_with_this_process};
+use bigpace_engine::publish;
+use bigpace_engine::sandbox::{Sandbox, WslSandbox};
+use bigpace_engine::state::{Need, State};
+use bigpace_engine::stats::{self, Run, Total};
+use bigpace_engine::store::{self, Request, Store};
+use bigpace_engine::task::{Check, Finish, Project, Size, Task};
+use bigpace_engine::tools;
+use bigpace_engine::worker::Worker;
 
 /// Tasks worked on at once. Each one uses the same plan limits.
 const PARALLEL: usize = 2;
@@ -190,13 +190,13 @@ enum TaskCommand {
 fn data_folder() -> Result<PathBuf> {
     // An empty variable counts as unset: as a path it would mean "the current folder".
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(folder) = set("DEVAGENT_HOME") {
+    if let Some(folder) = set("BIGPACE_HOME") {
         return Ok(std::path::absolute(folder)?);
     }
     let home = set("USERPROFILE")
         .or_else(|| set("HOME"))
         .context("there is no home folder")?;
-    Ok(Path::new(&home).join(".devagents"))
+    Ok(Path::new(&home).join(".bigpace"))
 }
 
 fn git_output(repo: &Path, args: &[&str]) -> Result<String> {
@@ -218,7 +218,7 @@ fn git_output(repo: &Path, args: &[&str]) -> Result<String> {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let data = data_folder()?;
-    let store = Store::open(&data.join("devagent.db"))?;
+    let store = Store::open(&data.join("bigpace.db"))?;
     let sandbox = WslSandbox {
         temp: data.join("temp"),
         cancel: Cancel::default(),
@@ -231,7 +231,7 @@ fn main() -> Result<()> {
         Top::Stats => stats_report(&store),
         Top::Work { watch, parallel } => {
             if !drive(&store, &data, parallel.into(), watch)? {
-                bail!("Dev Agent is already working in another window");
+                bail!("Big Pace is already working in another window");
             }
             list(&store)
         }
@@ -244,7 +244,7 @@ fn with_engine<T>(
     cancel: Cancel,
     work: impl FnOnce(&Engine) -> Result<T>,
 ) -> Result<T> {
-    let store = Store::open(&data.join("devagent.db"))?;
+    let store = Store::open(&data.join("bigpace.db"))?;
     let sandbox = WslSandbox {
         temp: data.join("temp"),
         cancel: cancel.clone(),
@@ -405,7 +405,7 @@ fn inbox(store: &Store, only: Option<String>) -> Result<()> {
     if empty {
         println!("No new issues are assigned to you.");
     } else {
-        println!("\nMake a task: devagent task add --project <name> --issue <number>");
+        println!("\nMake a task: bigpace task add --project <name> --issue <number>");
     }
     Ok(())
 }
@@ -413,7 +413,7 @@ fn inbox(store: &Store, only: Option<String>) -> Result<()> {
 fn doctor() -> Result<()> {
     ClaudeCli::check_login()?;
     println!("Claude in the sandbox is signed in with your claude.ai plan.");
-    let mut command = devagent_engine::sandbox::wsl("devagent-git");
+    let mut command = bigpace_engine::sandbox::wsl("bigpace-git");
     let output = command.output()?;
     ensure!(
         String::from_utf8_lossy(&output.stderr).contains("usage:"),
@@ -649,7 +649,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 }
             }
             println!(
-                "Added task {0}. Start it with: devagent task run {0}",
+                "Added task {0}. Start it with: bigpace task run {0}",
                 task.id
             );
         }
@@ -703,7 +703,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             let task = store.task(id)?;
             ensure!(
                 lock.is_some() || !task.state.is_running(),
-                "the worker is on this task: stop it first with devagent task stop {id}"
+                "the worker is on this task: stop it first with bigpace task stop {id}"
             );
             publish::disarm(store, &Gh, id)?;
             sandbox.remove(&task.key())?;
@@ -752,8 +752,8 @@ fn report(store: &Store, task: &Task) -> Result<()> {
             for question in &plan.questions {
                 println!("Question: {question}");
             }
-            println!("\nContinue:  devagent task approve {id}");
-            println!("Change it: devagent task changes {id} \"what to change\"");
+            println!("\nContinue:  bigpace task approve {id}");
+            println!("Change it: bigpace task changes {id} \"what to change\"");
         }
         State::Done => {
             let project = store.project(&task.project)?;
@@ -785,11 +785,11 @@ fn report(store: &Store, task: &Task) -> Result<()> {
                 if pr.auto_merge {
                     println!("GitHub merges it once its rules are met.");
                 } else if task.state == State::PrOpen {
-                    println!("It is yours to merge. `devagent work` notices when you have.");
+                    println!("It is yours to merge. `bigpace work` notices when you have.");
                 } else {
-                    println!("It continues while `devagent work` is running.");
+                    println!("It continues while `bigpace work` is running.");
                 }
-                println!("For changes: devagent task changes {id} \"what to change\"");
+                println!("For changes: bigpace task changes {id} \"what to change\"");
             }
         }
         State::NeedsYou { need, .. } => {
@@ -805,19 +805,19 @@ fn report(store: &Store, task: &Task) -> Result<()> {
                     task.pr_base(&project),
                     task.branch
                 );
-                println!("Allow the push:  devagent task approve {id}");
-                println!("Or stop:         devagent task stop {id}");
+                println!("Allow the push:  bigpace task approve {id}");
+                println!("Or stop:         bigpace task stop {id}");
             } else if matches!(need, Need::Question { .. }) {
-                println!("\nAnswer with: devagent task answer {id} \"...\"");
+                println!("\nAnswer with: bigpace task answer {id} \"...\"");
             } else {
-                println!("\nTry again with: devagent task run {id} [--note \"...\"]");
+                println!("\nTry again with: bigpace task run {id} [--note \"...\"]");
             }
         }
         State::Paused { .. } | State::Stopped { .. } => {
-            println!("Continue with: devagent task run {id}");
+            println!("Continue with: bigpace task run {id}");
         }
         State::Waiting { .. } => {
-            println!("It continues while `devagent work` is running.");
+            println!("It continues while `bigpace work` is running.");
         }
         _ => {}
     }

@@ -34,13 +34,13 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
                 need: Need::Question { .. },
                 ..
             } if note.is_none() => {
-                bail!("an agent asked a question: devagent task answer {id} \"...\"")
+                bail!("an agent asked a question: bigpace task answer {id} \"...\"")
             }
             State::NeedsYou { .. }
             | State::Paused { .. }
             | State::Stopped { .. }
             | State::Waiting { .. } => move_task(store, task, Event::Retried)?,
-            State::PlanReady => bail!("the plan is waiting: devagent task approve {id}"),
+            State::PlanReady => bail!("the plan is waiting: bigpace task approve {id}"),
             State::Done | State::Merged => bail!("task {id} is already done"),
             _ => {}
         }

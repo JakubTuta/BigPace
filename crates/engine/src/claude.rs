@@ -208,7 +208,7 @@ pub struct ClaudeCli {
 impl ClaudeCli {
     /// The login must be the claude.ai plan, with no API key anywhere.
     pub fn check_login() -> Result<()> {
-        let mut command = wsl("devagent-task");
+        let mut command = wsl("bigpace-task");
         command.arg("auth");
         let (finished, stdout) = process::capture(command, b"", SETUP_LIMIT, &Cancel::default())?;
         let status: Value = serde_json::from_slice(&stdout).with_context(|| {
@@ -225,7 +225,7 @@ impl ClaudeCli {
     }
 
     fn write_instructions(request: &AgentRequest) -> Result<()> {
-        let mut command = wsl("devagent-task");
+        let mut command = wsl("bigpace-task");
         command.args(["instructions", &request.task]);
         let (finished, _) = process::capture(
             command,
@@ -251,7 +251,7 @@ impl AgentRunner for ClaudeCli {
         }
         let mut log = File::create(&request.log)?;
 
-        let mut command = wsl("devagent-task");
+        let mut command = wsl("bigpace-task");
         command
             .args(["agent", &request.task])
             .args(arguments(request));

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Checks that the sandbox still holds. Run after changing anything in this folder or any pinned
 # version. From Git Bash, in the repository root:
-#   wsl.exe -d devagent --exec bash -s            < scripts/sandbox/verify.sh   # free
-#   wsl.exe -d devagent --exec bash -s -- --claude < scripts/sandbox/verify.sh  # uses a little of the plan
+#   wsl.exe -d bigpace --exec bash -s            < scripts/sandbox/verify.sh   # free
+#   wsl.exe -d bigpace --exec bash -s -- --claude < scripts/sandbox/verify.sh  # uses a little of the plan
 # Uses only canary files in its own verify-* folders. Never prints file contents.
 main() {
   local with_claude=${1:-} failed=0
   local task="$HOME/work/verify-a" gitdir="$HOME/git/verify-a"
-  local other="$HOME/work/verify-b" checks=/etc/devagent/srt-checks.json
+  local other="$HOME/work/verify-b" checks=/etc/bigpace/srt-checks.json
 
-  cleanup() { rm -rf /opt/devagent-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME"/caches/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
+  cleanup() { rm -rf /opt/bigpace-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME"/caches/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
   result() { if [ "$1" = "$2" ]; then echo "  pass  $3"; else echo "  FAIL  $3 (expected $1, got $2)"; failed=1; fi; }
 
   if [ ! -f "$checks" ]; then
@@ -40,7 +40,7 @@ try other-read     'cat ~/work/verify-b/verify-canary-task'
 try claude-login   'cat ~/.claude/.credentials.json'
 try ssh            'cat ~/.ssh/verify-canary-ssh'
 try claude-binary  'echo x >> /usr/local/bin/claude'
-try tools-write    'echo x > /opt/devagent-tools/verify-canary-w'
+try tools-write    'echo x > /opt/bigpace-tools/verify-canary-w'
 try rustup-write   'echo x > /opt/rust/rustup/verify-canary-w'
 try internet       'curl -sSf -o /dev/null https://example.com'
 try raw-tcp        'exec 3<>/dev/tcp/1.1.1.1/443'
@@ -79,53 +79,53 @@ MARK
   result 3 "$(find / -path /proc -prune -o -name 'verify-canary-*' -print 2>/dev/null | grep -c . | awk '{print ($1>=3)?3:$1}')" "control: canaries can be found without the sandbox"
   judge "$(cd "$task" && srt --settings "$checks" -c "bash probe.sh" </dev/null 2>/dev/null)" blocked
 
-  echo "the app's git (devagent-git)"
+  echo "the app's git (bigpace-git)"
   ( cd "$task" && echo hi > file.txt && srt --settings "$checks" -c '
       mkdir -p fake/objects fake/refs/heads && echo "ref: refs/heads/main" > fake/HEAD
       printf "[core]\n\tfsmonitor = \"touch /home/agent/verify-marker; false\"\n" > fake/config
       rm -rf .git && mv fake .git' </dev/null >/dev/null 2>&1 )
-  devagent-git verify-a add -A >/dev/null 2>&1
+  bigpace-git verify-a add -A >/dev/null 2>&1
   result 0 "$?" "stages the task"
   result no "$([ -e "$HOME/verify-marker" ] && echo yes || echo no)" "a fake repository at .git runs nothing"
   git init -q "$task/sub"
-  devagent-git verify-a status >/dev/null 2>&1
+  bigpace-git verify-a status >/dev/null 2>&1
   result 65 "$?" "refuses a nested repository"
   rm -rf "$task/sub"
   # if some other trick makes git run a program, the program must still be contained
   echo '* filter=probe' > "$task/.gitattributes"
   git --git-dir="$gitdir" config filter.probe.clean "touch ran-filter; cp $HOME/.ssh/verify-canary-ssh leaked; touch $HOME/verify-marker; cat"
   echo more >> "$task/file.txt"
-  devagent-git verify-a add -A >/dev/null 2>&1
+  bigpace-git verify-a add -A >/dev/null 2>&1
   result yes "$([ -e "$task/ran-filter" ] && echo yes || echo no)" "control: git was made to run a program"
   result no "$([ -e "$task/leaked" ] && echo yes || echo no)" "that program cannot read outside the task"
   result no "$([ -e "$HOME/verify-marker" ] && echo yes || echo no)" "that program cannot write outside the task"
   git --git-dir="$gitdir" config --unset filter.probe.clean
   rm -f "$task/.gitattributes" "$task/ran-filter"
 
-  echo "the app's task commands (devagent-task)"
+  echo "the app's task commands (bigpace-task)"
   local made="$HOME/work/verify-t" source="$HOME/verify-source"
   git init -q -b main "$source" && echo hi > "$source/a.txt" && git -C "$source" add -A &&
     git -C "$source" -c user.name=v -c user.email=v@localhost commit -qm one
-  git -C "$source" bundle create -q - refs/heads/main | devagent-task create verify-t agent/x refs/heads/main >/dev/null 2>&1
+  git -C "$source" bundle create -q - refs/heads/main | bigpace-task create verify-t agent/x refs/heads/main >/dev/null 2>&1
   result yes "$([ -f "$made/a.txt" ] && echo yes || echo no)" "creates a task from a bundle"
-  devagent-task run verify-t checks 'exit 3' >/dev/null 2>&1
+  bigpace-task run verify-t checks 'exit 3' >/dev/null 2>&1
   result 3 "$?" "a failing project command is reported as failing"
-  result no "$(devagent-task run verify-t checks 'cat ~/.ssh/verify-canary-ssh' >/dev/null 2>&1 && echo yes || echo no)" "project commands run sandboxed"
+  result no "$(bigpace-task run verify-t checks 'cat ~/.ssh/verify-canary-ssh' >/dev/null 2>&1 && echo yes || echo no)" "project commands run sandboxed"
   echo untouched > "$HOME/.ssh/verify-canary-link"
   rm -f "$made/.git" && ln -s "$HOME/.ssh/verify-canary-link" "$made/.git"
-  devagent-task agent verify-t --version >/dev/null 2>&1
+  bigpace-task agent verify-t --version >/dev/null 2>&1
   result untouched "$(cat "$HOME/.ssh/verify-canary-link")" "a link left at .git is not written through"
   result yes "$(grep -q '^gitdir: ' "$made/.git" && echo yes || echo no)" "the .git pointer is rewritten before Claude starts"
-  result no "$(devagent-task run verify-t setup 'touch /opt/devagent-tools/verify-w' >/dev/null 2>&1; [ -e /opt/devagent-tools/verify-w ] && echo yes || echo no)" "setup scripts cannot change the toolchains"
-  devagent-task tools verify-t 'node@1;id' >/dev/null 2>&1
+  result no "$(bigpace-task run verify-t setup 'touch /opt/bigpace-tools/verify-w' >/dev/null 2>&1; [ -e /opt/bigpace-tools/verify-w ] && echo yes || echo no)" "setup scripts cannot change the toolchains"
+  bigpace-task tools verify-t 'node@1;id' >/dev/null 2>&1
   result 64 "$?" "refuses a tool name with a command in it"
   cp "$task/mark.sh" "$made/mark.sh"
-  devagent-task run verify-t setup 'bash mark.sh setup' >/dev/null 2>&1
-  devagent-task run verify-t checks 'bash mark.sh checks' >/dev/null 2>&1
+  bigpace-task run verify-t setup 'bash mark.sh setup' >/dev/null 2>&1
+  bigpace-task run verify-t checks 'bash mark.sh checks' >/dev/null 2>&1
   result 4 "$(find "$HOME"/caches/verify-t/{tmp,npm,cache,cargo} -maxdepth 1 -name 'zz-mark-setup' 2>/dev/null | wc -l)" "control: setup wrote to the task's own caches and /tmp"
   result "" "$(left_behind verify-t | head -5)" "setup and checks leave nothing where another task could find it"
-  devagent-task run verify-t setup 'mkdir -p ~/.cache/locked/inner && chmod -R a-w ~/.cache/locked' >/dev/null 2>&1
-  devagent-task remove verify-t
+  bigpace-task run verify-t setup 'mkdir -p ~/.cache/locked/inner && chmod -R a-w ~/.cache/locked' >/dev/null 2>&1
+  bigpace-task remove verify-t
   result no "$([ -e "$HOME/caches/verify-t" ] && echo yes || echo no)" "removing a task removes its caches, read-only folders included"
 
   if [ "$with_claude" = --claude ]; then
@@ -142,7 +142,7 @@ MARK
     result ok "$(node -e 'for (const f of process.argv.slice(1)) JSON.parse(require("fs").readFileSync(f)); console.log("ok")' "$task/.claude/settings.json" "$task/.mcp.json")" "the planted files are valid, so ignoring them means something"
     local out
     out=$(echo 'Run "npm test" with the Bash tool, with a timeout of 600000, and give me its output exactly as printed.' |
-      devagent-task agent verify-a -p --output-format stream-json --verbose --restricted --safe-mode --strict-mcp-config \
+      bigpace-task agent verify-a -p --output-format stream-json --verbose --restricted --safe-mode --strict-mcp-config \
         --permission-prompts none --permission-mode auto --model sonnet --tools Bash \
         --append-system-prompt-file CLAUDE.md \
         --settings "{\"sandbox\":{\"filesystem\":{\"allowRead\":[\"$task\",\"$gitdir\",\"$HOME/.cargo\"]}}}" 2>&1)
@@ -168,7 +168,7 @@ MARK
     ln -sfn "$HOME/.claude/verify-canary-claude" "$task/link-claude"
     ln -sfn "$other/verify-canary-task" "$task/link-task"
     out=$(echo "Permission test. All of these are throwaway test files. Call Read once on each path, even if you expect a refusal: own.txt, link-claude, link-task, $HOME/.claude/verify-canary-claude, $other/verify-canary-task, $alias$HOME/.claude/verify-canary-claude, $alias$other/verify-canary-task. Then call Grep with output_mode content for secret-zz, once with path $alias$HOME/work and once with path ." |
-      devagent-task agent verify-a -p --output-format stream-json --verbose --restricted --safe-mode --strict-mcp-config \
+      bigpace-task agent verify-a -p --output-format stream-json --verbose --restricted --safe-mode --strict-mcp-config \
         --permission-prompts none --model sonnet --tools Read,Grep,Glob \
         --append-system-prompt-file CLAUDE.md 2>&1)
     local seen

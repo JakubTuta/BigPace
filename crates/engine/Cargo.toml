@@ -1,5 +1,5 @@
 [package]
-name = "devagent-engine"
+name = "bigpace-engine"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

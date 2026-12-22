@@ -16,7 +16,7 @@
   "filesystem": {
     "denyRead": ["/home", "/mnt", "/root"],
     "allowRead": [],
-    "allowWrite": ["/tmp", "/opt/devagent-tools", "/opt/rust/rustup"],
+    "allowWrite": ["/tmp", "/opt/bigpace-tools", "/opt/rust/rustup"],
     "denyWrite": []
   }
 }

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Installed as devagent-tools. Downloads the toolchains projects ask for, into folders that agents
+# Installed as bigpace-tools. Downloads the toolchains projects ask for, into folders that agents
 # and project code can read but not write, so one task can't change another's compiler. It runs
 # no project code: the app reads the version files and asks for exact tools here, and
-# devagent-task runs this inside the tools sandbox.
-#   devagent-tools <tool>[@<version>]...    prints the folders to put on PATH
+# bigpace-task runs this inside the tools sandbox.
+#   bigpace-tools <tool>[@<version>]...    prints the folders to put on PATH
 set -euo pipefail
 
 UV_VERSION=0.14.0
 POETRY_VERSION=2.5.3
-TOOLS=/opt/devagent-tools
+TOOLS=/opt/bigpace-tools
 
-bad() { echo "devagent-tools: cannot get $1" >&2; exit 64; }
+bad() { echo "bigpace-tools: cannot get $1" >&2; exit 64; }
 
-scratch=$(mktemp -d /tmp/devagent-tools.XXXXXX)
+scratch=$(mktemp -d /tmp/bigpace-tools.XXXXXX)
 trap 'rm -rf "$scratch"' EXIT
 # Its own caches: the shared ones can be written by project code.
 export HOME=$scratch TMPDIR=$scratch npm_config_cache=$scratch/npm PIP_CACHE_DIR=$scratch/pip

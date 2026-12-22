@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::process::{Cancel, Finished, capture};
 
-const DISTRO: &str = "devagent";
+const DISTRO: &str = "bigpace";
 const HOME: &str = "/home/agent";
 const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 const COMMAND_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -95,14 +95,14 @@ fn host_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
 
 impl WslSandbox {
     fn task_command(&self, args: &[&str], stdin: &[u8], limit: Duration) -> Result<Finished> {
-        let mut command = wsl("devagent-task");
+        let mut command = wsl("bigpace-task");
         command.args(args);
         // Git and file commands are short and leave things half done if cut off.
         Ok(capture(command, stdin, limit, &Cancel::default())?.0)
     }
 
     fn git_bytes(&self, task: &str, args: &[&str]) -> Result<Vec<u8>> {
-        let mut command = wsl("devagent-git");
+        let mut command = wsl("bigpace-git");
         command.arg(task).args(args);
         let (finished, stdout) = capture(command, b"", GIT_LIMIT, &Cancel::default())?;
         expect_ok(&finished, "git in the sandbox")?;
@@ -122,10 +122,10 @@ impl Sandbox for WslSandbox {
     }
 
     fn tools(&self, task: &str, tools: &[String]) -> Result<CommandResult> {
-        let mut process = wsl("devagent-task");
+        let mut process = wsl("bigpace-task");
         process.args(["tools", task]).args(tools);
         let (finished, output) = capture(process, b"", COMMAND_LIMIT, &self.cancel)?;
-        if finished.stderr.contains("devagent-task:") {
+        if finished.stderr.contains("bigpace-task:") {
             bail!("could not get the tools: {}", finished.stderr.trim());
         }
         Ok(CommandResult {
@@ -139,11 +139,11 @@ impl Sandbox for WslSandbox {
             Profile::Checks => "checks",
             Profile::Setup => "setup",
         };
-        let mut process = wsl("devagent-task");
+        let mut process = wsl("bigpace-task");
         process.args(["run", task, profile, command]);
         let (finished, output) = capture(process, b"", COMMAND_LIMIT, &self.cancel)?;
         // The command's output all arrives on stdout; the script's own complaints don't.
-        if finished.stderr.contains("devagent-task:") {
+        if finished.stderr.contains("bigpace-task:") {
             bail!("could not run in the sandbox: {}", finished.stderr.trim());
         }
         let mut output = String::from_utf8_lossy(&output).into_owned();
@@ -198,7 +198,7 @@ mod tests {
 
     /// Needs the sandbox, so it doesn't run by default: `cargo test -- --ignored`.
     #[test]
-    #[ignore = "needs the devagent WSL distribution"]
+    #[ignore = "needs the bigpace WSL distribution"]
     fn arguments_reach_the_sandbox_exactly_as_given() {
         let hostile = [
             "plain",
@@ -223,7 +223,7 @@ mod tests {
 
     /// Downloads a real Node the first time, so it needs the network too.
     #[test]
-    #[ignore = "needs the devagent WSL distribution"]
+    #[ignore = "needs the bigpace WSL distribution"]
     fn a_fetched_toolchain_is_what_project_commands_find() {
         let folder = tempfile::tempdir().unwrap();
         let repo = folder.path();

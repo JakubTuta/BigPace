@@ -1,4 +1,4 @@
-# Dev Agent: architecture and decisions
+# Big Pace: architecture and decisions
 
 **Status:** Milestone 4 (GitHub) done. Next: about five real tasks, then the desktop app
 **Last updated:** 2026-12-22
@@ -58,9 +58,9 @@ crates/engine/      all logic, no UI
   publish.rs        keeps the branch, or opens the pull request and follows it
   github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
-  sandbox.rs        the only way to reach task files (devagent-task, devagent-git)
+  sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
   checks.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
-crates/cli/         `devagent`: drives the engine without screens
+crates/cli/         `bigpace`: drives the engine without screens
 scripts/sandbox/    builds and checks the WSL2 distribution
 src-tauri/          (M5) thin shell: commands, tray, notifications
 ui/                 (M5) React + TypeScript, from dev-agent-design/
@@ -75,7 +75,7 @@ ui/                 (M5) React + TypeScript, from dev-agent-design/
 | Ending `wsl.exe` ends the run | It hangs up the Linux side, so Claude and its commands stop ([sandbox.md](sandbox.md)). A Windows job object does the same if the app dies |
 | One worker, holding a lock | Two processes can't run the same task. Other windows queue work through the database ([0007](decisions/0007-worker-and-commands.md)) |
 
-**Data.** `settings.json`, `devagent.db` and `logs\` live in `%USERPROFILE%\.devagents\` on Windows. Task repositories, one per task, live inside the sandbox.
+**Data.** `settings.json`, `bigpace.db` and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows. Task repositories, one per task, live inside the sandbox.
 
 **Checks** (setup, build, lint, types, tests) are found from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project. Reading CI workflow files first is planned, not built.
 

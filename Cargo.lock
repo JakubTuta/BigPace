@@ -59,6 +59,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "bigpace"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bigpace-engine",
+ "clap",
+]
+
+[[package]]
+name = "bigpace-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -125,27 +146,6 @@ name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
-
-[[package]]
-name = "devagent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "devagent-engine",
-]
-
-[[package]]
-name = "devagent-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "windows-sys 0.101.0",
-]
 
 [[package]]
 name = "errno"

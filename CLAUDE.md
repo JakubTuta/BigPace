@@ -1,4 +1,4 @@
-# Dev Agent
+# Big Pace
 
 A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
 
@@ -12,7 +12,7 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 
 ## Rules that don't change without the user agreeing
 - Code decides task state and the next step. Models only do the work inside a step.
-- Agents and checks run only inside the sandbox. Task files are untrusted: git on them only through `devagent-git`.
+- Agents and checks run only inside the sandbox. Task files are untrusted: git on them only through `bigpace-git`.
 - Agents never push or open PRs; the app does. Nothing merges to `main` unless the user chose that option.
 - Agents run only on the user's claude.ai plan. Never pass an API key to an agent, never switch billing.
 - Don't loosen the agent launch flags in `docs/architecture.md`.
@@ -20,7 +20,7 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 
 ## How we work
 - The user is the only author on git and GitHub. No `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PRs, issues or comments.
-- Work directly on `main`: no feature branches or pull requests. Commit all work there and push. (This is about building Dev Agent; the rule above on what the app may merge still applies.)
+- Work directly on `main`: no feature branches or pull requests. Commit all work there and push. (This is about building Big Pace; the rule above on what the app may merge still applies.)
 - Small commits. `cargo fmt`, `cargo clippy --all-targets` and `cargo test` pass before each commit.
 - Test engine logic with `FakeAgent`, not real Claude runs; real runs use the user's limit.
 - Run `scripts/sandbox/verify.sh` after changing anything in `scripts/sandbox/` (see `docs/sandbox.md`).

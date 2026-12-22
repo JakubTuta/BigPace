@@ -364,7 +364,7 @@ impl Fixture {
         }
     }
 
-    /// What `devagent task run` does: queue the task, then work on it. A task from an issue
+    /// What `bigpace task run` does: queue the task, then work on it. A task from an issue
     /// waits for its plan to be approved, which this does too.
     fn run(&self) -> Task {
         commands::start(&self.store, self.task, None).unwrap();

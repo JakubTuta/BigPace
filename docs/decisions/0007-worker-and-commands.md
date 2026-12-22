@@ -16,4 +16,4 @@
 | A Windows job object ends child processes with the app | A crashed app must not leave agents using the plan |
 | What the person says is kept on the task and given to every later agent | Without it the reviewer flags a decision it never heard of, and agents ask again (seen in testing) |
 
-**Consequences.** Nothing moves unless a worker is running; until the desktop app, that is `devagent work --watch`. Stop and pause take up to a few seconds. The usage-limit path has only run against the fake agent.
+**Consequences.** Nothing moves unless a worker is running; until the desktop app, that is `bigpace work --watch`. Stop and pause take up to a few seconds. The usage-limit path has only run against the fake agent.

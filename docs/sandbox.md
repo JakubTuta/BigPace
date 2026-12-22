@@ -1,10 +1,10 @@
 # The sandbox
 
-Agents and checks run in a dedicated WSL2 distribution, `devagent` (Ubuntu 24.04).
+Agents and checks run in a dedicated WSL2 distribution, `bigpace` (Ubuntu 24.04).
 
 ## Build or rebuild
 
-From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d devagent --cd "~"`, then `claude auth login`.
+From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d bigpace --cd "~"`, then `claude auth login`.
 
 Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
 
@@ -13,8 +13,8 @@ Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, C
 After any change to `scripts/sandbox/` or to a pinned version, from Git Bash in the repository root:
 
 ```bash
-wsl.exe -d devagent --exec bash -s             < scripts/sandbox/verify.sh   # free
-wsl.exe -d devagent --exec bash -s -- --claude < scripts/sandbox/verify.sh   # uses a little of the plan
+wsl.exe -d bigpace --exec bash -s             < scripts/sandbox/verify.sh   # free
+wsl.exe -d bigpace --exec bash -s -- --claude < scripts/sandbox/verify.sh   # uses a little of the plan
 ```
 
 It plants harmless canary files, tries to reach them, and fails if any attempt works. Both must end with `all checks passed`.
@@ -34,20 +34,20 @@ None is optional. Without the second, a process in the distribution could read t
 | `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder, the task's `/tmp` |
 | `srt-checks.json` | build, lint, types, tests | none, localhost works | the task folder, the task's `/tmp` |
 | `srt-setup.json` | dependency install | npm, Yarn, PyPI, crates.io only | also the task's package caches |
-| `srt-tools.json` | fetching toolchains | the Node, npm, PyPI, Python and Rust download sites | `/opt/devagent-tools`, `/opt/rust/rustup`, `/tmp` |
-| `devagent-git` | every git command on a task | none | the task folder, its git folder |
+| `srt-tools.json` | fetching toolchains | the Node, npm, PyPI, Python and Rust download sites | `/opt/bigpace-tools`, `/opt/rust/rustup`, `/tmp` |
+| `bigpace-git` | every git command on a task | none | the task folder, its git folder |
 
 All of them **hide `/home`, `/mnt` and `/root` and then open only what is needed**. Listing the secret folders one by one is not enough: see the first item below.
 
 ## Each task's own caches and `/tmp`
 
-`devagent-task` starts Claude, setup and checks in a mount namespace of their own (`bwrap`), where folders from `~/caches/<task>/` are mounted over `/tmp`, `~/.npm`, `~/.cache` and `~/.cargo`. Every tool finds them in the usual places, so no tool needs to be told, and the sandbox profiles name the usual paths. They are deleted with the task.
+`bigpace-task` starts Claude, setup and checks in a mount namespace of their own (`bwrap`), where folders from `~/caches/<task>/` are mounted over `/tmp`, `~/.npm`, `~/.cache` and `~/.cargo`. Every tool finds them in the usual places, so no tool needs to be told, and the sandbox profiles name the usual paths. They are deleted with the task.
 
 The tools step is not run this way: it runs no project code, uses a private scratch folder, and fills the shared toolchain folders.
 
 ## Toolchains
 
-What is built in (Node, Python, Rust, npm, pip) is used unless the project asks for something else. Then `devagent-task tools <task> …` runs `devagent-tools` (`tools.sh`) in the tools profile, before setup. The app decides what to ask for (`crates/engine/src/tools.rs`) from the version files of the base commit.
+What is built in (Node, Python, Rust, npm, pip) is used unless the project asks for something else. Then `bigpace-task tools <task> …` runs `bigpace-tools` (`tools.sh`) in the tools profile, before setup. The app decides what to ask for (`crates/engine/src/tools.rs`) from the version files of the base commit.
 
 - It runs no project code and doesn't open the task folder. It uses its own throwaway caches, not the shared ones.
 - Every other profile, and Claude's Bash tool, can read the toolchains and not write them.
@@ -93,24 +93,24 @@ Also verified:
 
 ## What the engine must do
 
-The sandbox holds only if the engine keeps to these. It does so through `crates/engine/src/sandbox.rs` and two scripts inside the distribution, `devagent-task` (`task.sh`) and `devagent-git` (`task-git.sh`).
+The sandbox holds only if the engine keeps to these. It does so through `crates/engine/src/sandbox.rs` and two scripts inside the distribution, `bigpace-task` (`task.sh`) and `bigpace-git` (`task-git.sh`).
 
 **Starting processes**
-- Call `wsl.exe -d devagent --exec`, never `--`. With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.
+- Call `wsl.exe -d bigpace --exec`, never `--`. With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.
 - Clear `WSLENV` first. It lists the Windows variables that are passed into Linux, an API key among them if named there.
-- Run anything from a task through `devagent-task`, which mounts the task's own caches and `/tmp`. Starting `srt` or `claude` directly would use the shared ones.
+- Run anything from a task through `bigpace-task`, which mounts the task's own caches and `/tmp`. Starting `srt` or `claude` directly would use the shared ones.
 - Set `PATH` and `RUSTUP_HOME` itself; `/etc/profile.d` only applies to login shells.
 - Start `srt` and `claude` by their full paths, so a project's own Node on `PATH` doesn't run them.
 - Don't keep anything in `/tmp` between runs. It is emptied when the distribution idles.
 
 **One repository per task**
 - Files in `~/work/<task>`, git folder in `~/git/<task>` (`git init --separate-git-dir`). Not worktrees: they share hooks and config.
-- Claude keeps each task's conversations in `~/.claude/projects/-home-agent-work-<task>`. They hold project code, so `devagent-task` deletes them with the task.
-- All git on a task goes through `devagent-git <task> …`. Exit code 65 means a nested repository: the task becomes *Needs you*. Submodules are therefore not supported.
-- Move commits out with `devagent-git <task> bundle create - <range>`, then push from Windows.
+- Claude keeps each task's conversations in `~/.claude/projects/-home-agent-work-<task>`. They hold project code, so `bigpace-task` deletes them with the task.
+- All git on a task goes through `bigpace-git <task> …`. Exit code 65 means a nested repository: the task becomes *Needs you*. Submodules are therefore not supported.
+- Move commits out with `bigpace-git <task> bundle create - <range>`, then push from Windows.
 
 **Treat the task folder as hostile**
-- Read project files, such as `CLAUDE.md`, from the base commit (`devagent-git <task> show <commit>:CLAUDE.md`), never from the folder. A link left there could point at the Claude login, and the engine would put it in the next prompt.
+- Read project files, such as `CLAUDE.md`, from the base commit (`bigpace-git <task> show <commit>:CLAUDE.md`), never from the folder. A link left there could point at the Claude login, and the engine would put it in the next prompt.
 - Before writing a file into the folder, delete what is there. Opening it would follow a link.
 - Rewrite the `.git` pointer file before every agent run.
 
@@ -122,7 +122,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 **Running checks**
 - Start `srt` from inside the task folder; `allowRead: "."` depends on it.
 - The checks profile hides the git folder. A project whose tests need git needs a per-task profile that opens it.
-- `srt` puts placeholders over dotfiles such as `.gitconfig` while a command runs, so `git status` inside shows junk and `git add` fails there. Commit with `devagent-git`.
+- `srt` puts placeholders over dotfiles such as `.gitconfig` while a command runs, so `git status` inside shows junk and `git add` fails there. Commit with `bigpace-git`.
 - Agents have no network, so they can't add a dependency themselves: they edit the manifest and the app runs setup again.
 
 ## Limits of this sandbox

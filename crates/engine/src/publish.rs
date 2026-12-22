@@ -289,7 +289,7 @@ pub fn disarm(store: &Store, forge: &dyn crate::github::Forge, id: u64) -> Resul
 fn github_of(project: &Project) -> Result<&str> {
     project.github.as_deref().with_context(|| {
         format!(
-            "{} has no GitHub remote: add it again with devagent project add",
+            "{} has no GitHub remote: add it again with bigpace project add",
             project.name
         )
     })

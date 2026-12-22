@@ -1,4 +1,4 @@
-# Dev Agent
+# Big Pace
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
@@ -8,19 +8,19 @@ So far it is a command-line tool. The desktop app comes next: see [the milestone
 
 1. Install WSL2, Rust and git. For GitHub, also the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`.
 2. Build the sandbox from Git Bash: `bash scripts/sandbox/provision.sh`
-3. Sign Claude Code in inside it: `wsl -d devagent --cd "~"`, then `claude auth login`
-4. Build and check: `cargo build --release`, then `target\release\devagent doctor`
+3. Sign Claude Code in inside it: `wsl -d bigpace --cd "~"`, then `claude auth login`
+4. Build and check: `cargo build --release`, then `target\release\bigpace doctor`
 
 ## Use
 
 ```powershell
-devagent project add C:\path\to\repository      # shows the checks it found, asks you to confirm
-devagent task add --project repository --title "Add a length limit" --done-when "A slug is at most 40 characters"
-devagent task run 1                             # stops when the plan is ready
-devagent task approve 1                         # or: devagent task changes 1 "keep the old signature"
-devagent task show 1                            # history and result
-devagent task remove 1                          # deletes its sandbox folder; the branch stays
-devagent stats                                  # rounds, time and plan usage, per task and role
+bigpace project add C:\path\to\repository      # shows the checks it found, asks you to confirm
+bigpace task add --project repository --title "Add a length limit" --done-when "A slug is at most 40 characters"
+bigpace task run 1                             # stops when the plan is ready
+bigpace task approve 1                         # or: bigpace task changes 1 "keep the old signature"
+bigpace task show 1                            # history and result
+bigpace task remove 1                          # deletes its sandbox folder; the branch stays
+bigpace stats                                  # rounds, time and plan usage, per task and role
 ```
 
 ### GitHub
@@ -28,16 +28,16 @@ devagent stats                                  # rounds, time and plan usage, p
 A project whose `origin` is on GitHub gets pull requests.
 
 ```powershell
-devagent inbox                                  # open issues assigned to you that aren't tasks yet
-devagent task add --project repository --issue 12
-devagent task run 2                             # a task from an issue always shows you its plan first
-devagent task approve 2                         # implements, opens the pull request, waits for CI
-devagent task changes 2 "..."                   # after reading the pull request, ask for changes
+bigpace inbox                                  # open issues assigned to you that aren't tasks yet
+bigpace task add --project repository --issue 12
+bigpace task run 2                             # a task from an issue always shows you its plan first
+bigpace task approve 2                         # implements, opens the pull request, waits for CI
+bigpace task changes 2 "..."                   # after reading the pull request, ask for changes
 ```
 
 "Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, give `--done-when` yourself. Only the issue's title and description are read, not its comments.
 
-A CI failure goes back to the implementer with the log, using one of the three rounds. `devagent work` notices when you merge.
+A CI failure goes back to the implementer with the log, using one of the three rounds. `bigpace work` notices when you merge.
 
 Set what happens when a task is done with `--when-done`, on `project add` or on one task:
 
@@ -54,16 +54,16 @@ While a task is running, or when it needs you, from any window:
 
 | Command | What it does |
 |---|---|
-| `devagent task answer 1 "..."` | Answers an agent's question, or one that came with a plan |
-| `devagent task pause 1` | Interrupts it. `task run 1` continues the agent's conversation |
-| `devagent task stop 1` | Ends it. Its work so far is kept, and `task run 1` picks it up again |
-| `devagent task run 1 --note "..."` | Tries a task that needs you again, with something to tell the agents |
-| `devagent work` | Works on every queued task, two at a time, and waits out usage limits |
-| `devagent work --watch` | The same, and stays running to pick up new tasks |
+| `bigpace task answer 1 "..."` | Answers an agent's question, or one that came with a plan |
+| `bigpace task pause 1` | Interrupts it. `task run 1` continues the agent's conversation |
+| `bigpace task stop 1` | Ends it. Its work so far is kept, and `task run 1` picks it up again |
+| `bigpace task run 1 --note "..."` | Tries a task that needs you again, with something to tell the agents |
+| `bigpace work` | Works on every queued task, two at a time, and waits out usage limits |
+| `bigpace work --watch` | The same, and stays running to pick up new tasks |
 
-Only one window does the work at a time. A command in a second window queues the task for the first. If the window closes or the PC restarts, `devagent work` continues where it was.
+Only one window does the work at a time. A command in a second window queues the task for the first. If the window closes or the PC restarts, `bigpace work` continues where it was.
 
-Settings, the task database and the run logs are in `%USERPROFILE%\.devagents\`. Set `DEVAGENT_HOME` to use another folder, for example to try something out. The task folders inside the sandbox are named by task number, so **don't keep tasks in two data folders at once**: they would overwrite each other's work.
+Settings, the task database and the run logs are in `%USERPROFILE%\.bigpace\`. Set `BIGPACE_HOME` to use another folder, for example to try something out. The task folders inside the sandbox are named by task number, so **don't keep tasks in two data folders at once**: they would overwrite each other's work.
 
 ## Languages and tools
 
@@ -77,11 +77,11 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 | uv, Poetry | their lock file |
 | Another Rust toolchain | `rust-toolchain` or `rust-toolchain.toml` |
 
-`devagent project list` shows what each project will get. Check commands are chosen when a project is added, so **if you added one before this version, add it again**.
+`bigpace project list` shows what each project will get. Check commands are chosen when a project is added, so **if you added one before this version, add it again**.
 
 ## Limits of this version
 
-- Nothing runs in the background by itself: `devagent work --watch` has to be running. The desktop app will do this.
+- Nothing runs in the background by itself: `bigpace work --watch` has to be running. The desktop app will do this.
 - Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
 - Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.
 - `dev/<you>` is created from `main` the first time and is not updated from it after that.
