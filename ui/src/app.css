@@ -1,0 +1,35 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font-family: var(--font-text);
+}
+
+.start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+}
+
+.start h1 {
+  margin: 0;
+  font-family: var(--font-display);
+}
+
+.start p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.start code {
+  font-family: var(--font-mono);
+}

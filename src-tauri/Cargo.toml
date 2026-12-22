@@ -1,0 +1,11 @@
+[package]
+name = "bigpace-app"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

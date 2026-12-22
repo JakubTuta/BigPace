@@ -1,0 +1,77 @@
+/* Big Pace design tokens: "Early evening" dark theme. */
+:root {
+  color-scheme: dark;
+
+  /* surface */
+  --surface-window: #333B52; /* Dusk. App window, form fields, inset boxes */
+  --surface-panel: #3E4761; /* Haze. Main panel, dialogs, selected list row, current page in the menu */
+  --surface-control: #4B5573; /* Cloud. Neutral buttons, selected chip */
+  --surface-attention: #54495A; /* Warm haze. Notice that tasks in other projects need you */
+  /* text */
+  --text-primary: #F4F5FA; /* Titles, labels, button text. Also the fill of light buttons, toasts and switches that are on */
+  --text-secondary: #CDD3E2; /* Descriptions, hints, inactive chips and menu items */
+  --text-tertiary: #B7BFD3; /* Times. Never on surface-control */
+  --text-on-attention: #2B2430; /* Text on state-needs */
+  --text-on-light: #333B52; /* Text on text-primary fills */
+  /* state */
+  --state-needs: #FFB680; /* Needs you. The only orange in the app */
+  --state-running: #93CDF5; /* Running */
+  --state-waiting: #C9BDF7; /* Waiting and paused */
+  --state-queued: #CDD3E2; /* Queued, scheduled, stopped */
+  --state-done: #9ADBB9; /* Done, confirmed, passed */
+  /* signal */
+  --signal-caution: #F0DB92; /* Usage from 70%, risky area, missing or unconfirmed */
+  --signal-error: #FFA9A1; /* Field errors, failed notes, billing mismatch */
+  /* line */
+  --line-subtle: #566080; /* Dividers, empty stage and usage tracks, switch that is off */
+  --line-control: #66708F; /* Outline of chips and outline buttons, scrollbar thumb */
+  --line-field: #8E98B3; /* Border of form fields, finished stages */
+
+  /* overlays and shadows */
+  --overlay-scrim: rgba(26, 31, 46, 0.66);
+  --overlay-hover: rgba(244, 245, 250, 0.07);
+  --overlay-press: rgba(244, 245, 250, 0.12);
+  --shadow-dialog: 0 24px 64px rgba(16, 20, 32, 0.45);
+  --shadow-toast: 0 8px 28px rgba(20, 24, 38, 0.35);
+
+  /* type */
+  --font-text: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --type-page-title: 600 28px/36px var(--font-display); /* Title in the main panel */
+  --type-dialog-title: 600 24px/32px var(--font-display); /* New task title */
+  --type-section-title: 600 16px/24px var(--font-text); /* Section inside a panel */
+  --type-body: 400 15px/22px var(--font-text); /* Descriptions, task facts */
+  --type-row-title: 600 15px/20px var(--font-text); /* List row title */
+  --type-label: 600 14px/20px var(--font-text); /* Field labels, small headings, button text */
+  --type-control: 400 14px/20px var(--font-text); /* Field text, quiet buttons */
+  --type-meta: 400 13px/18px var(--font-text); /* Second line of a row, hints, times, chips, errors */
+  --type-menu: 400 12px/16px var(--font-text); /* Left menu. 600 on the current page */
+  --type-code: 400 13px/20px var(--font-mono); /* Paths, commands, versions */
+
+  /* spacing */
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  --space-36: 36px;
+  --space-40: 40px;
+
+  /* radius */
+  --radius-field: 8px;
+  --radius-row: 10px;
+  --radius-panel: 14px;
+  --radius-dialog: 16px;
+  --radius-pill: 999px;
+
+  /* sizes */
+  --control-height: 44px;
+  --chip-height: 36px;
+  --row-min-height: 60px;
+  --window-min-width: 900px;
+  --window-min-height: 600px;
+}

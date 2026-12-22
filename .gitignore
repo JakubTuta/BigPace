@@ -2,6 +2,8 @@
 target/
 node_modules/
 dist/
+# written by the Tauri build
+src-tauri/gen/
 # secrets and local data
 .env
 .env.*

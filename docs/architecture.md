@@ -62,7 +62,7 @@ crates/engine/      all logic, no UI
   checks.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `bigpace`: drives the engine without screens
 scripts/sandbox/    builds and checks the WSL2 distribution
-src-tauri/          (M5) thin shell: commands, tray, notifications
+src-tauri/          (M5) thin shell: commands, tray, notifications; package.json is at the root
 ui/                 (M5) React + TypeScript, from dev-agent-design/
 ```
 

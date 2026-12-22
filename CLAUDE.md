@@ -2,7 +2,7 @@
 
 A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
 
-**Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Next: the checkpoint in `docs/architecture.md` (about five real tasks, then tune), then Milestone 5, the desktop app.
+**Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Now: Milestone 5, the desktop app (the shell and icon exist). The user runs the checkpoint in `docs/architecture.md` (about five real tasks, then tune) from the CLI alongside.
 
 ## Read first
 - `docs/architecture.md`: the decisions. It wins over the design spec where they differ.
@@ -21,9 +21,10 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 ## How we work
 - The user is the only author on git and GitHub. No `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PRs, issues or comments.
 - Work directly on `main`: no feature branches or pull requests. Commit all work there and push. (This is about building Big Pace; the rule above on what the app may merge still applies.)
-- Small commits. `cargo fmt`, `cargo clippy --all-targets` and `cargo test` pass before each commit.
+- Small commits. `cargo fmt`, `cargo clippy --all-targets`, `cargo test` and, for UI changes, `npm run build` pass before each commit.
 - Test engine logic with `FakeAgent`, not real Claude runs; real runs use the user's limit.
 - Run `scripts/sandbox/verify.sh` after changing anything in `scripts/sandbox/` (see `docs/sandbox.md`).
 - Record each important choice in `docs/decisions/` (short: context, choice, why, consequences).
 - The user is learning best practices: explain the why, and ask when a decision is theirs.
 - UI wording: "Needs you", "Done when", "When it's done".
+- For parts the design doesn't cover (its section 9), draft them in the same style and show the user.

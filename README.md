@@ -2,14 +2,14 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-So far it is a command-line tool. The desktop app comes next: see [the milestones](docs/architecture.md#7-milestones).
+It is used from the command line for now. The desktop app is being built and so far opens an empty window: see [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
 1. Install WSL2, Rust and git. For GitHub, also the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`.
 2. Build the sandbox from Git Bash: `bash scripts/sandbox/provision.sh`
 3. Sign Claude Code in inside it: `wsl -d bigpace --cd "~"`, then `claude auth login`
-4. Build and check: `cargo build --release`, then `target\release\bigpace doctor`
+4. Build and check: `cargo build --release -p bigpace`, then `target\release\bigpace doctor`
 
 ## Use
 
@@ -93,4 +93,6 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 
 ## Develop
 
-`cargo fmt`, `cargo clippy --all-targets` and `cargo test` need no sandbox and use none of your plan. `cargo test -- --ignored` and `scripts/sandbox/verify.sh` check the sandbox.
+The desktop app needs Node: run `npm ci` once, then `npm run app` to work on it with live reload, or `npm run app:build` to build `target\release\Big Pace.exe`.
+
+`cargo fmt`, `cargo clippy --all-targets`, `cargo test` and `npm run build` need no sandbox and use none of your plan. `cargo test -- --ignored` and `scripts/sandbox/verify.sh` check the sandbox.
