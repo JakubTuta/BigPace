@@ -1,4 +1,4 @@
-//! What the Settings page asks for.
+//! What the Settings page and first-run setup ask for.
 
 use anyhow::{Context, Result};
 use bigpace_engine::claude::ClaudeCli;
@@ -61,6 +61,16 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
         open_store()?.save_settings(&settings)?;
         Ok(settings)
     })())
+}
+
+#[tauri::command(async)]
+pub fn setup_needed() -> Result<bool, String> {
+    said(open_store().and_then(|store| store.setup_needed()))
+}
+
+#[tauri::command(async)]
+pub fn finish_setup() -> Result<(), String> {
+    said(open_store().and_then(|store| store.finish_setup()))
 }
 
 #[tauri::command(async)]

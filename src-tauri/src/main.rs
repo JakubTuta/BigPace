@@ -241,6 +241,8 @@ fn main() {
             project_page::change_overrides,
             project_page::try_command,
             settings_page::read_settings,
+            settings_page::setup_needed,
+            settings_page::finish_setup,
             settings_page::save_settings,
             settings_page::set_start_at_login,
             settings_page::check_sign_in,

@@ -152,11 +152,15 @@ function CommandField({ command, source, onChange, children, run }: FieldProps) 
 }
 
 interface AddProps {
-  onCancel: () => void;
-  onAdded: (name: string) => void;
+  /** Without it there is nothing to go back to, and no Cancel. */
+  onCancel?: () => void;
+  onAdded: (name: string, found: Found) => void;
+  /** A folder is chosen and waits to be added. */
+  onPending?: (pending: boolean) => void;
 }
 
-function AddProject({ onCancel, onAdded }: AddProps) {
+/** A folder, what was found in it, and the buttons that add it. */
+export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
   const [found, setFound] = useState<Found | null>(null);
   // the commands as found, to tell them from what has been typed since
   const [detected, setDetected] = useState<Checks | null>(null);
@@ -171,9 +175,11 @@ function AddProject({ onCancel, onAdded }: AddProps) {
       if (chosen) {
         setFound(chosen);
         setDetected(chosen.checks);
+        onPending?.(true);
       }
     } catch (reason) {
       setFound(null);
+      onPending?.(false);
       setError(String(reason));
     }
     setBusy(false);
@@ -184,7 +190,7 @@ function AddProject({ onCancel, onAdded }: AddProps) {
     setBusy(true);
     setError(null);
     try {
-      onAdded(await addProject(found));
+      onAdded(await addProject(found), found);
     } catch (reason) {
       setError(String(reason));
       setBusy(false);
@@ -195,13 +201,7 @@ function AddProject({ onCancel, onAdded }: AddProps) {
   const fields = found ? commands(found.checks, detected ?? found.checks) : [];
 
   return (
-    <main className="panel project">
-      <div className="panel-head">
-        <h1>Add project</h1>
-        <p className="panel-note">
-          Pick the folder. The app finds the GitHub repo and the test commands.
-        </p>
-      </div>
+    <>
       {found && (
         <>
           <div className="facts">
@@ -277,16 +277,34 @@ function AddProject({ onCancel, onAdded }: AddProps) {
         )}
         <button
           type="button"
-          className={found ? 'button quiet layered' : 'button light'}
+          className={
+            found ? 'button quiet layered' : onCancel ? 'button light' : 'button outline layered'
+          }
           disabled={busy}
           onClick={() => void choose()}
         >
           {found ? 'Choose another folder' : 'Choose folder'}
         </button>
-        <button type="button" className="button quiet layered" onClick={onCancel}>
-          Cancel
-        </button>
+        {onCancel && (
+          <button type="button" className="button quiet layered" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
       </div>
+    </>
+  );
+}
+
+function AddProject(props: AddProps) {
+  return (
+    <main className="panel project">
+      <div className="panel-head">
+        <h1>Add project</h1>
+        <p className="panel-note">
+          Pick the folder. The app finds the GitHub repo and the test commands.
+        </p>
+      </div>
+      <AddProjectForm {...props} />
     </main>
   );
 }

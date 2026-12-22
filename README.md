@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-The desktop app is being built. So far you can add projects and tasks in it, change the settings, follow each task, start a task from a GitHub issue, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
+In the desktop app you can add projects and tasks in it, change the settings, follow each task, start a task from a GitHub issue, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. A new install starts with a short setup. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
@@ -10,6 +10,8 @@ The desktop app is being built. So far you can add projects and tasks in it, cha
 2. Build the sandbox from Git Bash: `bash scripts/sandbox/provision.sh`
 3. Sign Claude Code in inside it: `wsl -d bigpace --cd "~"`, then `claude auth login`
 4. Build and check: `cargo build --release -p bigpace`, then `target\release\bigpace doctor`
+
+The app walks a new install through the same checks: it shows what is missing with the command that fixes it, checks the sign-in, and offers to start at login and to add your first project.
 
 ## Use
 

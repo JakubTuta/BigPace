@@ -216,9 +216,29 @@ export interface SettingsPage {
   start_at_login: boolean;
 }
 
+export interface Tool {
+  id: 'sandbox' | 'claude' | 'gh' | 'git';
+  name: string;
+  version: string | null;
+  found: boolean;
+  needed: boolean;
+  ok: boolean;
+  status: string;
+  /** A command that installs it or signs in to it. */
+  fix: string | null;
+}
+
 export interface SystemCheck {
   at: string;
-  tools: { name: string; version: string | null; ok: boolean; status: string }[];
+  tools: Tool[];
+}
+
+export function setupNeeded(): Promise<boolean> {
+  return invoke<boolean>('setup_needed');
+}
+
+export function finishSetup(): Promise<void> {
+  return invoke('finish_setup');
 }
 
 export function readSettings(): Promise<SettingsPage> {

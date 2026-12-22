@@ -6,6 +6,7 @@ import {
   readDetail,
   readIssue,
   readOverview,
+  setupNeeded,
   type Detail,
   type IssueDraft,
   type NewIssue,
@@ -20,6 +21,7 @@ import { Menu, type Page } from './Menu';
 import { NewTask } from './NewTask';
 import { Projects } from './Projects';
 import { Settings } from './Settings';
+import { Setup } from './Setup';
 import { TaskList } from './TaskList';
 import { TaskPanel } from './TaskPanel';
 
@@ -126,6 +128,12 @@ export function App() {
   const [issue, setIssue] = useState<IssueDraft | null>(null);
   // a task just made, to be opened as soon as the list has it
   const [made, setMade] = useState<number | null>(null);
+  // whether first-run setup is on the screen; null while asking
+  const [setup, setSetup] = useState<boolean | null>(null);
+  useEffect(() => {
+    // no telling: the app's own screens say what is wrong with the data
+    setupNeeded().then(setSetup, () => setSetup(false));
+  }, []);
 
   const all = overview?.tasks ?? [];
   // a project that has gone can't stay chosen
@@ -133,7 +141,7 @@ export function App() {
   const shown = project ? all.filter((task) => task.project === project) : all;
   // the list is in the order to open them in: needs you first
   const open = shown.find((task) => task.id === picked) ?? shown[0];
-  const canAdd = !!overview?.projects.length;
+  const canAdd = setup === false && !!overview?.projects.length;
   const startAdding = () => canAdd && setAdding(true);
   const inbox = useInbox(overview?.projects.map((p) => p.name).join('\n'));
   const newIssues = inbox.issues.filter((found) => !project || found.project === project);
@@ -175,6 +183,18 @@ export function App() {
   const elsewhere = project
     ? all.filter((task) => task.group === 'needs' && task.project !== project).length
     : 0;
+
+  if (setup === null) return null;
+  if (setup) {
+    return (
+      <Setup
+        onDone={() => {
+          setSetup(false);
+          refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app">
