@@ -2,11 +2,12 @@
 
 A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
 
-**Status:** Milestone 0 (foundations and spike) done. Next: Milestone 1, the WSL2 sandbox. No application code yet.
+**Status:** Milestone 0 (foundations and spike) done. Milestone 1, the WSL2 sandbox, in progress. No application code yet.
 
 ## Read first
 - `docs/architecture.md`: the decisions. It wins over the design spec where they differ.
 - `docs/spike-results.md`: how headless Claude Code behaves. Check it before touching how agents are launched.
+- `docs/sandbox.md`: how the sandbox is built and what the engine must respect.
 - `dev-agent-design/README.md`: UI reference, needed from Milestone 5. Local only (git-ignored), so a fresh clone or worktree won't have it. Don't edit that folder.
 
 ## Rules that don't change without the user agreeing

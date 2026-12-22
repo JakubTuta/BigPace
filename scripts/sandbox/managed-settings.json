@@ -1,0 +1,33 @@
+{
+  "env": { "DISABLE_AUTOUPDATER": "1" },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": false,
+    "network": { "allowManagedDomainsOnly": true, "allowedDomains": [] },
+    "filesystem": { "denyRead": ["/home/agent/.claude/projects", "/home/agent/.ssh"] },
+    "credentials": {
+      "files": [
+        { "path": "/home/agent/.claude/.credentials.json", "mode": "deny" },
+        { "path": "/home/agent/.claude.json", "mode": "deny" }
+      ]
+    }
+  },
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git commit:*)",
+      "Bash(gh:*)",
+      "Read(/home/agent/.claude/**)",
+      "Read(/home/agent/.claude.json)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Edit(./.env)",
+      "Edit(./.env.*)"
+    ]
+  }
+}

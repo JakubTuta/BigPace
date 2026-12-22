@@ -1,0 +1,18 @@
+{
+  "network": {
+    "allowedDomains": [
+      "registry.npmjs.org",
+      "pypi.org",
+      "files.pythonhosted.org",
+      "index.crates.io",
+      "static.crates.io"
+    ],
+    "deniedDomains": []
+  },
+  "filesystem": {
+    "denyRead": ["/home/agent/.claude", "/home/agent/.claude.json", "/home/agent/.ssh", "/home/agent/work"],
+    "allowRead": ["."],
+    "allowWrite": [".", "/tmp", "/home/agent/.npm", "/home/agent/.cache", "/home/agent/.cargo"],
+    "denyWrite": []
+  }
+}

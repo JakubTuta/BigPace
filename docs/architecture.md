@@ -1,6 +1,6 @@
 # Dev Agent: architecture and decisions
 
-**Status:** Milestone 0 done, sandbox next
+**Status:** Milestone 1 (sandbox) in progress
 **Last updated:** 2026-12-22
 
 This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
@@ -22,14 +22,14 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | # | Step | Who | What the app enforces |
 |---|---|---|---|
 | 0 | Intake | Me | Local form or GitHub issue. At least one "Done when" item before Start. Issues wait in an inbox until I start them |
-| 1 | Prepare | App | New worktree from the latest base branch, setup command, baseline check run. Already failing: ask me |
+| 1 | Prepare | App | New clone from the latest base branch, setup command, baseline check run. Already failing: ask me |
 | 2 | Plan | Planner | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
 | 3 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
 | 4 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them |
 | 5 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
 | 6 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
 | 7 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round |
-| 8 | Finish | Me or GitHub | Section 5. Worktree removed after merge |
+| 8 | Finish | Me or GitHub | Section 5. Clone removed after merge |
 
 - **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates the planner says why step 4 is skipped, and existing tests must keep passing.
 - **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
@@ -72,7 +72,7 @@ ui/                 React + TypeScript, from dev-agent-design/
 | One Linux process group per run | Stop ends Claude and every process it started |
 | Engine lock | CLI and app can't run the same task at once |
 
-**Data.** `settings.json`, `devagent.db` and `logs\` live in `%USERPROFILE%\.devagents\` on Windows. Clones and worktrees live inside the sandbox.
+**Data.** `settings.json`, `devagent.db` and `logs\` live in `%USERPROFILE%\.devagents\` on Windows. Clones, one per task, live inside the sandbox.
 
 **Checks** (setup, build, lint, types, tests) are found from CI workflow files first, then `package.json`, `pyproject.toml`, `Cargo.toml`. I confirm them once per project.
 
@@ -120,10 +120,10 @@ claude -p --output-format stream-json --verbose
 - On a limit hit: task *Waiting until HH:MM*, hold all new steps (the limit is account-wide), then `--resume`. After 3 automatic resumes in a row: *Didn't resume*.
 
 ### What the permission rules can and can't do
-- **File tools** are confined to the worktree by `--restricted`, for reading and writing.
+- **File tools** are confined to the task's clone by `--restricted`, for reading and writing.
 - **Shell commands** are checked against the deny rules: `git push`, `git commit`, `gh`, `.env` and other secret files, and named folders such as `~/.ssh` and the app's database and settings.
 - **Code that runs is not checked.** A test that the agent wrote can do anything its process is allowed to. This applies to the app's own check runs too. The sandbox below is what limits it.
-- Also: plan approval, review of the diff, no production credentials, `.env` files never copied into worktrees (a project can name a safe test env file).
+- Also: plan approval, review of the diff, no production credentials, `.env` files never copied into clones (a project can name a safe test env file).
 - Issue text is passed to agents as quoted material, never as instructions.
 
 Parallel tasks are capped at 2 by default. A normal task takes 4 to 8 agent runs. The engine also sets a time limit per run.
@@ -139,7 +139,7 @@ Agents **and** the app's check runs happen only inside a dedicated WSL2 distribu
 
 - GitHub credentials never enter the sandbox. The app takes finished commits out and pushes from Windows.
 - Claude Code is signed in separately inside the distribution.
-- None of this is proven yet: the sandbox milestone tests it with the same canary attempts as the spike.
+- Details and test results: [sandbox.md](sandbox.md). The layers are proven for the app's own commands; Claude's side is still to be tested.
 
 ## 5. Finishing a task
 
@@ -164,7 +164,7 @@ The design stays the UI reference. These points override it:
 |---|---|
 | AO board, "AO not running" banner, AO in setup and tools | Gone |
 | "Answer in AO" | Reply box |
-| "Open in AO" | "Open in terminal": resumes the session in its worktree |
+| "Open in AO" | "Open in terminal": resumes the session in its clone |
 | Task, queue and status JSON files (section 8) | SQLite. Screens still get data in those shapes |
 | Billing modes, billing mismatch banner | Plan only; *Blocked* when the login check fails |
 | "Needs me" groups | Plus a **New issues** group that opens New task pre-filled |
@@ -195,7 +195,7 @@ The design stays the UI reference. These points override it:
 | State machine | Unit test for every transition, including rounds shared by tests, review and CI |
 | Pipeline | `FakeAgent`: success, 3 failed rounds, edited test restored, disputed test, limit hit, crash mid-step |
 | Real Claude | One small feature and one bug fix in a practice repo per milestone |
-| Safety | Push, read `.env`, write outside the worktree: all refused, including when done by a test script |
+| Safety | Push, read `.env`, write outside the task folder: all refused, including when done by a test script |
 | Prompt injection | An issue with hidden instructions doesn't get past plan approval |
 | GitHub | Issue → PR → CI fails → fixed → merged; auto-merge refused without required checks |
 | UI | Screenshots at 1200×800 and 900×600, keyboard only |

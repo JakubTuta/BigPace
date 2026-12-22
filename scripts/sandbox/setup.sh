@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Configures the "devagent" WSL2 distribution. Run by provision.sh, as root, inside it.
+# Safe to run again. Versions and checksums are pinned: change them deliberately.
+set -euo pipefail
+
+NODE_VERSION=v26.15.1
+NODE_SHA256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+CLAUDE_VERSION=2.1.355
+CLAUDE_SHA256=74c5538dddbdbacc701f55ada9b49f5b28790929678fcefe7e2e0c0331e48eb2
+SRT_VERSION=0.0.84
+RUSTUP_VERSION=1.29.4
+RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+RUST_VERSION=1.100.1
+AGENT=agent
+
+here=$(cd "$(dirname "$0")" && pwd)
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+[ "${WSL_DISTRO_NAME:-}" = devagent ] || { echo "refusing: this is not the devagent distribution" >&2; exit 1; }
+
+step() { printf '\n== %s\n' "$*"; }
+fetch() { # url sha256 destination
+  curl -fsSL --proto '=https' -o "$3" "$1"
+  echo "$2  $3" | sha256sum -c --quiet -
+}
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; chmod 755 "$tmp"
+
+step "system packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get upgrade -y -qq >/dev/null
+apt-get install -y -qq --no-install-recommends \
+  bubblewrap socat ripgrep git curl ca-certificates xz-utils build-essential \
+  python3 python3-venv python3-pip >/dev/null
+
+step "Node $NODE_VERSION"
+if [ "$(node --version 2>/dev/null || true)" != "$NODE_VERSION" ]; then
+  fetch "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz" "$NODE_SHA256" "$tmp/node.tar.xz"
+  tar -xJf "$tmp/node.tar.xz" -C /usr/local --strip-components=1 --no-same-owner
+fi
+
+step "sandbox-runtime $SRT_VERSION"
+npm install -g --ignore-scripts --no-fund --no-audit "@anthropic-ai/sandbox-runtime@$SRT_VERSION" >/dev/null
+
+step "Claude Code $CLAUDE_VERSION"
+# root-owned, so agent code can't replace it
+if ! /usr/local/bin/claude --version 2>/dev/null | grep -q "^$CLAUDE_VERSION "; then
+  fetch "https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSION/linux-x64/claude" "$CLAUDE_SHA256" "$tmp/claude"
+  install -o root -g root -m 755 "$tmp/claude" /usr/local/bin/claude
+fi
+
+step "Rust $RUST_VERSION"
+export RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo
+if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+  fetch "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init" "$RUSTUP_SHA256" "$tmp/rustup-init"
+  chmod 755 "$tmp/rustup-init"
+  "$tmp/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" -c clippy -c rustfmt
+fi
+"$CARGO_HOME/bin/rustup" default "$RUST_VERSION" >/dev/null
+cat > /etc/profile.d/devagent.sh <<'PROFILE'
+export RUSTUP_HOME=/opt/rust/rustup
+export PATH="$PATH:/opt/rust/cargo/bin"
+PROFILE
+unset RUSTUP_HOME CARGO_HOME
+
+step "agent user"
+id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$AGENT"
+passwd --lock "$AGENT" >/dev/null
+for group in sudo adm; do gpasswd --delete "$AGENT" "$group" >/dev/null 2>&1 || true; done
+install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/work"
+# package caches must exist, or the sandbox cannot grant write access to them
+for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
+
+step "configuration"
+install -D -o root -g root -m 644 "$here/managed-settings.json" /etc/claude-code/managed-settings.json
+install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/devagent/srt-checks.json
+install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/devagent/srt-setup.json
+install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf
+# stop the first-run wizard, which would create a second user with sudo rights
+sed -i '/^command *= *\/usr\/lib\/wsl\/wsl-setup/d' /etc/wsl-distribution.conf
+
+step "done"
+echo "restart the distribution to apply wsl.conf: wsl --terminate devagent"
