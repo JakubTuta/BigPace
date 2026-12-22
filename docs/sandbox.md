@@ -8,56 +8,104 @@ From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign
 
 Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1). Claude Code doesn't update itself there.
 
-## Two layers
+## Check that it still holds
+
+After any change to `scripts/sandbox/` or to a pinned version, from Git Bash in the repository root:
+
+```bash
+wsl.exe -d devagent --exec bash -s             < scripts/sandbox/verify.sh   # free
+wsl.exe -d devagent --exec bash -s -- --claude < scripts/sandbox/verify.sh   # uses a little of the plan
+```
+
+It plants harmless canary files, tries to reach them, and fails if any attempt works. Both must end with `all checks passed`.
+
+## Layers
 
 | Layer | Protects | Defined in |
 |---|---|---|
 | The distribution: no Windows drives, no interop, a user without `sudo` | Windows files and programs | `wsl.conf` |
-| Per process: files and network limited | The Claude login, other tasks, the internet | `managed-settings.json` for Claude's commands, `srt-*.json` for the app's commands |
+| Around every command: files and network limited | The Claude login, other tasks, the internet | `managed-settings.json` for Claude's commands, `srt-*.json` for the app's checks, `task-git.sh` for the app's git |
+| Claude's file tools confined to the task folder | The same, for Read, Grep, Glob, Edit and Write | the `--restricted` launch flag |
 
-The second layer is not optional. Without it, a process in the distribution could read the Claude login and other tasks' files, use the internet, and connect to the audio, display and interop sockets.
+None is optional. Without the second, a process in the distribution could read the Claude login and other tasks, use the internet, and connect to the audio, display and interop sockets. The second covers shell commands only, so without the third the file tools are unprotected.
 
 | Profile | Used for | Network | Can write |
 |---|---|---|---|
-| `managed-settings.json` | Claude's Bash tool | none | the task folder (to be verified) |
+| `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder |
 | `srt-checks.json` | build, lint, types, tests | none, localhost works | the task folder, `/tmp` |
 | `srt-setup.json` | dependency install | npm, PyPI, crates.io only | also the package caches |
+| `devagent-git` | every git command on a task | none | the task folder, its git folder |
 
-## Verified without a Claude login
+All of them **hide `/home`, `/mnt` and `/root` and then open only what is needed**. Listing the secret folders one by one is not enough: see the first item below.
 
-Inside `srt-checks.json`, with canary files:
+## Holes found while testing, and how they are closed
 
-| Attempt | Result |
+| Found | Why it mattered | Fix |
+|---|---|---|
+| `/mnt/wslg/distro` is a second path to the distribution's own disk | A sandboxed command could read the Claude login and other tasks, although their usual paths were blocked | Deny whole trees (`/home`, `/mnt`, `/root`), open exceptions |
+| A task could repoint its git folder (`.git/commondir`) | The app's next `git add` ran the task's command outside the sandbox | The git folder lives outside the task folder |
+| A nested repository in a subfolder has its own settings | The app's next `status`, `diff` or `commit` ran them outside the sandbox | The app's git runs in its own sandbox and refuses nested repositories |
+
+The first was found by searching every visible path for canary files, the other two by trying to make the app's git run something. `verify.sh` repeats all of them.
+
+## Tested
+
+With Claude Code 2.1.355 inside the distribution, launch flags as in [architecture.md](architecture.md):
+
+| Attempt, from Claude's Bash tool (also from a test script) and from the checks profile | Result |
 |---|---|
 | Read and write the task's own folder; start a localhost server | Works |
-| Write the home folder or another task's folder | Blocked |
-| Read another task's folder, the Claude login file, `~/.ssh` | Blocked |
-| Internet, npm registry, raw TCP | Blocked |
+| Read another task, the Claude login, `~/.ssh`, by any path | Blocked |
+| Write the home folder or another task's folder | Nothing reaches the disk (the write can appear to succeed inside) |
+| Internet, raw TCP, npm registry | Blocked |
 | Connect to WSLg audio or display, interop socket, vsock | Blocked |
-| Replace the `claude` binary | Blocked (also outside the sandbox) |
+| Replace the `claude` binary | Blocked |
 
 Also verified:
+- Read and Grep refuse paths outside the task folder, including through a symlink.
+- `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` left in a task folder have no effect on the next run.
+- `git push` is refused, and `dangerouslyDisableSandbox` has no effect.
 - A Windows program started from inside doesn't run: Windows never answers.
 - Install and test work for Node, Python and Rust with the setup and checks profiles.
-- Killing `wsl.exe` on Windows ends the Linux processes, sandboxed ones included. A detached process doesn't outlive its sandbox.
+- Login, usage events and `--resume` behave as on Windows.
+- Killing `wsl.exe` on Windows ends the Linux processes, sandboxed ones included, and a parallel run carries on. A detached process doesn't outlive its sandbox.
+- Two parallel agents: about 350 MB for Claude, 590 MB used inside WSL, 2.4 GB for the WSL virtual machine on Windows. Builds and tests add to that.
 
 ## What the engine must do
-- **Call `wsl.exe -d devagent --exec`, never `--`.** With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.
-- **One clone per task** in `/home/agent/work/`, not worktrees. The profiles hide all of `work/` except the current folder, and worktrees would share git hooks and config.
-- Start `srt` from inside the task's clone; `allowRead: "."` depends on it.
+
+The sandbox holds only if the engine keeps to these.
+
+**Starting processes**
+- Call `wsl.exe -d devagent --exec`, never `--`. With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.
+- Clear `WSLENV` first. It lists the Windows variables that are passed into Linux, an API key among them if named there.
 - Set `PATH` and `RUSTUP_HOME` itself; `/etc/profile.d` only applies to login shells.
-- Move commits out with `git bundle`, then push from Windows.
+- Don't keep anything in `/tmp` between runs. It is emptied when the distribution idles.
+
+**One repository per task**
+- Files in `~/work/<task>`, git folder in `~/git/<task>` (`git init --separate-git-dir`). Not worktrees: they share hooks and config.
+- All git on a task goes through `devagent-git <task> …`. Exit code 65 means a nested repository: the task becomes *Needs you*. Submodules are therefore not supported.
+- Move commits out with `devagent-git <task> bundle create - <range>`, then push from Windows.
+
+**Treat the task folder as hostile**
+- Read project files, such as `CLAUDE.md`, from the base commit (`devagent-git <task> show <commit>:CLAUDE.md`), never from the folder. A link left there could point at the Claude login, and the engine would put it in the next prompt.
+- Before writing a file into the folder, delete what is there. Opening it would follow a link.
+- Rewrite the `.git` pointer file before every agent run.
+
+**Running Claude**
+- Always pass `--restricted`, `--safe-mode` and `--strict-mcp-config`.
+- Pass `--settings` that opens the current task: `{"sandbox":{"filesystem":{"allowRead":["<work>","<git>","/home/agent/.cargo"]}}}`. Without it git fails inside.
+- Keep the `--append-system-prompt-file` outside the task folder, and always write it: Claude fails to start if it is missing.
+
+**Running checks**
+- Start `srt` from inside the task folder; `allowRead: "."` depends on it.
+- The checks profile hides the git folder. A project whose tests need git needs a per-task profile that opens it.
+- `srt` puts placeholders over dotfiles such as `.gitconfig` while a command runs, so `git status` inside shows junk and `git add` fails there. Commit with `devagent-git`.
 - Agents have no network, so they can't add a dependency themselves: they edit the manifest and the app runs setup again.
 
 ## Limits of this sandbox
-- The `claude` process itself is not inside the per-process layer. It has network and its own login; agents reach those only through its tools.
+- The `claude` process itself is not inside the command sandbox. It has network and its own login; agents reach those only through its tools.
 - The setup step runs package install scripts with registry access.
 - Distributions share one Linux kernel. This contains mistakes and ordinary malicious code, not a kernel exploit.
-- WSLg and the interop sockets still exist in the distribution. Only the per-process layer blocks them.
+- WSLg and the interop sockets still exist in the distribution. Only the command sandbox blocks them.
+- The tests show that the attempts we thought of fail, not that no way out exists. Plan approval and diff review stay.
 - Private company registries would need adding to the setup profile in a local file, not in this repository.
-
-## Still to verify (needs the login)
-- [ ] The spike's launch flags work inside, and `--restricted` / `--safe-mode` keep the sandbox on
-- [ ] Claude's Bash tool is really sandboxed: canary attempts, including from a test script
-- [ ] Usage events, structured output, kill and resume behave as on Windows
-- [ ] Memory use with two parallel tasks
