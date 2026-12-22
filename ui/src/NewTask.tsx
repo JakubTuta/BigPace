@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  changeTask,
   createTask,
   openIssue,
   readAutoMergeRefusal,
@@ -9,6 +10,7 @@ import {
   type Finish,
   type IssueDraft,
   type Size,
+  type TaskForm,
   type TaskOptions,
   type When,
 } from './api';
@@ -84,6 +86,41 @@ const empty: Draft = {
   note: '',
 };
 
+/** What the form starts from, when not from what was last typed. */
+export type Seed =
+  | { mode: 'issue'; issue: IssueDraft }
+  | { mode: 'edit' | 'copy'; id: number; form: TaskForm };
+
+/** The form as a task fills it in. A duplicate starts now, whenever the first one did. */
+function filledFromTask(form: TaskForm, mode: 'edit' | 'copy'): Draft {
+  const start: Start =
+    mode === 'copy'
+      ? 'now'
+      : form.queue
+        ? 'queue'
+        : form.after_reset
+          ? 'reset'
+          : form.time
+            ? 'time'
+            : 'now';
+  return {
+    ...empty,
+    project: form.project,
+    title: form.title,
+    description: form.description,
+    criteria: form.done_when,
+    size: form.size,
+    planFirst: form.plan_first,
+    keepFixing: form.max_rounds > 1,
+    rounds: form.max_rounds > 1 ? form.max_rounds : null,
+    finish: form.finish,
+    note: form.note,
+    start,
+    queue: form.queue,
+    time: form.time ?? empty.time,
+  };
+}
+
 /** The form as an issue fills it in. */
 function filledFrom(issue: IssueDraft): Draft {
   return {
@@ -99,19 +136,28 @@ interface Props {
   open: boolean;
   /** The project the list is filtered to, to start from. */
   project: string | null;
-  /** Set to make a task from a GitHub issue; what was typed otherwise is kept apart. */
-  issue: IssueDraft | null;
+  /** Set to start from an issue or a task; what was typed otherwise is kept apart. */
+  seed: Seed | null;
   onClose: () => void;
-  onCreated: (task: { id: number; title: string }, project: string) => void;
+  onCreated: (task: { id: number; title: string }, project: string, changed: boolean) => void;
 }
 
-export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
+export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   // stays when the dialog closes
   const [own, setOwn] = useState(empty);
   const [quoted, setQuoted] = useState(empty);
-  const [filled, setFilled] = useState<IssueDraft | null>(null);
-  const draft = issue ? quoted : own;
-  const setDraft = issue ? setQuoted : setOwn;
+  const [filled, setFilled] = useState<Seed | null>(null);
+  const draft = seed ? quoted : own;
+  const setDraft = seed ? setQuoted : setOwn;
+  const editing = seed?.mode === 'edit' ? seed : null;
+  // the issue the task comes from, and its text, which stays as GitHub had it
+  const issue = !seed
+    ? null
+    : seed.mode === 'issue'
+      ? { number: seed.issue.number, body: seed.issue.body, listed: seed.issue.done_when.length }
+      : seed.form.issue === null
+        ? null
+        : { number: seed.form.issue, body: seed.form.description, listed: 1 };
   const [options, setOptions] = useState<TaskOptions>({ projects: [], queues: [], reset: null });
   const { projects, queues, reset } = options;
   const [refusal, setRefusal] = useState<{ project: string; why: string | null } | null>(null);
@@ -123,11 +169,15 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
 
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }));
 
-  // each issue starts the form afresh, before anything is shown
-  if (issue !== filled) {
-    setFilled(issue);
+  // each seed starts the form afresh, before anything is shown
+  if (seed !== filled) {
+    setFilled(seed);
     setTried(false);
-    if (issue) setQuoted(filledFrom(issue));
+    if (seed) {
+      setQuoted(
+        seed.mode === 'issue' ? filledFrom(seed.issue) : filledFromTask(seed.form, seed.mode),
+      );
+    }
   }
 
   useEffect(() => {
@@ -221,7 +271,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
     if (!chosen || !finish || Object.values(missing).some(Boolean)) return;
     setSending(true);
     try {
-      const task = await createTask({
+      const fields = {
         project: chosen.name,
         title: draft.title,
         description: draft.description,
@@ -233,9 +283,11 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
         issue: issue?.number ?? null,
         note: draft.note,
         start: when,
-      });
+        copy_of: seed?.mode === 'copy' ? seed.id : null,
+      };
+      const task = await (editing ? changeTask(editing.id, fields) : createTask(fields));
       setTried(false);
-      if (!issue) change({ title: '', description: '', criteria: [''] });
+      if (!seed) change({ title: '', description: '', criteria: [''] });
       if (another) {
         setAdded(`Created "${task.title}"`);
         title.current?.focus();
@@ -245,7 +297,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
       } else {
         onClose();
       }
-      onCreated(task, chosen.name);
+      onCreated(task, chosen.name, !!editing);
     } catch (reason) {
       setError(String(reason));
     }
@@ -258,7 +310,9 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
       ? `Starts after the reset at ${reset}`
       : draft.start !== 'queue'
         ? 'Starts now'
-        : existing?.last
+        : existing && existing.name === editing?.form.queue
+          ? `Keeps its place in “${existing.name}”`
+          : existing?.last
           ? `Starts after “${existing.last}”`
           : `Starts now, first in ${existing ? `“${existing.name}”` : 'the new queue'}`;
   const summary = [
@@ -279,7 +333,15 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
         }}
       >
         <header>
-          <h2 id="new-task">{issue ? `New task from issue #${issue.number}` : 'New task'}</h2>
+          <h2 id="new-task">
+            {editing
+              ? 'Edit task'
+              : seed?.mode === 'copy'
+                ? 'Duplicate task'
+                : issue
+                  ? `New task from issue #${issue.number}`
+                  : 'New task'}
+          </h2>
           <button type="button" className="icon-button layered" aria-label="Close" onClick={onClose}>
             <Icon name="close" />
           </button>
@@ -334,7 +396,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
                     type="button"
                     className="button quiet layered open-issue"
                     onClick={() =>
-                      void openIssue(issue.project, issue.number).catch((reason) =>
+                      void openIssue(draft.project, issue.number).catch((reason) =>
                         setError(String(reason)),
                       )
                     }
@@ -366,7 +428,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
             )}
             <fieldset className="field">
               <legend>Done when</legend>
-              {issue && !issue.done_when.length && (
+              {issue && !issue.listed && (
                 <p className="hint">The issue has no "Done when" list. Write what must be true.</p>
               )}
               {draft.criteria.map((item, index) => (
@@ -580,7 +642,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
               </p>
             )}
           </div>
-          {!issue && (
+          {!seed && (
             <button
               type="button"
               className="button quiet layered"
@@ -591,7 +653,7 @@ export function NewTask({ open, project, issue, onClose, onCreated }: Props) {
             </button>
           )}
           <button type="submit" className="button light" disabled={sending}>
-            Create
+            {editing ? 'Save' : 'Create'}
           </button>
         </footer>
       </form>

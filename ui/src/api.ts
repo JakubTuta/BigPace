@@ -46,7 +46,10 @@ export type ActionKind =
   | 'remove'
   | 'move_up'
   | 'move_down'
-  | 'continue_queue';
+  | 'continue_queue'
+  | 'edit'
+  | 'duplicate'
+  | 'delete';
 
 export interface Action {
   kind: ActionKind;
@@ -115,6 +118,37 @@ export interface NewTask {
   /** Your own words about the issue. */
   note: string;
   start: When;
+  /** The task this is a duplicate of. */
+  copy_of: number | null;
+}
+
+/** A task as the form shows it, matching crates/engine/src/newtask.rs. */
+export interface TaskForm {
+  project: string;
+  title: string;
+  description: string;
+  done_when: string[];
+  size: Size;
+  plan_first: boolean;
+  max_rounds: number;
+  finish: Finish;
+  issue: number | null;
+  note: string;
+  queue: string | null;
+  time: string | null;
+  after_reset: boolean;
+}
+
+export function readTaskForm(id: number): Promise<TaskForm> {
+  return invoke<TaskForm>('task_form', { id });
+}
+
+export function changeTask(id: number, task: NewTask): Promise<{ id: number; title: string }> {
+  return invoke('change_task', { id, new: task });
+}
+
+export function reorderQueue(name: string, order: number[]): Promise<void> {
+  return invoke('reorder_queue', { name, order });
 }
 
 export type Advance = 'after_merge' | 'after_pr';

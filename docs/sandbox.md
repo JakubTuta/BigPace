@@ -101,6 +101,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Run anything from a task through `bigpace-task`, which mounts the task's own caches and `/tmp`. Starting `srt` or `claude` directly would use the shared ones.
 - Set `PATH` and `RUSTUP_HOME` itself; `/etc/profile.d` only applies to login shells.
 - Start `srt` and `claude` by their full paths, so a project's own Node on `PATH` doesn't run them.
+- Task folders are named by task number alone, so two data folders (`BIGPACE_HOME`) share them. On a second set of data, don't run tasks or delete them: it would hit the first one's folders.
 - Don't keep anything in `/tmp` between runs. It is emptied when the distribution idles.
 
 **One repository per task**

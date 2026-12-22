@@ -61,6 +61,11 @@ pub enum Kind {
     MoveUp,
     MoveDown,
     ContinueQueue,
+    /// The app opens the form on the task, to change it or to make another like it.
+    Edit,
+    Duplicate,
+    /// Forgets a stopped task and throws away its work.
+    Delete,
 }
 
 #[derive(Debug, Serialize)]
@@ -239,6 +244,7 @@ fn actions(task: &Task) -> Vec<Action> {
     match &task.state {
         State::New => {
             list.push(action(Kind::Start, "Start now"));
+            list.push(action(Kind::Edit, "Edit"));
             let mut remove = asking(
                 Kind::Remove,
                 "Remove",
@@ -273,9 +279,25 @@ fn actions(task: &Task) -> Vec<Action> {
         State::Stopped { .. } => {
             list.push(action(Kind::Retry, "Retry"));
             list.extend(open_pr());
+            list.push(action(Kind::Duplicate, "Duplicate"));
+            let mut delete = asking(
+                Kind::Delete,
+                "Delete",
+                "Delete this task? Its work so far is thrown away. A branch or pull request \
+                 already pushed stays.",
+                "Delete task",
+                Input::None,
+            );
+            if let Some(ask) = &mut delete.ask {
+                ask.cancel = "Keep it".into();
+            }
+            list.push(delete);
         }
-        State::Done => {}
-        State::Merged => list.extend(open_pr()),
+        State::Done => list.push(action(Kind::Duplicate, "Duplicate")),
+        State::Merged => {
+            list.extend(open_pr());
+            list.push(action(Kind::Duplicate, "Duplicate"));
+        }
         State::NeedsYou { need, .. } => {
             let with_note = |question: &str, confirm: &str| {
                 asking(
@@ -819,14 +841,14 @@ mod tests {
 
     #[test]
     fn each_state_offers_what_can_be_done_in_it() {
-        use Kind::{Approve, Pause, Remove, RequestChanges, Retry, Start, Stop};
+        use Kind::{Approve, Duplicate, Edit, Pause, Remove, RequestChanges, Retry, Start, Stop};
 
-        assert_eq!(offered(State::New), [Start, Remove]);
+        assert_eq!(offered(State::New), [Start, Edit, Remove]);
         assert_eq!(offered(State::PlanReady), [Approve, RequestChanges, Stop]);
         assert_eq!(offered(State::Planning), [Pause, Stop]);
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });
         assert_eq!(offered(failing), [Retry, Stop]);
-        assert_eq!(offered(State::Done), []);
+        assert_eq!(offered(State::Done), [Duplicate]);
     }
 
     #[test]

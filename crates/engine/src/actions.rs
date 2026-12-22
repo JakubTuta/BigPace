@@ -7,20 +7,33 @@ use crate::commands;
 use crate::detail::{self, Kind};
 use crate::github::Forge;
 use crate::publish;
+use crate::sandbox::Sandbox;
 use crate::state::{Need, State};
 use crate::store::{Request, Store};
 
+/// What a button may need beyond the database.
+pub struct Outside<'a> {
+    pub forge: &'a dyn Forge,
+    pub sandbox: &'a dyn Sandbox,
+    /// Whether any process is working on tasks.
+    pub worker_running: bool,
+}
+
 /// Does `kind` to task `id` and says what happened. `seen` is the stamp of the state the person
-/// was looking at; `worker_running` is whether any process is working on tasks.
+/// was looking at.
 pub fn perform(
     store: &Store,
-    forge: &dyn Forge,
-    worker_running: bool,
+    outside: &Outside,
     id: u64,
     kind: Kind,
     text: &str,
     seen: &str,
 ) -> Result<String> {
+    let &Outside {
+        forge,
+        sandbox,
+        worker_running,
+    } = outside;
     let task = store.task(id)?;
     ensure!(
         detail::stamp(&task) == seen,
@@ -109,7 +122,11 @@ pub fn perform(
             commands::continue_queue(store, name)?;
             "The queue goes on.".into()
         }
-        Kind::OpenPr => bail!("opening a pull request is the app's to do"),
+        Kind::Delete => {
+            commands::delete(store, sandbox, id)?;
+            "Deleted.".into()
+        }
+        Kind::OpenPr | Kind::Edit | Kind::Duplicate => bail!("that is the app's to do"),
     })
 }
 
@@ -117,6 +134,7 @@ pub fn perform(
 mod tests {
     use super::*;
     use crate::github::Gh;
+    use crate::pipeline::tests::LocalSandbox;
     use crate::task::{Size, Task};
 
     #[test]
@@ -127,7 +145,13 @@ mod tests {
             .add_task(|id| Task::new(id, "p".into(), "t".into(), vec![], Size::Small))
             .unwrap();
         // no pull request, so GitHub is never asked
-        let act = |kind, seen: &str| perform(&store, &Gh, false, 1, kind, "", seen);
+        let sandbox = LocalSandbox::new(folder.path().join("sandbox"));
+        let outside = Outside {
+            forge: &Gh,
+            sandbox: &sandbox,
+            worker_running: false,
+        };
+        let act = |kind, seen: &str| perform(&store, &outside, 1, kind, "", seen);
 
         let seen = detail::stamp(&store.task(1).unwrap());
         assert!(act(Kind::Approve, &seen).is_err(), "not offered");
@@ -138,5 +162,9 @@ mod tests {
             act(Kind::Stop, &seen).unwrap(),
             "Stopped. The work so far is kept."
         );
+        let seen = detail::stamp(&store.task(1).unwrap());
+        assert_eq!(act(Kind::Delete, &seen).unwrap(), "Deleted.");
+        assert_eq!(sandbox.removed(), ["t-1"]);
+        assert!(store.task(1).is_err());
     }
 }

@@ -19,7 +19,7 @@ use bigpace_engine::actions;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
-use bigpace_engine::newtask::{self, NewTask, Options};
+use bigpace_engine::newtask::{self, Form, NewTask, Options};
 use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
@@ -107,6 +107,30 @@ fn create_task(new: NewTask) -> Result<Created, String> {
     )
 }
 
+/// A task as the form shows it.
+#[tauri::command(async)]
+fn task_form(id: u64) -> Result<Form, String> {
+    said(open_store().and_then(|store| newtask::form(&store, id)))
+}
+
+#[tauri::command(async)]
+fn change_task(id: u64, new: NewTask) -> Result<Created, String> {
+    said(
+        open_store()
+            .and_then(|store| newtask::change(&store, id, new))
+            .map(|task| Created {
+                id: task.id,
+                title: task.title,
+            }),
+    )
+}
+
+/// Puts the tasks waiting in a queue in the order they were dragged into.
+#[tauri::command(async)]
+fn reorder_queue(name: String, order: Vec<u64>) -> Result<(), String> {
+    said(open_store().and_then(|store| commands::reorder(&store, &name, &order)))
+}
+
 /// The button on a paused queue's line in the list.
 #[tauri::command(async)]
 fn continue_queue(name: String) -> Result<(), String> {
@@ -143,7 +167,13 @@ fn act(id: u64, kind: Kind, text: String, seen: String) -> Result<String, String
             Kind::Stop | Kind::Pause => store::try_lock(&store::data_folder()?)?,
             _ => None,
         };
-        actions::perform(&store, &Gh, lock.is_none(), id, kind, &text, &seen)
+        let sandbox = runtime::sandbox(&store::data_folder()?);
+        let outside = actions::Outside {
+            forge: &Gh,
+            sandbox: &sandbox,
+            worker_running: lock.is_none(),
+        };
+        actions::perform(&store, &outside, id, kind, &text, &seen)
     })())
 }
 
@@ -241,6 +271,9 @@ fn main() {
             auto_merge_refusal,
             create_task,
             continue_queue,
+            task_form,
+            change_task,
+            reorder_queue,
             quit,
             project_page::project_views,
             project_page::choose_project_folder,

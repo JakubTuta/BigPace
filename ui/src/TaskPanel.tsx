@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Actions } from './Actions';
 import { openIssue } from './api';
-import type { Detail, Row } from './api';
+import type { ActionKind, Detail, Row } from './api';
 import { Comments } from './Comments';
 import { Icon } from './Icon';
 
@@ -103,9 +103,12 @@ interface Props {
   /** Missing until it has been read, which takes a moment the first time. */
   detail: Detail | undefined;
   onDone: (message: string) => void;
+  onForm: (mode: 'edit' | 'copy') => void;
+  wanted: ActionKind | null;
+  onTaken: () => void;
 }
 
-export function TaskPanel({ task, detail, onDone }: Props) {
+export function TaskPanel({ task, detail, onDone, onForm, wanted, onTaken }: Props) {
   return (
     <main className="panel">
       <div className="panel-head">
@@ -138,7 +141,15 @@ export function TaskPanel({ task, detail, onDone }: Props) {
       </div>
       {detail && (
         <>
-          <Actions id={task.id} detail={detail} icon={task.icon} onDone={onDone} />
+          <Actions
+            id={task.id}
+            detail={detail}
+            icon={task.icon}
+            onDone={onDone}
+            onForm={onForm}
+            wanted={wanted}
+            onTaken={onTaken}
+          />
           <Stages stage={detail.stage} icon={task.icon} />
           <Body
             detail={detail}

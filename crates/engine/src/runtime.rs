@@ -39,6 +39,14 @@ fn with_engine<T>(
     })
 }
 
+/// The sandbox, for what a button does outside a step.
+pub fn sandbox(data: &Path) -> WslSandbox {
+    WslSandbox {
+        temp: data.join("temp"),
+        cancel: Cancel::default(),
+    }
+}
+
 /// Works on everything that is queued, unless another process already does: then `false`.
 pub fn drive(
     data: &Path,

@@ -31,6 +31,11 @@ interface Props {
   onSelect: (id: number) => void;
   queues: QueueRow[];
   onContinueQueue: (name: string) => void;
+  /** A queued task was dropped on another of its queue. */
+  onDrop: (dragged: number, onto: number) => void;
+  onMenu: (id: number, at: { x: number; y: number }) => void;
+  /** Something is being searched for: groups without a match disappear. */
+  searching: boolean;
   onToggleDone: () => void;
   /** Issues nobody has made a task of yet. */
   issues: NewIssue[];
@@ -42,6 +47,9 @@ interface Props {
 export function TaskList(props: Props) {
   const { tasks, filtered, selected, doneOpen, onSelect, onToggleDone } = props;
   const { issues, problems, onIssue, queues, onContinueQueue } = props;
+  const { onDrop, onMenu, searching } = props;
+  // the queued task being dragged
+  const dragged = useRef<Row | null>(null);
   const rows = (list: Row[]) =>
     list.map((task) => (
       <button
@@ -50,6 +58,34 @@ export function TaskList(props: Props) {
         className="row layered"
         aria-current={task.id === selected ? 'true' : undefined}
         onClick={() => onSelect(task.id)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          const row = event.currentTarget.getBoundingClientRect();
+          // from the keyboard there is no pointer to open it at
+          const at = event.clientX || event.clientY;
+          onMenu(task.id, {
+            x: at ? event.clientX : row.left + 48,
+            y: at ? event.clientY : row.bottom - 8,
+          });
+        }}
+        draggable={task.queue !== null}
+        onDragStart={(event) => {
+          dragged.current = task;
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', task.title);
+        }}
+        onDragOver={(event) => {
+          const from = dragged.current;
+          if (from && from.id !== task.id && from.queue === task.queue) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          if (dragged.current) onDrop(dragged.current.id, task.id);
+          dragged.current = null;
+        }}
+        onDragEnd={() => {
+          dragged.current = null;
+        }}
       >
         <span className={`state-${task.icon}`}>
           <Icon name={task.icon} />
@@ -103,7 +139,7 @@ export function TaskList(props: Props) {
     <div className="task-list" ref={list} onKeyDown={moveFocus}>
       {groups.map(({ group, heading, empty }) => {
         const list = tasks.filter((task) => task.group === group);
-        if (filtered && !list.length) return null;
+        if ((filtered || searching) && !list.length) return null;
         return (
           <section key={group} className="group">
             <h2 className={group === 'needs' ? 'group-heading state-needs' : 'group-heading'}>
@@ -142,20 +178,21 @@ export function TaskList(props: Props) {
           )}
         </section>
       )}
+      {searching && !tasks.length && <p className="group-empty">No task matches.</p>}
       {done.length > 0 && (
         <section className="group">
           <h2 className="group-heading">
             <button
               type="button"
               className="done-toggle layered"
-              aria-expanded={doneOpen}
+              aria-expanded={doneOpen || searching}
               onClick={onToggleDone}
             >
               Done in the last 7 days ({done.length})
-              <Icon name={doneOpen ? 'chevron-down' : 'chevron-right'} />
+              <Icon name={doneOpen || searching ? 'chevron-down' : 'chevron-right'} />
             </button>
           </h2>
-          {doneOpen && rows(done)}
+          {(doneOpen || searching) && rows(done)}
         </section>
       )}
     </div>

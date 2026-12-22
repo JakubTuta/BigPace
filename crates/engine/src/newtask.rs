@@ -8,6 +8,7 @@ use crate::github::Forge;
 use crate::inbox;
 use crate::queue::{self, Advance, LONGEST_NAME, Queue};
 use crate::settings::{self, MOST_ROUNDS};
+use crate::state::State;
 use crate::store::Store;
 use crate::task::{Finish, Project, Size, Task};
 use crate::worker::now;
@@ -218,13 +219,69 @@ pub struct NewTask {
     pub note: String,
     #[serde(default)]
     pub start: When,
+    /// The task this is a duplicate of.
+    #[serde(default)]
+    pub copy_of: Option<u64>,
 }
 
-/// Adds the task, and starts it now or holds it as asked.
-pub fn create(store: &Store, new: NewTask) -> Result<Task> {
+/// A task as the form shows it, to change it or to make another like it.
+#[derive(Debug, Serialize)]
+pub struct Form {
+    pub project: String,
+    pub title: String,
+    pub description: String,
+    pub done_when: Vec<String>,
+    pub size: Size,
+    pub plan_first: bool,
+    pub max_rounds: u32,
+    pub finish: Finish,
+    pub issue: Option<u64>,
+    pub note: String,
+    /// The queue it waits in.
+    pub queue: Option<String>,
+    /// When it is scheduled for, as `HH:MM`.
+    pub time: Option<String>,
+    /// It is scheduled for the reset of the usage limit.
+    pub after_reset: bool,
+}
+
+pub fn form(store: &Store, id: u64) -> Result<Form> {
+    let task = store.task(id)?;
+    // what was said later belongs to that run, not to the next one
+    let note = match (&task.state, task.issue) {
+        (State::New, Some(_)) => task.notes.first().cloned().unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok(Form {
+        project: task.project,
+        title: task.title,
+        description: task.description,
+        done_when: task.done_when,
+        size: task.size,
+        plan_first: task.plan_first,
+        max_rounds: task.max_rounds,
+        finish: task.finish,
+        issue: task.issue,
+        note,
+        queue: task.queue,
+        time: task.start_at.map(|at| store.clock(at)).transpose()?,
+        after_reset: task.after_reset,
+    })
+}
+
+/// What the form says, checked against its project.
+struct Checked {
+    project: Project,
+    title: String,
+    description: String,
+    done_when: Vec<String>,
+}
+
+/// `kept` is the task whose issue this one may share: the one being changed or duplicated.
+fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked> {
     let project = store.project(&new.project)?;
     let title = new.title.trim().to_string();
-    let description = new.description.trim().to_string();
+    let mut description = new.description.trim().to_string();
     let done_when: Vec<String> = new
         .done_when
         .iter()
@@ -234,7 +291,11 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     ensure!(!title.is_empty(), "add a title");
     if let Some(number) = new.issue {
         inbox::github_of(&project)?;
-        inbox::ensure_free(store, &project.name, number)?;
+        match kept.filter(|task| task.issue == Some(number) && task.project == project.name) {
+            // somebody else's text stays as it was read from GitHub
+            Some(task) => description.clone_from(&task.description),
+            None => inbox::ensure_free(store, &project.name, number)?,
+        }
     } else {
         ensure!(!description.is_empty(), "describe the task");
     }
@@ -250,41 +311,59 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     {
         anyhow::bail!("that can't be chosen for \"When it's done\": {why}");
     }
-    let critical = new.size == Size::Critical;
     ensure!(
-        !(critical && new.finish == Finish::AutoMerge),
+        !(new.size == Size::Critical && new.finish == Finish::AutoMerge),
         "a critical task isn't merged without you"
     );
+    Ok(Checked {
+        project,
+        title,
+        description,
+        done_when,
+    })
+}
 
-    let Held {
-        queue,
-        at,
-        after_reset,
-    } = held(store, &new.start, now())?;
-    let name = queue.as_ref().map(|queue| queue.name.clone());
+/// Puts what the form says on a task that hasn't started. `source` is the task whose issue it
+/// is.
+fn fill(task: &mut Task, new: &NewTask, checked: Checked, held: &Held) {
+    task.project = checked.project.name;
+    task.branch = Task::branch_name(task.id, &checked.title);
+    task.title = checked.title;
+    task.description = checked.description;
+    task.done_when = checked.done_when;
+    task.size = new.size;
+    // an issue is someone else's text: its plan is always shown first
+    task.plan_first = new.plan_first || new.size == Size::Critical || new.issue.is_some();
+    task.issue = new.issue;
+    task.notes.clear();
+    let note = new.note.trim();
+    if new.issue.is_some() && !note.is_empty() {
+        task.notes.push(note.to_string());
+    }
+    task.max_rounds = new.max_rounds;
+    task.finish = new.finish;
+    task.queue = held.queue.as_ref().map(|queue| queue.name.clone());
+    task.start_at = held.at;
+    task.after_reset = held.after_reset;
+}
 
-    let task = store.add_task(|id| {
-        let mut task = Task::new(id, project.name, title, done_when, new.size);
-        task.description = description;
-        // an issue is someone else's text: its plan is always shown first
-        task.plan_first = new.plan_first || critical || new.issue.is_some();
-        task.issue = new.issue;
-        let note = new.note.trim();
-        if new.issue.is_some() && !note.is_empty() {
-            task.notes.push(note.to_string());
-        }
-        task.max_rounds = new.max_rounds;
-        task.finish = new.finish;
-        task.place = id;
-        task.queue = name;
-        task.start_at = at;
-        task.after_reset = after_reset;
-        task
-    })?;
-    if let Some(queue) = queue {
+/// The place behind everything that is queued.
+fn last_place(store: &Store) -> Result<u64> {
+    Ok(store
+        .tasks()?
+        .iter()
+        .map(|task| task.place)
+        .max()
+        .unwrap_or(0)
+        + 1)
+}
+
+/// Starts the task, or records what it waits for.
+fn settle(store: &Store, task: Task, held: Held) -> Result<Task> {
+    if let Some(queue) = held.queue {
         store.save_queue(&queue)?;
         store.log(task.id, &format!("queued in {}", queue.name))?;
-    } else if let Some(at) = at {
+    } else if let Some(at) = held.at {
         store.log(task.id, &format!("scheduled for {}", store.when(at)?))?;
     } else {
         return commands::start(store, task.id, None);
@@ -292,10 +371,50 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     Ok(task)
 }
 
+/// Adds the task, and starts it now or holds it as asked.
+pub fn create(store: &Store, new: NewTask) -> Result<Task> {
+    let source = new.copy_of.map(|id| store.task(id)).transpose()?;
+    let checked = checked(store, &new, source.as_ref())?;
+    let held = held(store, &new.start, now())?;
+    let place = last_place(store)?;
+
+    let task = store.add_task(|id| {
+        let mut task = Task::new(id, String::new(), String::new(), Vec::new(), new.size);
+        fill(&mut task, &new, checked, &held);
+        task.place = place.max(id);
+        task
+    })?;
+    settle(store, task, held)
+}
+
+/// Changes a task that hasn't started.
+pub fn change(store: &Store, id: u64, new: NewTask) -> Result<Task> {
+    let before = store.task(id)?;
+    let checked = checked(store, &new, Some(&before))?;
+    let held = held(store, &new.start, now())?;
+    let place = last_place(store)?;
+
+    let task = store.update_task(id, |task| {
+        // the worker may have started it while the form was open
+        ensure!(
+            task.state == State::New,
+            "the task has started: it can't be changed now"
+        );
+        let queue = task.queue.clone();
+        fill(task, &new, checked, &held);
+        // it keeps its place while it stays in its queue
+        if task.queue != queue {
+            task.place = place;
+        }
+        Ok(())
+    })?;
+    store.log(id, "you changed it")?;
+    settle(store, task, held)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::State;
     use crate::task::Checks;
 
     fn store() -> (tempfile::TempDir, Store) {
@@ -333,6 +452,7 @@ mod tests {
             issue: None,
             note: String::new(),
             start: When::Now,
+            copy_of: None,
         }
     }
 
@@ -407,6 +527,55 @@ mod tests {
             ..filled()
         };
         assert!(create(&store, after).is_err());
+    }
+
+    #[test]
+    fn a_task_can_be_changed_until_it_starts_and_then_duplicated() {
+        let (_folder, store) = store();
+        let mut project = store.project("local").unwrap();
+        project.github = Some("me/local".into());
+        store.save_project(&project).unwrap();
+        let queued = || NewTask {
+            size: Size::Small,
+            description: "The issue's text".into(),
+            issue: Some(7),
+            start: When::Queue {
+                name: "ui".into(),
+                advance: None,
+            },
+            ..filled()
+        };
+        let task = create(&store, queued()).unwrap();
+
+        let changed = NewTask {
+            title: "Say goodbye".into(),
+            description: "not the issue's text".into(),
+            ..queued()
+        };
+        let after = change(&store, task.id, changed).unwrap();
+        assert_eq!(after.title, "Say goodbye");
+        assert_eq!(after.description, "The issue's text");
+        assert_eq!(after.place, task.place);
+        assert!(after.branch.ends_with("say-goodbye"));
+
+        commands::start(&store, task.id, None).unwrap();
+        assert!(change(&store, task.id, queued()).is_err());
+
+        // the issue is taken, except for a duplicate of the task that has it
+        let again = || NewTask {
+            start: When::Now,
+            ..queued()
+        };
+        assert!(create(&store, again()).is_err());
+        let copy = NewTask {
+            copy_of: Some(task.id),
+            description: "made up".into(),
+            ..again()
+        };
+        let copy = create(&store, copy).unwrap();
+        assert_eq!((copy.issue, copy.plan_first), (Some(7), true));
+        assert_eq!(copy.description, "The issue's text");
+        assert_eq!(form(&store, copy.id).unwrap().title, "Say hello");
     }
 
     #[test]

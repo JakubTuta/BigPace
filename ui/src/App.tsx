@@ -7,9 +7,11 @@ import {
   readDetail,
   readIssue,
   readOverview,
+  readTaskForm,
+  reorderQueue,
   setupNeeded,
+  type ActionKind,
   type Detail,
-  type IssueDraft,
   type NewIssue,
   type Overview,
 } from './api';
@@ -19,8 +21,9 @@ import { Header } from './Header';
 import { Icon } from './Icon';
 import { useInbox } from './inbox';
 import { Menu, type Page } from './Menu';
-import { NewTask } from './NewTask';
+import { NewTask, type Seed } from './NewTask';
 import { Projects } from './Projects';
+import { RowMenu } from './RowMenu';
 import { Settings } from './Settings';
 import { Setup } from './Setup';
 import { TaskList } from './TaskList';
@@ -125,8 +128,13 @@ export function App() {
   const [picked, setPicked] = useState<number | null>(null);
   const [doneOpen, setDoneOpen] = useState(false);
   const [adding, setAdding] = useState(false);
-  // the issue New task is filled in from, while it is
-  const [issue, setIssue] = useState<IssueDraft | null>(null);
+  // what New task is filled in from, while it is: an issue, or a task
+  const [seed, setSeed] = useState<Seed | null>(null);
+  const [query, setQuery] = useState('');
+  const [menu, setMenu] = useState<{ id: number; at: { x: number; y: number } } | null>(null);
+  // a button chosen in a row's menu, for the panel to press
+  const [wanted, setWanted] = useState<{ id: number; kind: ActionKind } | null>(null);
+  const search = useRef<HTMLInputElement>(null);
   // a task just made, to be opened as soon as the list has it
   const [made, setMade] = useState<number | null>(null);
   // whether first-run setup is on the screen; null while asking
@@ -139,26 +147,64 @@ export function App() {
   const all = overview?.tasks ?? [];
   // a project that has gone can't stay chosen
   const project = overview?.projects.some((p) => p.name === chosen) ? chosen : null;
-  const shown = project ? all.filter((task) => task.project === project) : all;
-  // the list is in the order to open them in: needs you first
-  const open = shown.find((task) => task.id === picked) ?? shown[0];
+  const inProject = project ? all.filter((task) => task.project === project) : all;
+  const sought = query.trim().toLowerCase();
+  const shown = sought
+    ? inProject.filter((task) =>
+        [task.title, task.project, task.queue ?? '', task.short].some((text) =>
+          text.toLowerCase().includes(sought),
+        ),
+      )
+    : inProject;
+  // the list is in the order to open them in: needs you first. A search doesn't close what is open.
+  const open = inProject.find((task) => task.id === picked) ?? shown[0];
   const canAdd = setup === false && !!overview?.projects.length;
   const startAdding = () => canAdd && setAdding(true);
   const inbox = useInbox(overview?.projects.map((p) => p.name).join('\n'));
-  const newIssues = inbox.issues.filter((found) => !project || found.project === project);
+  const newIssues = inbox.issues.filter(
+    (found) =>
+      (!project || found.project === project) &&
+      [found.title, found.project, `#${found.number}`].some((text) =>
+        text.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+  );
   // a problem line starts with the project it is about
   const issueProblems = inbox.problems.filter((line) => !project || line.startsWith(`${project}: `));
   const fromIssue = (found: NewIssue) => {
     toast.show(`Reading issue #${found.number}`);
     readIssue(found.project, found.number).then(
       (draft) => {
-        setIssue(draft);
+        setSeed({ mode: 'issue', issue: draft });
         setAdding(true);
       },
       (reason) => toast.show(String(reason)),
     );
   };
   const tray = useTray(startAdding);
+  const fromTask = (id: number, mode: 'edit' | 'copy') => {
+    readTaskForm(id).then(
+      (form) => {
+        setSeed({ mode, id, form });
+        setAdding(true);
+      },
+      (reason) => toast.show(String(reason)),
+    );
+  };
+  // the dragged task takes the place of the one it is dropped on
+  const drop = (from: number, onto: number) => {
+    const name = all.find((task) => task.id === from)?.queue;
+    if (!name) return;
+    const order = all.filter((task) => task.queue === name).map((task) => task.id);
+    const to = order.indexOf(onto);
+    if (to < 0) return;
+    order.splice(order.indexOf(from), 1);
+    order.splice(to, 0, from);
+    reorderQueue(name, order).then(refresh, (reason) => toast.show(String(reason)));
+  };
+  const closeMenu = useCallback((back: boolean) => {
+    setMenu(null);
+    if (back) document.querySelector<HTMLElement>('.task-list .row[aria-current]')?.focus();
+  }, []);
   // once shown, a task stays open when the list changes around it
   const openId = open?.id;
   const { detail, error: detailError } = useDetail(openId, overview);
@@ -176,6 +222,10 @@ export function App() {
       if (event.ctrlKey && event.key.toLowerCase() === 'n') {
         event.preventDefault();
         if (canAdd) setAdding(true);
+      }
+      if (event.ctrlKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        search.current?.focus();
       }
     };
     window.addEventListener('keydown', keys);
@@ -228,7 +278,24 @@ export function App() {
                       </button>
                     </div>
                   )}
+                  {all.length > 0 && (
+                    <input
+                      ref={search}
+                      type="search"
+                      className="search"
+                      aria-label="Search tasks"
+                      placeholder="Search tasks"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  )}
                   <TaskList
+                    searching={sought !== ''}
+                    onDrop={drop}
+                    onMenu={(id, at) => {
+                      setPicked(id);
+                      setMenu({ id, at });
+                    }}
                     tasks={shown}
                     filtered={project !== null}
                     selected={open?.id ?? null}
@@ -258,6 +325,9 @@ export function App() {
                 key={open.id}
                 task={open}
                 detail={detail}
+                onForm={(mode) => fromTask(open.id, mode)}
+                wanted={wanted?.id === open.id ? wanted.kind : null}
+                onTaken={() => setWanted(null)}
                 onDone={(message) => {
                   toast.show(message);
                   refresh();
@@ -287,21 +357,32 @@ export function App() {
       <NewTask
         open={adding}
         project={project}
-        issue={issue}
+        seed={seed}
         onClose={() => {
           setAdding(false);
-          setIssue(null);
+          setSeed(null);
         }}
-        onCreated={(task, into) => {
+        onCreated={(task, into, changed) => {
           // one that the filter would hide must be seen
           if (project !== null && project !== into) setChosen(null);
           setPage('tasks');
           setMade(task.id);
-          toast.show(`Created "${task.title}"`);
+          toast.show(`${changed ? 'Saved' : 'Created'} "${task.title}"`);
           refresh();
           inbox.reload();
         }}
       />
+      {menu && menu.id === open?.id && detail && detail.actions.length > 0 && (
+        <RowMenu
+          at={menu.at}
+          actions={detail.actions}
+          onClose={closeMenu}
+          onChoose={(action) => {
+            setWanted({ id: menu.id, kind: action.kind });
+            setMenu(null);
+          }}
+        />
+      )}
       <Dialog
         open={tray.quitting !== null}
         labelledBy="quit"

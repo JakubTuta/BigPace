@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { act, type Action, type Detail, type TaskIcon } from './api';
 
@@ -7,10 +7,15 @@ interface Props {
   detail: Detail;
   icon: TaskIcon;
   onDone: (message: string) => void;
+  /** Opens the form on the task. */
+  onForm: (mode: 'edit' | 'copy') => void;
+  /** A button chosen somewhere else, in the row's menu. */
+  wanted: Action['kind'] | null;
+  onTaken: () => void;
 }
 
 /** The task's buttons, or the question that takes their place. */
-export function Actions({ id, detail, icon, onDone }: Props) {
+export function Actions({ id, detail, icon, onDone, onForm, wanted, onTaken }: Props) {
   // the question keeps the state it was asked about, so a late answer can't hit another one
   const [asked, setAsked] = useState<{ kind: Action['kind']; seen: string } | null>(null);
   const [text, setText] = useState('');
@@ -50,6 +55,22 @@ export function Actions({ id, detail, icon, onDone }: Props) {
     }
     setSending(false);
   };
+
+  const press = (action: Action) => {
+    if (busy) return;
+    if (action.kind === 'edit') return onForm('edit');
+    if (action.kind === 'duplicate') return onForm('copy');
+    if (!action.ask) return void send(action, detail.seen);
+    setError(null);
+    setAsked({ kind: action.kind, seen: detail.seen });
+  };
+
+  useEffect(() => {
+    if (!wanted) return;
+    onTaken();
+    const action = detail.actions.find((a) => a.kind === wanted);
+    if (action) press(action);
+  }, [wanted]);
 
   const escape = (event: KeyboardEvent) => {
     if (event.key === 'Escape') cancel();
@@ -104,11 +125,7 @@ export function Actions({ id, detail, icon, onDone }: Props) {
                 back.current = null;
                 button.focus();
               }}
-              onClick={() => {
-                if (!action.ask) return void send(action, detail.seen);
-                setError(null);
-                setAsked({ kind: action.kind, seen: detail.seen });
-              }}
+              onClick={() => press(action)}
             >
               {action.label}
             </button>
