@@ -1,6 +1,9 @@
+import type { ReactNode } from 'react';
+
 import { Actions } from './Actions';
 import { openIssue } from './api';
 import type { Detail, Row } from './api';
+import { Comments } from './Comments';
 import { Icon } from './Icon';
 
 const stages = ['Plan', 'Tests', 'Implement', 'Review', 'Merge'];
@@ -34,7 +37,7 @@ function Stages({ stage, icon }: { stage: Detail['stage']; icon: Row['icon'] }) 
   );
 }
 
-function Body({ detail }: { detail: Detail }) {
+function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
   return (
     <>
       <div className="columns">
@@ -77,6 +80,7 @@ function Body({ detail }: { detail: Detail }) {
           ))}
         </section>
       </div>
+      {comments}
       {detail.timeline.length > 0 && (
         <section>
           <h2>Timeline</h2>
@@ -135,7 +139,10 @@ export function TaskPanel({ task, detail, onDone }: Props) {
         <>
           <Actions id={task.id} detail={detail} icon={task.icon} onDone={onDone} />
           <Stages stage={detail.stage} icon={task.icon} />
-          <Body detail={detail} />
+          <Body
+            detail={detail}
+            comments={detail.comments && <Comments id={task.id} onDone={onDone} />}
+          />
         </>
       )}
     </main>

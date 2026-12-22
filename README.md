@@ -49,6 +49,8 @@ bigpace task changes 2 "..."                   # after reading the pull request,
 
 "Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, write it on New task, or give `--done-when`. Only the issue's title and description are read, not its comments.
 
+Comments people leave on the pull request show on the task in the app. Tick the ones to act on and choose **Send to agent**; agents get them as quotes, and nothing is sent by itself.
+
 A CI failure goes back to the implementer with the log, using one of the three rounds. `bigpace work` notices when you merge.
 
 Set what happens when a task is done in the app's Settings, for every project that doesn't choose, or with `--when-done` on `project add` or one task:

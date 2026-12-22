@@ -249,7 +249,9 @@ fn main() {
             settings_page::system_check,
             issues::read_inbox,
             issues::read_issue,
-            issues::open_issue
+            issues::open_issue,
+            issues::read_comments,
+            issues::send_comments
         ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");

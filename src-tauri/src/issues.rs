@@ -1,6 +1,7 @@
-//! What the screens ask about GitHub issues.
+//! What the screens ask of GitHub: issues, and comments on a pull request.
 
-use bigpace_engine::github;
+use bigpace_engine::comments::{self, Shown};
+use bigpace_engine::github::{self, Gh};
 use bigpace_engine::inbox::{self, Draft, Inbox};
 
 use crate::{open_in_browser, open_store, said};
@@ -22,4 +23,14 @@ pub fn open_issue(project: String, number: u64) -> Result<(), String> {
             .and_then(|store| inbox::address(&store, &project, number))
             .and_then(|address| open_in_browser(&address)),
     )
+}
+
+#[tauri::command(async)]
+pub fn read_comments(id: u64) -> Result<Vec<Shown>, String> {
+    said(open_store().and_then(|store| comments::list(&store, &Gh, id)))
+}
+
+#[tauri::command(async)]
+pub fn send_comments(id: u64, chosen: Vec<String>) -> Result<(), String> {
+    said(open_store().and_then(|store| comments::send(&store, &Gh, id, &chosen)))
 }

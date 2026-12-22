@@ -55,6 +55,8 @@ export interface Detail {
   timeline: { when: string; text: string }[];
   /** The GitHub issue the task came from. */
   issue: number | null;
+  /** Comments on its pull request can be sent to the agents. */
+  comments: boolean;
 }
 
 export function readOverview(): Promise<Overview> {
@@ -231,6 +233,25 @@ export interface Tool {
 export interface SystemCheck {
   at: string;
   tools: Tool[];
+}
+
+/** Something somebody wrote on a task's pull request. */
+export interface Comment {
+  id: string;
+  author: string;
+  body: string;
+  /** The file and line, for one on the code. */
+  place: string | null;
+  /** Already given to the agents. */
+  sent: boolean;
+}
+
+export function readComments(id: number): Promise<Comment[]> {
+  return invoke<Comment[]>('read_comments', { id });
+}
+
+export function sendComments(id: number, chosen: string[]): Promise<void> {
+  return invoke('send_comments', { id, chosen });
 }
 
 export function setupNeeded(): Promise<boolean> {
