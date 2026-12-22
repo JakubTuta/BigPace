@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::commands;
 use crate::overview;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
@@ -37,6 +38,8 @@ pub struct Detail {
     pub timeline: Vec<Moment>,
     /// The GitHub issue the task came from.
     pub issue: Option<u64>,
+    /// Comments on its pull request can be sent to the agents.
+    pub comments: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -145,6 +148,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         done_when: criteria(&task),
         timeline: timeline(&history, working, now),
         issue: task.issue,
+        comments: commands::takes_comments(&task),
     })
 }
 

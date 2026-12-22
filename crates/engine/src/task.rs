@@ -135,6 +135,9 @@ pub struct Task {
     /// A commit whose changes to CI files the person has allowed to be pushed.
     #[serde(default)]
     pub ci_approved: Option<String>,
+    /// Pull request comments the person has sent to the agents.
+    #[serde(default)]
+    pub sent_comments: Vec<String>,
 }
 
 impl Task {
@@ -185,6 +188,7 @@ impl Task {
             issue: None,
             pr: None,
             ci_approved: None,
+            sent_comments: Vec::new(),
         }
     }
 

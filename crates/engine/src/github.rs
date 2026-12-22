@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::process::{self, Cancel, capture};
@@ -24,6 +24,18 @@ pub struct Issue {
     pub url: String,
     #[serde(default)]
     pub state: String,
+}
+
+/// Something somebody wrote on a pull request: in the conversation, with a review, or on a
+/// line of code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Comment {
+    /// Tells it from the pull request's other comments.
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    /// The file and line, for one on the code.
+    pub place: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +87,8 @@ pub trait Forge {
     fn open_pr(&self, repo: &str, pr: &NewPr) -> Result<(u64, String)>;
     fn describe_pr(&self, repo: &str, number: u64, body: &str) -> Result<()>;
     fn pr(&self, repo: &str, number: u64) -> Result<PrStatus>;
+    /// What people have written on the pull request, oldest first.
+    fn comments(&self, repo: &str, number: u64) -> Result<Vec<Comment>>;
     /// Why GitHub can't be left to merge into `base`, or nothing if it can.
     fn auto_merge_refusal(&self, repo: &str, base: &str) -> Result<Option<String>>;
     /// Merges now, or with `auto` once GitHub's rules are met.
@@ -294,6 +308,24 @@ impl Forge for Gh {
         })
     }
 
+    fn comments(&self, repo: &str, number: u64) -> Result<Vec<Comment>> {
+        let number = number.to_string();
+        let view = gh_json(&[
+            "pr",
+            "view",
+            &number,
+            "-R",
+            repo,
+            "--json",
+            "comments,reviews",
+        ])?;
+        let on_code = gh_json(&[
+            "api",
+            &format!("repos/{repo}/pulls/{number}/comments?per_page=100"),
+        ])?;
+        Ok(comments(&view, &on_code))
+    }
+
     fn auto_merge_refusal(&self, repo: &str, base: &str) -> Result<Option<String>> {
         let settings = gh_json(&["api", &format!("repos/{repo}")])?;
         if settings["allow_auto_merge"] != true {
@@ -346,6 +378,40 @@ impl Forge for Gh {
         gh(&["pr", "merge", &number, "-R", repo, "--disable-auto"], "")?;
         Ok(())
     }
+}
+
+/// GitHub gives the three kinds in two shapes. Ones without words are left out.
+fn comments(view: &Value, on_code: &Value) -> Vec<Comment> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    let mut said = Vec::new();
+    let mut add = |id: String, author: &Value, body: &Value, place: Option<String>, at: &Value| {
+        let comment = Comment {
+            id,
+            author: text(&author["login"]),
+            body: text(body).trim().to_string(),
+            place,
+        };
+        if !comment.body.is_empty() {
+            said.push((text(at), comment));
+        }
+    };
+    for (list, at) in [("comments", "createdAt"), ("reviews", "submittedAt")] {
+        for one in view[list].as_array().into_iter().flatten() {
+            let id = text(&one["id"]);
+            add(id, &one["author"], &one["body"], None, &one[at]);
+        }
+    }
+    for one in on_code.as_array().into_iter().flatten() {
+        let line = one["line"].as_u64().or(one["original_line"].as_u64());
+        let place = one["path"].as_str().map(|path| match line {
+            Some(line) => format!("{path}:{line}"),
+            None => path.to_string(),
+        });
+        let id = format!("code-{}", one["id"]);
+        add(id, &one["user"], &one["body"], place, &one["created_at"]);
+    }
+    said.sort_by(|a, b| a.0.cmp(&b.0));
+    said.into_iter().map(|(_, comment)| comment).collect()
 }
 
 /// What a pull request's checks add up to. Check runs and commit statuses are shaped differently.
@@ -518,6 +584,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn comments_of_all_three_kinds_are_read_oldest_first() {
+        let view = json!({
+            "comments": [{"id": "IC_1", "author": {"login": "sam"}, "body": " Second. ",
+                "createdAt": "2026-01-02T00:00:00Z"}],
+            "reviews": [
+                {"id": "PRR_1", "author": {"login": "kim"}, "body": "Third.",
+                    "submittedAt": "2026-01-03T00:00:00Z"},
+                // an approval without words
+                {"id": "PRR_2", "author": {"login": "kim"}, "body": "",
+                    "submittedAt": "2026-01-04T00:00:00Z"},
+            ],
+        });
+        let on_code = json!([{"id": 7, "user": {"login": "sam"}, "body": "First.",
+            "path": "src/a.rs", "line": null, "original_line": 3,
+            "created_at": "2026-01-01T00:00:00Z"}]);
+        let said = comments(&view, &on_code);
+        let words: Vec<&str> = said.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(words, ["First.", "Second.", "Third."]);
+        assert_eq!(said[0].id, "code-7");
+        assert_eq!(said[0].place.as_deref(), Some("src/a.rs:3"));
+    }
 
     #[test]
     fn github_remotes_are_recognised() {

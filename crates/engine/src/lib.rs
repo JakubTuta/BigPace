@@ -5,6 +5,7 @@ pub mod agent;
 pub mod checks;
 pub mod claude;
 pub mod commands;
+pub mod comments;
 pub mod detail;
 pub mod git;
 pub mod github;
