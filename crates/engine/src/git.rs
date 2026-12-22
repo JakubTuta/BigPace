@@ -1,0 +1,106 @@
+//! The git operations the pipeline needs, all through the sandbox.
+
+use anyhow::{Context, Result};
+
+use crate::sandbox::Sandbox;
+
+/// A change between a commit and what is staged.
+#[derive(Debug, PartialEq)]
+pub struct Change {
+    /// Git's letter: A added, M modified, D deleted, T type changed.
+    pub status: char,
+    pub path: String,
+}
+
+pub struct Repo<'a> {
+    pub sandbox: &'a dyn Sandbox,
+    pub task: String,
+}
+
+impl Repo<'_> {
+    fn git(&self, args: &[&str]) -> Result<String> {
+        self.sandbox.git(&self.task, args)
+    }
+
+    pub fn head(&self) -> Result<String> {
+        Ok(self.git(&["rev-parse", "HEAD"])?.trim().to_string())
+    }
+
+    /// Stages the folder and lists what differs from `commit`.
+    pub fn stage_and_compare(&self, commit: &str) -> Result<Vec<Change>> {
+        self.git(&["add", "-A"])?;
+        let listing = self.git(&[
+            "diff",
+            "--cached",
+            "--name-status",
+            "--no-renames",
+            "-z",
+            commit,
+        ])?;
+        let mut parts = listing.split('\0').filter(|part| !part.is_empty());
+        let mut changes = Vec::new();
+        while let Some(status) = parts.next() {
+            changes.push(Change {
+                status: status.chars().next().context("empty status")?,
+                path: parts.next().context("a status without a path")?.to_string(),
+            });
+        }
+        Ok(changes)
+    }
+
+    /// Puts one path back to how it was at `commit`.
+    pub fn restore(&self, commit: &str, change: &Change) -> Result<()> {
+        // `:(literal)` stops a file name being read as a pattern
+        let path = format!(":(literal){}", change.path);
+        if change.status == 'A' {
+            self.git(&["rm", "-qrf", "--", &path])?;
+        } else {
+            self.git(&["checkout", "-q", commit, "--", &path])?;
+        }
+        Ok(())
+    }
+
+    /// Commits what is staged. Returns false if there was nothing to commit.
+    pub fn commit(&self, author: (&str, &str), message: &str) -> Result<bool> {
+        if self
+            .git(&["diff", "--cached", "--name-only", "HEAD"])?
+            .is_empty()
+        {
+            return Ok(false);
+        }
+        let name = format!("user.name={}", author.0);
+        let email = format!("user.email={}", author.1);
+        self.git(&["-c", &name, "-c", &email, "commit", "-q", "-m", message])?;
+        Ok(true)
+    }
+
+    /// A file as it was at `commit`, never as it is in the folder, where it could be a link.
+    pub fn show(&self, commit: &str, path: &str) -> Option<String> {
+        self.git(&["show", &format!("{commit}:{path}")]).ok()
+    }
+
+    /// A file as it is staged.
+    pub fn show_staged(&self, path: &str) -> Option<String> {
+        self.git(&["show", &format!(":{path}")]).ok()
+    }
+
+    pub fn diff(&self, from: &str) -> Result<String> {
+        self.git(&["diff", "--no-ext-diff", "--no-textconv", from, "HEAD"])
+    }
+
+    pub fn diff_stat(&self, from: &str) -> Result<String> {
+        self.git(&["diff", "--stat", from, "HEAD"])
+    }
+
+    /// Files git would add that aren't tracked, folders collapsed, separated by NUL.
+    pub fn untracked(&self) -> Result<String> {
+        // -z: names with non-ASCII characters are otherwise printed quoted
+        self.git(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+        ])
+    }
+}

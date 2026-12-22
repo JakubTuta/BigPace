@@ -1,0 +1,106 @@
+//! Which files make up the test gate. An implementer must not be able to pass by weakening it.
+
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Only the tester may change these.
+pub fn is_test_file(path: &str) -> bool {
+    let in_test_folder = path
+        .split('/')
+        .rev()
+        .skip(1)
+        .any(|part| matches!(part, "tests" | "test" | "__tests__"));
+    let name = name_of(path);
+    let extension = name.rsplit('.').next().unwrap_or("");
+    let script = matches!(
+        extension,
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"
+    );
+    let python = extension == "py";
+    in_test_folder
+        || (script && (name.contains(".test.") || name.contains(".spec.")))
+        || (python
+            && (name.starts_with("test_") || name.ends_with("_test.py") || name == "conftest.py"))
+}
+
+/// Changing these can change what a check means. They may change, but the reviewer and the
+/// user are told.
+pub fn is_check_config(path: &str) -> bool {
+    let name = name_of(path);
+    let prefixed = [
+        "jest.config.",
+        "vitest.config.",
+        "vite.config.",
+        "playwright.config.",
+        "eslint.config.",
+        ".eslintrc",
+        ".mocharc",
+        "tsconfig",
+    ];
+    let exact = [
+        "pytest.ini",
+        "tox.ini",
+        "setup.cfg",
+        "pyproject.toml",
+        "Cargo.toml",
+        ".gitignore",
+    ];
+    prefixed.iter().any(|p| name.starts_with(p))
+        || exact.contains(&name)
+        || path.starts_with(".github/")
+        || path.starts_with(".cargo/")
+}
+
+/// A change here means dependencies may have changed, so setup has to run again.
+pub fn is_manifest(path: &str) -> bool {
+    let name = name_of(path);
+    matches!(
+        name,
+        "package.json" | "package-lock.json" | "pyproject.toml" | "Cargo.toml" | "Cargo.lock"
+    ) || (name.starts_with("requirements") && name.ends_with(".txt"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_files_are_recognised() {
+        for path in [
+            "tests/api.rs",
+            "src/__tests__/a.ts",
+            "test/basic.js",
+            "src/a.test.ts",
+            "src/a.spec.jsx",
+            "pkg/test_login.py",
+            "pkg/login_test.py",
+            "conftest.py",
+        ] {
+            assert!(is_test_file(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn source_files_are_not_test_files() {
+        for path in [
+            "src/lib.rs",
+            "src/latest.ts",
+            "src/testing_utils.py",
+            "docs/test.md",
+            "src/contest.js",
+            "test",
+        ] {
+            assert!(!is_test_file(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn config_and_manifests_are_recognised() {
+        assert!(is_check_config("web/vitest.config.ts"));
+        assert!(is_check_config(".github/workflows/ci.yml"));
+        assert!(!is_check_config("src/config.ts"));
+        assert!(is_manifest("api/requirements-dev.txt"));
+        assert!(!is_manifest("src/package.rs"));
+    }
+}

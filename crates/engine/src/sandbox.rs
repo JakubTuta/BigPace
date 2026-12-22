@@ -1,0 +1,207 @@
+//! The only way the engine reaches task files and runs anything on them.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+
+use crate::process::{Finished, capture};
+
+const DISTRO: &str = "devagent";
+const HOME: &str = "/home/agent";
+const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
+const COMMAND_LIMIT: Duration = Duration::from_secs(20 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// No network.
+    Checks,
+    /// Package registries only, for installing dependencies.
+    Setup,
+}
+
+pub struct CommandResult {
+    pub ok: bool,
+    pub output: String,
+}
+
+pub trait Sandbox {
+    /// A fresh repository for the task, on a new branch from `base` of the user's repository.
+    fn create(&self, task: &str, repo: &Path, base: &str, branch: &str) -> Result<()>;
+    /// Git on the task. Fails if git fails.
+    fn git(&self, task: &str, args: &[&str]) -> Result<String>;
+    /// A project command: setup or a check. A failing command is a result, not an error.
+    fn run(&self, task: &str, profile: Profile, command: &str) -> Result<CommandResult>;
+    /// Patterns that are never committed.
+    fn exclude(&self, task: &str, patterns: &str) -> Result<()>;
+    /// Brings the finished branch into the user's repository. Never overwrites a branch.
+    fn export(&self, task: &str, repo: &Path, base_commit: &str, branch: &str) -> Result<()>;
+    fn remove(&self, task: &str) -> Result<()>;
+}
+
+pub struct WslSandbox {
+    /// Where bundles are written on their way out.
+    pub temp: PathBuf,
+}
+
+/// Where the sandbox keeps a task.
+pub fn task_paths(task: &str) -> (String, String, String) {
+    (
+        format!("{HOME}/work/{task}"),
+        format!("{HOME}/git/{task}"),
+        format!("{HOME}/runs/{task}"),
+    )
+}
+
+/// `wsl.exe` running `program` inside the sandbox. Arguments reach it exactly as given:
+/// `--exec` avoids the second shell that `--` would put in between.
+pub fn wsl(program: &str) -> Command {
+    let mut command = Command::new("wsl.exe");
+    command.args(["-d", DISTRO, "--exec", program]);
+    // WSLENV lists Windows variables to copy into Linux. Nothing should cross.
+    command.env_remove("WSLENV");
+    for (name, _) in std::env::vars_os() {
+        let upper = name.to_string_lossy().to_uppercase();
+        if upper.starts_with("ANTHROPIC") || upper.starts_with("CLAUDE") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+fn expect_ok(finished: &Finished, what: &str) -> Result<()> {
+    if finished.timed_out {
+        bail!("{what} took too long");
+    }
+    if !finished.ok() {
+        bail!("{what} failed: {}", finished.stderr.trim());
+    }
+    Ok(())
+}
+
+fn host_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repo).args(args);
+    let (finished, stdout) = capture(command, b"", GIT_LIMIT)?;
+    expect_ok(&finished, &format!("git {}", args.first().unwrap_or(&"")))?;
+    Ok(stdout)
+}
+
+impl WslSandbox {
+    fn task_command(&self, args: &[&str], stdin: &[u8], limit: Duration) -> Result<Finished> {
+        let mut command = wsl("devagent-task");
+        command.args(args);
+        Ok(capture(command, stdin, limit)?.0)
+    }
+
+    fn git_bytes(&self, task: &str, args: &[&str]) -> Result<Vec<u8>> {
+        let mut command = wsl("devagent-git");
+        command.arg(task).args(args);
+        let (finished, stdout) = capture(command, b"", GIT_LIMIT)?;
+        expect_ok(&finished, "git in the sandbox")?;
+        Ok(stdout)
+    }
+}
+
+impl Sandbox for WslSandbox {
+    fn create(&self, task: &str, repo: &Path, base: &str, branch: &str) -> Result<()> {
+        let bundle = host_git(
+            repo,
+            &["bundle", "create", "-", &format!("refs/heads/{base}")],
+        )?;
+        let finished = self.task_command(&["create", task, branch, base], &bundle, GIT_LIMIT)?;
+        expect_ok(&finished, "creating the task in the sandbox")
+    }
+
+    fn git(&self, task: &str, args: &[&str]) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.git_bytes(task, args)?).into_owned())
+    }
+
+    fn run(&self, task: &str, profile: Profile, command: &str) -> Result<CommandResult> {
+        let profile = match profile {
+            Profile::Checks => "checks",
+            Profile::Setup => "setup",
+        };
+        let mut process = wsl("devagent-task");
+        process.args(["run", task, profile, command]);
+        let (finished, output) = capture(process, b"", COMMAND_LIMIT)?;
+        // The command's output all arrives on stdout; the script's own complaints don't.
+        if finished.stderr.contains("devagent-task:") {
+            bail!("could not run in the sandbox: {}", finished.stderr.trim());
+        }
+        let mut output = String::from_utf8_lossy(&output).into_owned();
+        if finished.timed_out {
+            output.push_str("\n[stopped: took too long]");
+        }
+        Ok(CommandResult {
+            ok: finished.ok(),
+            output,
+        })
+    }
+
+    fn exclude(&self, task: &str, patterns: &str) -> Result<()> {
+        let finished = self.task_command(&["exclude", task], patterns.as_bytes(), GIT_LIMIT)?;
+        expect_ok(&finished, "setting excluded files")
+    }
+
+    fn export(&self, task: &str, repo: &Path, base_commit: &str, branch: &str) -> Result<()> {
+        let range = format!("{base_commit}..refs/heads/{branch}");
+        let bundle = self.git_bytes(task, &["bundle", "create", "-", &range])?;
+        std::fs::create_dir_all(&self.temp)?;
+        let file = self.temp.join(format!("{task}.bundle"));
+        std::fs::write(&file, bundle)?;
+        let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        let path = file
+            .to_str()
+            .context("the temporary path is not valid text")?;
+        let fetched = host_git(
+            repo,
+            &[
+                "-c",
+                "fetch.fsckObjects=true",
+                "fetch",
+                "--no-tags",
+                path,
+                &refspec,
+            ],
+        );
+        let _ = std::fs::remove_file(&file);
+        fetched.map(drop)
+    }
+
+    fn remove(&self, task: &str) -> Result<()> {
+        let finished = self.task_command(&["remove", task], b"", GIT_LIMIT)?;
+        expect_ok(&finished, "removing the task from the sandbox")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs the sandbox, so it doesn't run by default: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs the devagent WSL distribution"]
+    fn arguments_reach_the_sandbox_exactly_as_given() {
+        let hostile = [
+            "plain",
+            "two words",
+            "$(touch /tmp/no) `no` ; echo no",
+            r#"{"a":"b \"c\"","d":[1]}"#,
+            "line one\nline two",
+            r"back\slash\",
+            "",
+            "zażółć – ✓",
+        ];
+        let mut command = wsl("printf");
+        command.arg("%s\\0").args(hostile);
+        let (finished, stdout) = capture(command, b"", GIT_LIMIT).unwrap();
+        assert!(finished.ok(), "{}", finished.stderr);
+        let got: Vec<_> = stdout
+            .split(|&b| b == 0)
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        assert_eq!(&got[..hostile.len()], &hostile);
+    }
+}
