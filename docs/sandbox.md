@@ -31,13 +31,19 @@ None is optional. Without the second, a process in the distribution could read t
 
 | Profile | Used for | Network | Can write |
 |---|---|---|---|
-| `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder |
-| `srt-checks.json` | build, lint, types, tests | none, localhost works | the task folder, `/tmp` |
-| `srt-setup.json` | dependency install | npm, Yarn, PyPI, crates.io only | also the package caches |
+| `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder, the task's `/tmp` |
+| `srt-checks.json` | build, lint, types, tests | none, localhost works | the task folder, the task's `/tmp` |
+| `srt-setup.json` | dependency install | npm, Yarn, PyPI, crates.io only | also the task's package caches |
 | `srt-tools.json` | fetching toolchains | the Node, npm, PyPI, Python and Rust download sites | `/opt/devagent-tools`, `/opt/rust/rustup`, `/tmp` |
 | `devagent-git` | every git command on a task | none | the task folder, its git folder |
 
 All of them **hide `/home`, `/mnt` and `/root` and then open only what is needed**. Listing the secret folders one by one is not enough: see the first item below.
+
+## Each task's own caches and `/tmp`
+
+`devagent-task` starts Claude, setup and checks in a mount namespace of their own (`bwrap`), where folders from `~/caches/<task>/` are mounted over `/tmp`, `~/.npm`, `~/.cache` and `~/.cargo`. Every tool finds them in the usual places, so no tool needs to be told, and the sandbox profiles name the usual paths. They are deleted with the task.
+
+The tools step is not run this way: it runs no project code, uses a private scratch folder, and fills the shared toolchain folders.
 
 ## Toolchains
 
@@ -53,10 +59,11 @@ What is built in (Node, Python, Rust, npm, pip) is used unless the project asks 
 | Found | Why it mattered | Fix |
 |---|---|---|
 | `/mnt/wslg/distro` is a second path to the distribution's own disk | A sandboxed command could read the Claude login and other tasks, although their usual paths were blocked | Deny whole trees (`/home`, `/mnt`, `/root`), open exceptions |
+| `/tmp` and the package caches were shared by all tasks | A script in one task could leave a changed package, or other files, for another task to use | Each task has its own |
 | A task could repoint its git folder (`.git/commondir`) | The app's next `git add` ran the task's command outside the sandbox | The git folder lives outside the task folder |
 | A nested repository in a subfolder has its own settings | The app's next `status`, `diff` or `commit` ran them outside the sandbox | The app's git runs in its own sandbox and refuses nested repositories |
 
-The first was found by searching every visible path for canary files, the other two by trying to make the app's git run something. `verify.sh` repeats all of them.
+The first was found by searching every visible path for canary files, the second by writing a marker into every folder that took one, the other two by trying to make the app's git run something. `verify.sh` repeats all of them.
 
 ## Tested
 
@@ -71,6 +78,7 @@ With Claude Code 2.1.355 inside the distribution, launch flags as in [architectu
 | Connect to WSLg audio or display, interop socket, vsock | Blocked |
 | Replace the `claude` binary | Blocked |
 | Write a toolchain folder, also from the setup profile | Blocked |
+| Leave a file where another task could find it, also from the setup profile | Only the task's own folders change |
 
 Also verified:
 - Read and Grep refuse paths outside the task folder, including through a symlink.
@@ -90,6 +98,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 **Starting processes**
 - Call `wsl.exe -d devagent --exec`, never `--`. With `--`, a second shell re-reads the arguments: `$(...)` in a task title would run.
 - Clear `WSLENV` first. It lists the Windows variables that are passed into Linux, an API key among them if named there.
+- Run anything from a task through `devagent-task`, which mounts the task's own caches and `/tmp`. Starting `srt` or `claude` directly would use the shared ones.
 - Set `PATH` and `RUSTUP_HOME` itself; `/etc/profile.d` only applies to login shells.
 - Start `srt` and `claude` by their full paths, so a project's own Node on `PATH` doesn't run them.
 - Don't keep anything in `/tmp` between runs. It is emptied when the distribution idles.
@@ -119,7 +128,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 ## Limits of this sandbox
 - The `claude` process itself is not inside the command sandbox. It has network and its own login; agents reach those only through its tools.
 - The setup step runs package install scripts with registry access.
-- The package caches are shared by all tasks and writable during setup, so a hostile install script in one task could alter what another installs from the cache.
+- Every task downloads its dependencies again, and its caches take disk space until it is removed.
 - Distributions share one Linux kernel. This contains mistakes and ordinary malicious code, not a kernel exploit.
 - WSLg and the interop sockets still exist in the distribution. Only the command sandbox blocks them.
 - The tests show that the attempts we thought of fail, not that no way out exists. Plan approval and diff review stay.

@@ -9,6 +9,8 @@
 #   tools <task> <tool>...               gets the toolchains the project asks for
 #   run <task> checks|setup <command>    runs a project command inside the command sandbox
 #   remove <task>
+# Project code and agents get package caches and a /tmp of the task's own, so that what one task
+# leaves there can't reach another.
 set -euo pipefail
 export RUSTUP_HOME=/opt/rust/rustup PATH="$PATH:/opt/rust/cargo/bin"
 # npm would otherwise look for a newer version of itself, where there is no network
@@ -33,6 +35,7 @@ shift
 work=$HOME/work/$name gitdir=$HOME/git/$name runs=$HOME/runs/$name
 # where Claude keeps this task's conversations, which hold the project's code
 sessions=$HOME/.claude/projects/-home-agent-work-$name
+own=$HOME/caches/$name
 if [[ $sub != create && $sub != remove && ! -d $work ]]; then
   echo "devagent-task: no such task: $name" >&2
   exit 66
@@ -42,10 +45,28 @@ fi
 extra=
 [[ -s $runs/path ]] && extra=$(paste -sd: "$runs/path")
 
+# Runs a program that sees the task's folders in place of the shared ones. Mounting them over the
+# usual paths holds for every tool and sandbox profile, whatever it reads from its environment.
+in_own_folders() {
+  mkdir -p "$own"/{tmp,npm,cache,cargo}
+  exec bwrap --die-with-parent --dev-bind / / \
+    --bind "$own/tmp" /tmp \
+    --bind "$own/npm" "$HOME/.npm" \
+    --bind "$own/cache" "$HOME/.cache" \
+    --bind "$own/cargo" "$HOME/.cargo" \
+    -- "$@"
+}
+
+# some tools make their cached folders read-only, which stops rm from emptying them
+delete() {
+  chmod -R u+rwX "$@" 2>/dev/null || true
+  rm -rf "$@"
+}
+
 case $sub in
   create)
     branch=${1:?} start=${2:?}
-    rm -rf "$work" "$gitdir" "$runs" "$sessions"
+    delete "$work" "$gitdir" "$runs" "$sessions" "$own"
     mkdir -p "$work" "$runs"
     git init -q --separate-git-dir="$gitdir" "$work"
     cat >"$gitdir/incoming.bundle"
@@ -78,7 +99,7 @@ case $sub in
     printf 'gitdir: %s\n' "$gitdir" >"$work/.git"
     cd "$work"
     [[ -n $extra ]] && export PATH="$extra:$PATH"
-    exec /usr/local/bin/claude "$@"
+    in_own_folders /usr/local/bin/claude "$@"
     ;;
   run)
     profile=${1:?} command=${2:?}
@@ -90,10 +111,10 @@ case $sub in
       command="export YARN_HTTP_PROXY=\"\$HTTP_PROXY\" YARN_HTTPS_PROXY=\"\$HTTPS_PROXY\"; $command"
     command="mkdir -p \"\${TMPDIR:-/tmp}\"; $command"
     [[ -n $extra ]] && command="export PATH='$extra':\"\$PATH\"; $command"
-    exec "${srt[@]}" --settings "/etc/devagent/srt-$profile.json" -c "$command" </dev/null 2>&1
+    in_own_folders "${srt[@]}" --settings "/etc/devagent/srt-$profile.json" -c "$command" </dev/null 2>&1
     ;;
   remove)
-    rm -rf "$work" "$gitdir" "$runs" "$sessions"
+    delete "$work" "$gitdir" "$runs" "$sessions" "$own"
     ;;
   *)
     echo "devagent-task: unknown subcommand: $sub" >&2

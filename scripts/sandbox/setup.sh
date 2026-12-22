@@ -68,8 +68,9 @@ passwd --lock "$AGENT" >/dev/null
 for group in sudo adm; do gpasswd --delete "$AGENT" "$group" >/dev/null 2>&1 || true; done
 # work/<task> holds the files an agent sees, git/<task> its git folder, runs/<task> what the app
 # gives an agent and the agent must not change
-for dir in work git runs; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
-# package caches must exist, or the sandbox cannot grant write access to them
+for dir in work git runs caches; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
+# package caches must exist, or the sandbox cannot grant write access to them; devagent-task
+# mounts each task's own over them
 for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 
 step "tool folders"
