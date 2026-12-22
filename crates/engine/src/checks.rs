@@ -13,6 +13,18 @@ use crate::tools::{self, Manager};
 /// Output kept from a failing check. The end is where the errors usually are.
 const KEPT: usize = 4000;
 
+/// The file `detect` goes by.
+pub fn source(repo: &Path) -> Option<&'static str> {
+    [
+        "package.json",
+        "Cargo.toml",
+        "pyproject.toml",
+        "requirements.txt",
+    ]
+    .into_iter()
+    .find(|file| repo.join(file).exists())
+}
+
 /// A suggestion from the project's files. The user confirms it when adding the project.
 pub fn detect(repo: &Path) -> Checks {
     let read = |name: &str| fs::read_to_string(repo.join(name)).ok();
@@ -91,7 +103,7 @@ pub struct Outcome {
     pub failed: Vec<String>,
 }
 
-fn tail(text: &str) -> &str {
+pub(crate) fn tail(text: &str) -> &str {
     let mut start = text.len().saturating_sub(KEPT);
     while !text.is_char_boundary(start) {
         start += 1;

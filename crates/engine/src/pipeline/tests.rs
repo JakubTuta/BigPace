@@ -37,10 +37,24 @@ fn git(folder: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-struct LocalSandbox {
+pub(crate) struct LocalSandbox {
     root: PathBuf,
     tools: RefCell<Vec<String>>,
     removed: RefCell<Vec<String>>,
+}
+
+impl LocalSandbox {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            tools: RefCell::default(),
+            removed: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn removed(&self) -> Vec<String> {
+        self.removed.borrow().clone()
+    }
 }
 
 impl Sandbox for LocalSandbox {

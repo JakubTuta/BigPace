@@ -27,7 +27,7 @@ pub struct FinishOption {
     pub unavailable: Option<String>,
 }
 
-fn choices(project: &Project) -> Vec<FinishOption> {
+pub(crate) fn choices(project: &Project) -> Vec<FinishOption> {
     let no_github = || {
         project
             .github

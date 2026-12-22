@@ -14,6 +14,7 @@ pub mod notices;
 pub mod overview;
 pub mod pipeline;
 pub mod process;
+pub mod projects;
 pub mod prompts;
 pub mod protect;
 pub mod publish;

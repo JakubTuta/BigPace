@@ -557,4 +557,4 @@ fn scripts_changed(repo: &Repo, commit: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

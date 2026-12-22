@@ -3,16 +3,15 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 
-use bigpace_engine::checks;
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
 use bigpace_engine::process::Cancel;
+use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
 use bigpace_engine::runtime::{self, PARALLEL};
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
@@ -180,22 +179,6 @@ enum TaskCommand {
     Remove {
         id: u64,
     },
-}
-
-fn git_output(repo: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "git {} failed in {}: {}",
-        args.join(" "),
-        repo.display(),
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 fn main() -> Result<()> {
@@ -385,36 +368,16 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
             dev_branch,
             yes,
         } => {
-            let repo = std::path::absolute(&path)?;
-            git_output(&repo, &["rev-parse", "--git-dir"])
-                .context("the path is not a git repository")?;
-            let name = match name {
-                Some(name) => name,
-                None => repo
-                    .file_name()
-                    .context("give the project a --name")?
-                    .to_string_lossy()
-                    .into_owned(),
-            };
-            let base = match base {
-                Some(base) => base,
-                None => git_output(&repo, &["branch", "--show-current"])?,
-            };
-            git_output(
-                &repo,
-                &["rev-parse", "--verify", &format!("refs/heads/{base}")],
-            )
-            .with_context(|| format!("there is no branch called {base}"))?;
-
-            let mut found = checks::detect(&repo);
+            let found = projects::inspect(&path)?;
+            let mut checks = found.checks;
             if setup.is_some() {
-                found.setup = setup;
+                checks.setup = setup;
             }
             if let Some(test) = test {
-                found.test = test;
+                checks.test = test;
             }
             if !extra.is_empty() {
-                found.others = extra
+                checks.others = extra
                     .iter()
                     .map(|text| {
                         let (name, command) = text
@@ -428,48 +391,20 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                     .collect::<Result<_>>()?;
             }
             ensure!(
-                !found.test.is_empty(),
+                !checks.test.is_empty(),
                 "no test command found: give one with --test"
             );
-            let github = git_output(&repo, &["remote", "get-url", "origin"])
-                .ok()
-                .and_then(|url| github::repo_from_url(&url));
-            let finish = when_done.map(Finish::from).unwrap_or(if github.is_some() {
-                Finish::PullRequest
-            } else {
-                Finish::KeepBranch
-            });
-            ensure!(
-                github.is_some() || !finish.opens_pr(),
-                "pull requests need an origin on GitHub"
-            );
-            let dev_branch = match (&github, dev_branch) {
-                (None, _) => None,
-                (Some(_), Some(branch)) => Some(branch),
-                (Some(_), None) => Some(format!(
-                    "dev/{}",
-                    github::login()
-                        .context("sign in to GitHub with: gh auth login")?
-                        .to_lowercase()
-                )),
-            };
-            ensure!(
-                dev_branch.as_ref() != Some(&base),
-                "the integration branch can't be the base branch"
-            );
-            let project = Project {
-                github,
-                finish,
-                dev_branch,
-                name,
-                base,
-                checks: found,
-                author_name: git_output(&repo, &["config", "user.name"])
-                    .context("set git user.name for this repository")?,
-                author_email: git_output(&repo, &["config", "user.email"])
-                    .context("set git user.email for this repository")?,
-                repo,
-            };
+            let project = projects::build(
+                NewProject {
+                    repo: found.repo,
+                    name: name.unwrap_or(found.name),
+                    base: base.unwrap_or(found.base),
+                    checks,
+                    finish: when_done.map(Finish::from),
+                    dev_branch,
+                },
+                &github::login,
+            )?;
             print_project(&project);
             println!(
                 "These commands run inside the sandbox. Commits are authored as {} <{}>.",
