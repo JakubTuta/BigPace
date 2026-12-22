@@ -162,6 +162,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bigpace-engine",
+ "serde",
  "tauri",
  "tauri-build",
 ]

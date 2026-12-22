@@ -5,6 +5,7 @@ import { Filter } from './Filter';
 import { Header } from './Header';
 import { Icon } from './Icon';
 import { Menu, type Page } from './Menu';
+import { NewTask } from './NewTask';
 import { TaskList } from './TaskList';
 import { TaskPanel } from './TaskPanel';
 
@@ -89,6 +90,9 @@ export function App() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [doneOpen, setDoneOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  // a task just made, to be opened as soon as the list has it
+  const [made, setMade] = useState<number | null>(null);
 
   const all = overview?.tasks ?? [];
   // a project that has gone can't stay chosen
@@ -96,12 +100,30 @@ export function App() {
   const shown = project ? all.filter((task) => task.project === project) : all;
   // the list is in the order to open them in: needs you first
   const open = shown.find((task) => task.id === picked) ?? shown[0];
+  const canAdd = !!overview?.projects.length;
+  const startAdding = () => canAdd && setAdding(true);
   // once shown, a task stays open when the list changes around it
   const openId = open?.id;
   const { detail, error: detailError } = useDetail(openId, overview);
   useEffect(() => {
     if (openId !== undefined) setPicked(openId);
   }, [openId]);
+  const arrived = made !== null && all.some((task) => task.id === made);
+  useEffect(() => {
+    if (!arrived) return;
+    setPicked(made);
+    setMade(null);
+  }, [arrived, made]);
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        if (canAdd) setAdding(true);
+      }
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [canAdd]);
   const elsewhere = project
     ? all.filter((task) => task.group === 'needs' && task.project !== project).length
     : 0;
@@ -110,7 +132,7 @@ export function App() {
     <div className="app">
       <Menu page={page} onOpen={setPage} />
       <div className="content">
-        <Header overview={overview} />
+        <Header overview={overview} onNewTask={startAdding} />
         {(error ?? detailError) && (
           <p role="alert" className="app-error">
             Can't read the tasks: {error ?? detailError}
@@ -186,6 +208,19 @@ export function App() {
           </div>
         )}
       </div>
+      <NewTask
+        open={adding}
+        project={project}
+        onClose={() => setAdding(false)}
+        onCreated={(task, into) => {
+          // one that the filter would hide must be seen
+          if (project !== null && project !== into) setChosen(null);
+          setPage('tasks');
+          setMade(task.id);
+          toast.show(`Created "${task.title}"`);
+          refresh();
+        }}
+      />
       <div role="status" className="toast-place">
         {toast.text && <p className="toast">{toast.text}</p>}
       </div>

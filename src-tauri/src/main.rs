@@ -10,11 +10,13 @@ use anyhow::{Context, Result, ensure};
 use bigpace_engine::actions;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
+use bigpace_engine::newtask::{self, NewTask, ProjectOptions};
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
 use bigpace_engine::runtime::{self, PARALLEL};
 use bigpace_engine::store::{self, Store};
 use bigpace_engine::worker::now;
+use serde::Serialize;
 
 /// How long before looking again whether the app should be the one working on tasks.
 const WORKER_RETRY: Duration = Duration::from_secs(5);
@@ -31,6 +33,35 @@ fn said<T>(result: Result<T>) -> Result<T, String> {
 #[tauri::command(async)]
 fn overview() -> Result<Overview, String> {
     said(open_store().and_then(|store| overview::overview(&store, now())))
+}
+
+#[tauri::command(async)]
+fn new_task_options() -> Result<Vec<ProjectOptions>, String> {
+    said(open_store().and_then(|store| newtask::options(&store)))
+}
+
+/// Why GitHub won't merge by itself in a project, if it won't.
+#[tauri::command(async)]
+fn auto_merge_refusal(project: String) -> Result<Option<String>, String> {
+    said(open_store().and_then(|store| newtask::auto_merge_refusal(&store, &Gh, &project)))
+}
+
+#[derive(Serialize)]
+struct Created {
+    id: u64,
+    title: String,
+}
+
+#[tauri::command(async)]
+fn create_task(new: NewTask) -> Result<Created, String> {
+    said(
+        open_store()
+            .and_then(|store| newtask::create(&store, new))
+            .map(|task| Created {
+                id: task.id,
+                title: task.title,
+            }),
+    )
 }
 
 /// What the main panel shows for one task.
@@ -97,7 +128,14 @@ fn main() {
             work();
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![overview, detail, act])
+        .invoke_handler(tauri::generate_handler![
+            overview,
+            detail,
+            act,
+            new_task_options,
+            auto_merge_refusal,
+            create_task
+        ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");
 }

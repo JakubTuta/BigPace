@@ -685,3 +685,258 @@ code {
   color: var(--text-on-light);
   font: var(--type-label);
 }
+
+/* dialogs */
+.dialog {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-dialog);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-dialog);
+  color: var(--text-primary);
+}
+
+.dialog::backdrop {
+  background: var(--overlay-scrim);
+}
+
+.dialog h2 {
+  margin: 0;
+  font: var(--type-dialog-title);
+  font-family: var(--font-display);
+}
+
+/* the title and the footer stay; the middle scrolls */
+.new-task {
+  width: 1000px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+}
+
+.new-task[open],
+.new-task form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.new-task header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-24) var(--space-24) var(--space-20) var(--space-32);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  align-items: start;
+  gap: var(--space-20) 48px;
+  min-height: 0;
+  padding: var(--space-4) var(--space-32) var(--space-28);
+  overflow-y: auto;
+}
+
+.fields-column,
+.field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fields-column {
+  gap: var(--space-20);
+}
+
+.field {
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.field > label,
+.field-label,
+.field legend {
+  padding: 0;
+  font: var(--type-label);
+}
+
+/* a legend isn't part of the flex gap */
+.field legend {
+  margin-bottom: var(--space-8);
+}
+
+.new-task input,
+.new-task select,
+.new-task textarea {
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+}
+
+.new-task select {
+  padding: 0 10px;
+}
+
+.new-task textarea {
+  height: 108px;
+  min-height: 108px;
+  padding: var(--space-12) 14px;
+  resize: vertical;
+}
+
+.new-task [aria-invalid] {
+  border-color: var(--signal-error);
+}
+
+.new-task :is(input, select, textarea):focus-visible,
+.switch-row:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.new-task select:disabled {
+  opacity: 0.55;
+}
+
+.hint {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.field-error {
+  color: var(--signal-error);
+  font: var(--type-meta);
+}
+
+.criterion-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.icon-button {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-field);
+  color: var(--text-secondary);
+}
+
+/* the plus lines up with the fields above */
+.field .add-another {
+  align-self: flex-start;
+  padding-left: var(--space-4);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choices .chip {
+  flex: 1;
+  justify-content: center;
+  height: 40px;
+  padding: 0 14px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  min-height: var(--control-height);
+  border-radius: var(--radius-field);
+  text-align: left;
+}
+
+.switch-row > span:first-child {
+  display: flex;
+  flex-direction: column;
+}
+
+.switch-row:disabled .switch {
+  opacity: 0.6;
+}
+
+.switch-name {
+  font: var(--type-label);
+}
+
+.switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 24px;
+  border-radius: 12px;
+  background: var(--line-subtle);
+}
+
+.switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  content: '';
+}
+
+[aria-checked='true'] .switch {
+  background: var(--text-primary);
+}
+
+[aria-checked='true'] .switch::after {
+  background: var(--surface-window);
+  transform: translateX(20px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .switch::after {
+    transition: transform 100ms;
+  }
+}
+
+.field > label.stop-after {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.new-task .stop-after select {
+  width: auto;
+}
+
+.new-task footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  padding: 18px var(--space-32) var(--space-24);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.summary {
+  flex: 1;
+  min-width: 200px;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.added {
+  color: var(--state-done);
+}

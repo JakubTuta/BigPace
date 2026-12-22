@@ -19,7 +19,13 @@ function Usage({ name, used, note }: { name: string; used: number | null; note?:
   );
 }
 
-export function Header({ overview }: { overview: Overview | null }) {
+interface Props {
+  overview: Overview | null;
+  onNewTask: () => void;
+}
+
+export function Header({ overview, onNewTask }: Props) {
+  const noProjects = !overview?.projects.length;
   const counts = overview?.counts;
   const usage = overview?.usage;
   return (
@@ -49,8 +55,9 @@ export function Header({ overview }: { overview: Overview | null }) {
         <button
           type="button"
           className="button light"
-          disabled
-          title="Not built yet. Use: bigpace task add"
+          disabled={noProjects}
+          title={noProjects ? 'Add a project first: bigpace project add' : undefined}
+          onClick={onNewTask}
         >
           <Icon name="plus" size={18} />
           New task

@@ -1,0 +1,203 @@
+//! The New task form: what a project allows, and making the task.
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::commands;
+use crate::github::Forge;
+use crate::store::Store;
+use crate::task::{Finish, Project, Size, Task};
+
+/// The most fix rounds the form offers.
+const MOST_ROUNDS: u32 = 5;
+
+#[derive(Debug, Serialize)]
+pub struct ProjectOptions {
+    pub name: String,
+    /// The "When it's done" choices, in the order shown.
+    pub finishes: Vec<FinishOption>,
+    pub finish: Finish,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FinishOption {
+    pub value: Finish,
+    pub label: &'static str,
+    /// Why it can't be chosen for this project.
+    pub unavailable: Option<String>,
+}
+
+fn choices(project: &Project) -> Vec<FinishOption> {
+    let no_github = || {
+        project
+            .github
+            .is_none()
+            .then(|| "the project isn't on GitHub".to_string())
+    };
+    let option = |value, label, unavailable| FinishOption {
+        value,
+        label,
+        unavailable,
+    };
+    vec![
+        option(Finish::PullRequest, "Open a PR, I merge it", no_github()),
+        option(Finish::AutoMerge, "Merge when checks pass", no_github()),
+        option(
+            Finish::DevBranch,
+            "Merge into my integration branch",
+            no_github().or_else(|| {
+                project
+                    .dev_branch
+                    .is_none()
+                    .then(|| "no integration branch is set".to_string())
+            }),
+        ),
+        option(Finish::KeepBranch, "Keep the branch, no PR", None),
+    ]
+}
+
+/// Every project, without asking GitHub anything.
+pub fn options(store: &Store) -> Result<Vec<ProjectOptions>> {
+    Ok(store
+        .projects()?
+        .into_iter()
+        .map(|project| ProjectOptions {
+            finishes: choices(&project),
+            finish: project.finish,
+            name: project.name,
+        })
+        .collect())
+}
+
+/// Why GitHub won't merge by itself in this project, if it won't. This asks GitHub.
+pub fn auto_merge_refusal(
+    store: &Store,
+    forge: &dyn Forge,
+    project: &str,
+) -> Result<Option<String>> {
+    let project = store.project(project)?;
+    let github = project
+        .github
+        .as_deref()
+        .context("the project isn't on GitHub")?;
+    forge.auto_merge_refusal(github, &project.base)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewTask {
+    pub project: String,
+    pub title: String,
+    pub description: String,
+    pub done_when: Vec<String>,
+    pub size: Size,
+    pub plan_first: bool,
+    pub max_rounds: u32,
+    pub finish: Finish,
+}
+
+/// Adds the task and queues it.
+pub fn create(store: &Store, new: NewTask) -> Result<Task> {
+    let project = store.project(&new.project)?;
+    let title = new.title.trim().to_string();
+    let description = new.description.trim().to_string();
+    let done_when: Vec<String> = new
+        .done_when
+        .iter()
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect();
+    ensure!(!title.is_empty(), "add a title");
+    ensure!(!description.is_empty(), "describe the task");
+    ensure!(!done_when.is_empty(), "add at least one \"Done when\"");
+    ensure!(
+        (1..=MOST_ROUNDS).contains(&new.max_rounds),
+        "a task has 1 to {MOST_ROUNDS} rounds"
+    );
+    if let Some(why) = choices(&project)
+        .into_iter()
+        .find(|choice| choice.value == new.finish)
+        .and_then(|choice| choice.unavailable)
+    {
+        anyhow::bail!("that can't be chosen for \"When it's done\": {why}");
+    }
+    let critical = new.size == Size::Critical;
+    ensure!(
+        !(critical && new.finish == Finish::AutoMerge),
+        "a critical task isn't merged without you"
+    );
+
+    let task = store.add_task(|id| {
+        let mut task = Task::new(id, project.name, title, done_when, new.size);
+        task.description = description;
+        task.plan_first = new.plan_first || critical;
+        task.max_rounds = new.max_rounds;
+        task.finish = new.finish;
+        task
+    })?;
+    commands::start(store, task.id, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::State;
+    use crate::task::Checks;
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        store
+            .save_project(&Project {
+                name: "local".into(),
+                repo: folder.path().into(),
+                base: "main".into(),
+                checks: Checks::default(),
+                author_name: "a".into(),
+                author_email: "a@b".into(),
+                github: None,
+                finish: Finish::KeepBranch,
+                dev_branch: None,
+            })
+            .unwrap();
+        (folder, store)
+    }
+
+    fn filled() -> NewTask {
+        NewTask {
+            project: "local".into(),
+            title: " Say hello ".into(),
+            description: "In a file.".into(),
+            done_when: vec!["it says hello".into(), "  ".into()],
+            size: Size::Critical,
+            plan_first: false,
+            max_rounds: 1,
+            finish: Finish::KeepBranch,
+        }
+    }
+
+    #[test]
+    fn a_new_task_is_queued_and_a_critical_one_always_plans_first() {
+        let (_folder, store) = store();
+        let task = create(&store, filled()).unwrap();
+        assert_eq!(task.state, State::Preparing);
+        assert_eq!(task.title, "Say hello");
+        assert_eq!(task.done_when, ["it says hello"]);
+        assert!(task.plan_first);
+    }
+
+    #[test]
+    fn what_is_missing_or_not_possible_is_refused() {
+        let (_folder, store) = store();
+        let refused = |change: fn(&mut NewTask)| {
+            let mut new = filled();
+            change(&mut new);
+            assert!(create(&store, new).is_err());
+        };
+        refused(|new| new.title = "  ".into());
+        refused(|new| new.description.clear());
+        refused(|new| new.done_when.clear());
+        refused(|new| new.max_rounds = 9);
+        refused(|new| new.finish = Finish::PullRequest);
+        assert!(store.tasks().unwrap().is_empty());
+    }
+}

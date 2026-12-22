@@ -67,3 +67,36 @@ export function readDetail(id: number): Promise<Detail> {
 export function act(id: number, kind: ActionKind, text: string, seen: string): Promise<string> {
   return invoke<string>('act', { id, kind, text, seen });
 }
+
+// The New task form, matching crates/engine/src/newtask.rs.
+export type Size = 'small' | 'normal' | 'critical';
+export type Finish = 'pull_request' | 'auto_merge' | 'dev_branch' | 'keep_branch';
+
+export interface ProjectOptions {
+  name: string;
+  finishes: { value: Finish; label: string; unavailable: string | null }[];
+  finish: Finish;
+}
+
+export interface NewTask {
+  project: string;
+  title: string;
+  description: string;
+  done_when: string[];
+  size: Size;
+  plan_first: boolean;
+  max_rounds: number;
+  finish: Finish;
+}
+
+export function readTaskOptions(): Promise<ProjectOptions[]> {
+  return invoke<ProjectOptions[]>('new_task_options');
+}
+
+export function readAutoMergeRefusal(project: string): Promise<string | null> {
+  return invoke<string | null>('auto_merge_refusal', { project });
+}
+
+export function createTask(task: NewTask): Promise<{ id: number; title: string }> {
+  return invoke('create_task', { new: task });
+}

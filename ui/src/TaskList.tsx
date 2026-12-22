@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 
 import type { Group, Row } from './api';
 import { Icon } from './Icon';
@@ -55,9 +55,15 @@ export function TaskList({ tasks, filtered, selected, doneOpen, onSelect, onTogg
       </button>
     ));
 
+  // the open task is always in view, a new one included
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
+
   const done = tasks.filter((task) => task.group === 'done');
   return (
-    <div className="task-list" onKeyDown={moveFocus}>
+    <div className="task-list" ref={list} onKeyDown={moveFocus}>
       {groups.map(({ group, heading, empty }) => {
         const list = tasks.filter((task) => task.group === group);
         if (filtered && !list.length) return null;
