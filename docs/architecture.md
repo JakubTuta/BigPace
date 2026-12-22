@@ -78,7 +78,7 @@ ui/                 (M5) React + TypeScript, from dev-agent-design/
 
 **Data.** `bigpace.db` (projects, tasks and settings) and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows. Task repositories, one per task, live inside the sandbox.
 
-**Checks** (setup, build, lint, types, tests) are found from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project. Reading CI workflow files first is planned, not built.
+**Checks** (setup, build, lint, types, tests) are found from the CI workflows first, then from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project.
 
 ## 4. Running agents, safety, billing, limits
 

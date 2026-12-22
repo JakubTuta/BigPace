@@ -104,7 +104,7 @@ If a project's tests read a file that git ignores, such as `.env.test`, name it 
 - Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.
 - `dev/<you>` is created from `main` the first time and is not updated from it after that.
 - A pull request that conflicts with its base is yours to resolve.
-- Check commands come from `package.json`, `Cargo.toml` or `pyproject.toml`, not yet from CI files. Override them with `--setup`, `--test` and `--check`.
+- Check commands are suggested from the project's GitHub Actions workflows, then from `package.json`, `Cargo.toml` or `pyproject.toml`. A CI command that needs variables, a subfolder or a shell chain is left out. Change them on the **Projects** page, or with `--setup`, `--test` and `--check`.
 - A project needs a working test command. Agents have no network, so the tester can't add a test framework.
 - No private package registries, git submodules or Git LFS.
 - Only what is listed above can be installed: no system packages, other languages, or services such as a database or Docker.

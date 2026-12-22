@@ -38,6 +38,8 @@ function tidy(checks: Checks): string {
 
 interface Command {
   slot: string;
+  /** The check's name, by which its source is kept. */
+  name: string;
   label: string;
   hint?: string;
   value: string;
@@ -51,6 +53,7 @@ function commands(checks: Checks, detected: Checks): Command[] {
   return [
     {
       slot: 'setup',
+      name: 'setup',
       label: 'Setup',
       hint: 'Installs dependencies. The only command with network access.',
       value: checks.setup ?? '',
@@ -59,6 +62,7 @@ function commands(checks: Checks, detected: Checks): Command[] {
     },
     {
       slot: 'test',
+      name: 'test',
       label: 'Test',
       value: checks.test,
       found: checks.test !== '' && checks.test === detected.test,
@@ -66,6 +70,7 @@ function commands(checks: Checks, detected: Checks): Command[] {
     },
     ...checks.others.map((check, index) => ({
       slot: `other-${index}`,
+      name: check.name,
       label: check.name.charAt(0).toUpperCase() + check.name.slice(1),
       value: check.command,
       found: detected.others.some((d) => d.name === check.name && d.command === check.command),
@@ -91,7 +96,7 @@ interface Run {
 
 interface FieldProps {
   command: Command;
-  source: string | null;
+  source: string | undefined;
   onChange: (checks: Checks) => void;
   children?: ReactNode;
   run?: Run;
@@ -253,7 +258,7 @@ export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
               <CommandField
                 key={command.slot}
                 command={command}
-                source={found.source}
+                source={found.sources[command.name]}
                 onChange={(checks) => change({ checks })}
               />
             ))}
@@ -435,7 +440,7 @@ function ProjectPanel(props: PanelProps) {
           <CommandField
             key={command.slot}
             command={command}
-            source={project.source}
+            source={project.sources[command.name]}
             run={runs[`${project.name}/${command.slot}`]}
             onChange={onDraft}
           >

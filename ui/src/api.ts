@@ -134,7 +134,8 @@ export interface Project {
   github: string | null;
   checks: Checks;
   detected: Checks;
-  source: string | null;
+  /** The file each command was found in, by name. */
+  sources: Record<string, string>;
   finishes: ProjectOptions['finishes'];
   overrides: Overrides;
   /** What the app's settings give a project that chooses nothing itself. */
@@ -158,7 +159,8 @@ export interface Found {
   branches: string[];
   github: string | null;
   checks: Checks;
-  source: string | null;
+  /** The file each command was found in, by name. */
+  sources: Record<string, string>;
 }
 
 export interface Tried {
