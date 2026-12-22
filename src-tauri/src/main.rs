@@ -5,6 +5,8 @@
 
 mod notify;
 mod project_page;
+mod settings_page;
+mod startup;
 mod tray;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +26,7 @@ use bigpace_engine::store::{self, Store};
 use bigpace_engine::worker::now;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_global_shortcut::ShortcutState;
 
 /// How long before looking again whether the app should be the one working on tasks.
 const WORKER_RETRY: Duration = Duration::from_secs(5);
@@ -47,6 +50,12 @@ fn show(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+/// The window, with New task open in it.
+fn new_task(app: &AppHandle) {
+    show(app);
+    let _ = app.emit("new-task", ());
 }
 
 /// Quits, asking first if work would be left standing.
@@ -182,12 +191,33 @@ fn main() {
         // first, so a second start only brings the running app forward
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            // the only shortcut ever registered is the one for a new task
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        new_task(app);
+                    }
+                })
+                .build(),
+        )
         .setup(|app| {
             if let Err(error) = store::data_folder().and_then(|data| notify::register(&data)) {
                 eprintln!("{error:#}");
             }
             work();
             tray::start(app.handle())?;
+            if open_store()
+                .and_then(|store| store.settings())
+                .is_ok_and(|settings| settings.quick_add)
+                && let Err(error) = settings_page::quick_add(app.handle(), true)
+            {
+                eprintln!("{error:#}");
+            }
+            // the window starts hidden; started at login, it stays so
+            if !std::env::args().any(|arg| arg == startup::HIDDEN) {
+                show(app.handle());
+            }
             Ok(())
         })
         .on_window_event(hide_on_close)
@@ -204,7 +234,12 @@ fn main() {
             project_page::add_project,
             project_page::change_checks,
             project_page::change_overrides,
-            project_page::try_command
+            project_page::try_command,
+            settings_page::read_settings,
+            settings_page::save_settings,
+            settings_page::set_start_at_login,
+            settings_page::check_sign_in,
+            settings_page::system_check
         ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");

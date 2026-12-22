@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-The desktop app is being built. So far you can add projects and tasks in it, follow each task, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
+The desktop app is being built. So far you can add projects and tasks in it, change the settings, follow each task, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
@@ -27,6 +27,8 @@ bigpace stats                                  # rounds, time and plan usage, pe
 
 Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On **Projects**, **Add project** takes a folder, shows the check commands it found for you to confirm, and lets you run each one once in the sandbox. **New task** (Ctrl+N) adds a task.
 
+**Settings** holds what new tasks start with (plan first, fix rounds, what happens when done, tasks at once), the risky areas that make a plan wait for you, start at login, a Ctrl+Shift+D shortcut for a new task from anywhere, and a system check. A project can choose its own on **Projects**, and a task on New task.
+
 Closing the window hides it and the work goes on. The tray icon shows whether a task needs you, waits for the usage limit or is running, and Windows notifications tell you when that changes. Quit from the tray icon's menu. Starting the app again brings the open one forward.
 
 ### GitHub
@@ -45,7 +47,7 @@ bigpace task changes 2 "..."                   # after reading the pull request,
 
 A CI failure goes back to the implementer with the log, using one of the three rounds. `bigpace work` notices when you merge.
 
-Set what happens when a task is done with `--when-done`, on `project add` or on one task:
+Set what happens when a task is done in the app's Settings, for every project that doesn't choose, or with `--when-done` on `project add` or one task:
 
 | Option | What happens |
 |---|---|
@@ -64,7 +66,7 @@ While a task is running, or when it needs you, from any window:
 | `bigpace task pause 1` | Interrupts it. `task run 1` continues the agent's conversation |
 | `bigpace task stop 1` | Ends it. Its work so far is kept, and `task run 1` picks it up again |
 | `bigpace task run 1 --note "..."` | Tries a task that needs you again, with something to tell the agents |
-| `bigpace work` | Works on every queued task, two at a time, and waits out usage limits |
+| `bigpace work` | Works on every queued task, two at a time unless Settings says otherwise, and waits out usage limits |
 | `bigpace work --watch` | The same, and stays running to pick up new tasks |
 
 Only one window does the work at a time, the app included. A command in a second window queues the task for the first. If that window closes or the PC restarts, the next worker (the app, or `bigpace work`) continues where it was.
@@ -88,7 +90,6 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 ## Limits of this version
 
 - Work happens only while the app (open or in the tray) or `bigpace work` is running. Quitting ends the running step; it continues next time.
-- The app doesn't start with Windows yet.
 - A task from a GitHub issue is added from the command line.
 - Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
 - Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.

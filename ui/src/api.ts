@@ -185,3 +185,52 @@ export function tryCommand(
 ): Promise<Tried> {
   return invoke<Tried>('try_command', { name, trial });
 }
+
+// The Settings page, matching crates/engine/src/settings.rs and system.rs.
+export interface Settings {
+  plan_first: boolean;
+  finish: Finish;
+  max_rounds: number;
+  parallel: number;
+  risky_areas: string[];
+  credits_off: boolean;
+  quick_add: boolean;
+}
+
+export interface ModelRow {
+  role: string;
+  small: string;
+  normal: string;
+  critical: string;
+}
+
+export interface SettingsPage {
+  settings: Settings;
+  models: ModelRow[];
+  start_at_login: boolean;
+}
+
+export interface SystemCheck {
+  at: string;
+  tools: { name: string; version: string | null; ok: boolean; status: string }[];
+}
+
+export function readSettings(): Promise<SettingsPage> {
+  return invoke<SettingsPage>('read_settings');
+}
+
+export function saveSettings(settings: Settings): Promise<Settings> {
+  return invoke<Settings>('save_settings', { settings });
+}
+
+export function setStartAtLogin(on: boolean): Promise<boolean> {
+  return invoke<boolean>('set_start_at_login', { on });
+}
+
+export function checkSignIn(): Promise<void> {
+  return invoke('check_sign_in');
+}
+
+export function checkSystem(): Promise<SystemCheck> {
+  return invoke<SystemCheck>('system_check');
+}

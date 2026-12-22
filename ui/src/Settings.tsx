@@ -1,0 +1,389 @@
+import { useEffect, useState, type FormEvent } from 'react';
+
+import {
+  checkSignIn,
+  checkSystem,
+  readSettings,
+  saveSettings,
+  setStartAtLogin,
+  type Finish,
+  type Settings as Values,
+  type SettingsPage,
+  type SystemCheck,
+} from './api';
+import { Icon } from './Icon';
+import { Switch } from './Switch';
+
+// The design's "Notes" is not in this version (docs/architecture.md, section 6).
+const sections = [
+  'Billing',
+  'Task defaults',
+  'Models',
+  'Risky areas',
+  'App',
+  'System check',
+] as const;
+type Section = (typeof sections)[number];
+
+const finishes: { value: Finish; label: string }[] = [
+  { value: 'pull_request', label: 'Open a PR, I merge it' },
+  { value: 'auto_merge', label: 'Merge when checks pass' },
+  { value: 'dev_branch', label: 'Merge into my integration branch' },
+  { value: 'keep_branch', label: 'Keep the branch, no PR' },
+];
+
+interface Change {
+  values: Values;
+  change: (part: Partial<Values>) => void;
+}
+
+function Billing({ values, change }: Change) {
+  // null while asking
+  const [signIn, setSignIn] = useState<{ why: string | null } | null>(null);
+  useEffect(() => {
+    checkSignIn().then(
+      () => setSignIn({ why: null }),
+      (reason) => setSignIn({ why: String(reason) }),
+    );
+  }, []);
+  return (
+    <>
+      <div className="panel-head">
+        <h1>Billing</h1>
+        <p className="panel-note">The app never changes this by itself.</p>
+      </div>
+      <div className="setting">
+        <div>
+          <h2>Pro plan</h2>
+          <p role="status" className={`status ${signIn ? (signIn.why ? 'bad' : 'good') : ''}`}>
+            {!signIn && 'Checking your Claude Code sign-in'}
+            {signIn && !signIn.why && (
+              <>
+                <Icon name="done" size={16} />
+                Matches your Claude Code sign-in
+              </>
+            )}
+            {signIn?.why}
+          </p>
+        </div>
+      </div>
+      <label className="tick">
+        <input
+          type="checkbox"
+          checked={values.credits_off}
+          onChange={(event) => change({ credits_off: event.target.checked })}
+        />
+        <span>
+          <strong>Usage credits are off in claude.ai</strong>
+          <span className="hint">The app can't check this. Tick it once you've looked.</span>
+        </span>
+      </label>
+    </>
+  );
+}
+
+interface PickProps {
+  name: string;
+  hint: string;
+  value: number;
+  most: number;
+  onChange: (value: number) => void;
+}
+
+function Count({ name, hint, value, most, onChange }: PickProps) {
+  return (
+    <label className="setting">
+      <span>
+        <span className="switch-name">{name}</span>
+        <br />
+        <span className="hint">{hint}</span>
+      </span>
+      <select value={value} onChange={(event) => onChange(Number(event.target.value))}>
+        {Array.from({ length: most }, (_, index) => (
+          <option key={index + 1}>{index + 1}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function TaskDefaults({ values, change }: Change) {
+  return (
+    <>
+      <div className="panel-head">
+        <h1>Task defaults</h1>
+        <p className="panel-note">Projects and single tasks can override these.</p>
+      </div>
+      <Switch
+        name="Plan first"
+        hint="You approve the plan before any code is written"
+        on={values.plan_first}
+        onChange={(plan_first) => change({ plan_first })}
+      />
+      <label className="setting">
+        <span>
+          <span className="switch-name">When a task is done</span>
+          <br />
+          <span className="hint">Projects can override this</span>
+        </span>
+        <select
+          value={values.finish}
+          onChange={(event) => change({ finish: event.target.value as Finish })}
+        >
+          {finishes.map((finish) => (
+            <option key={finish.value} value={finish.value}>
+              {finish.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Count
+        name="Fix rounds"
+        hint="Shared by test fixes and review fixes"
+        value={values.max_rounds}
+        most={5}
+        onChange={(max_rounds) => change({ max_rounds })}
+      />
+      <Count
+        name="Most tasks at once"
+        hint="Parallel tasks use the 5-hour window faster"
+        value={values.parallel}
+        most={4}
+        onChange={(parallel) => change({ parallel })}
+      />
+    </>
+  );
+}
+
+function Models({ models }: { models: SettingsPage['models'] }) {
+  return (
+    <>
+      <div className="panel-head">
+        <h1>Models</h1>
+        <p className="panel-note">The task size decides which model does what.</p>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <td />
+            <th scope="col">Small</th>
+            <th scope="col">Normal</th>
+            <th scope="col">Critical</th>
+          </tr>
+        </thead>
+        <tbody>
+          {models.map((row) => (
+            <tr key={row.role}>
+              <th scope="row">{row.role}</th>
+              <td className="model">{row.small}</td>
+              <td className="model">{row.normal}</td>
+              <td className="model">{row.critical}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function RiskyAreas({ values, change }: Change) {
+  const [area, setArea] = useState('');
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    if (!area.trim()) return;
+    change({ risky_areas: [...values.risky_areas, area] });
+    setArea('');
+  };
+  return (
+    <>
+      <div className="panel-head">
+        <h1>Risky areas</h1>
+        <p className="panel-note">Tasks that touch one of these always plan first.</p>
+      </div>
+      <ul className="areas">
+        {values.risky_areas.map((name) => (
+          <li key={name}>
+            {name}
+            <button
+              type="button"
+              className="icon-button layered"
+              aria-label={`Remove ${name}`}
+              onClick={() =>
+                change({ risky_areas: values.risky_areas.filter((other) => other !== name) })
+              }
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form className="field" onSubmit={add}>
+        <label htmlFor="area">Add an area</label>
+        <div className="command-line">
+          <input
+            id="area"
+            type="text"
+            maxLength={80}
+            value={area}
+            onChange={(event) => setArea(event.target.value)}
+          />
+          <button type="submit" className="button neutral">
+            Add
+          </button>
+        </div>
+      </form>
+    </>
+  );
+}
+
+function SystemCheckSection() {
+  const [check, setCheck] = useState<SystemCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const run = () => {
+    setAsking(true);
+    setError(null);
+    checkSystem()
+      .then(setCheck, (reason) => setError(String(reason)))
+      .finally(() => setAsking(false));
+  };
+  useEffect(run, []);
+  return (
+    <>
+      <div className="panel-head">
+        <h1>System check</h1>
+        <p role="status" className="panel-note">
+          {asking ? 'Checking' : check && `Checked today at ${check.at}`}
+        </p>
+      </div>
+      {check && (
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Tool</th>
+              <th scope="col">Version</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {check.tools.map((tool) => (
+              <tr key={tool.name}>
+                <th scope="row">{tool.name}</th>
+                <td>
+                  <code>{tool.version ?? '—'}</code>
+                </td>
+                <td>
+                  <span className={`status ${tool.ok ? 'good' : 'bad'}`}>
+                    <Icon name={tool.ok ? 'done' : 'close'} size={16} />
+                    {tool.status}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {error && (
+        <p role="alert" className="action-error">
+          {error}
+        </p>
+      )}
+      <div className="actions">
+        <button type="button" className="button outline layered" disabled={asking} onClick={run}>
+          Check again
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Stays mounted when hidden, so that it opens on the section last looked at. */
+export function Settings({ shown }: { shown: boolean }) {
+  const [section, setSection] = useState<Section>('Billing');
+  const [page, setPage] = useState<SettingsPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!shown) return;
+    readSettings().then(setPage, (reason) => setError(String(reason)));
+  }, [shown]);
+
+  if (!shown) return null;
+
+  // changes save at once; what comes back is what was kept
+  const change = (part: Partial<Values>) => {
+    if (!page) return;
+    const settings = { ...page.settings, ...part };
+    setError(null);
+    setPage({ ...page, settings });
+    saveSettings(settings).then(
+      (saved) => setPage((now) => now && { ...now, settings: saved }),
+      (reason) => {
+        setError(String(reason));
+        setPage((now) => now && { ...now, settings: page.settings });
+      },
+    );
+  };
+
+  const startAtLogin = (on: boolean) => {
+    setError(null);
+    setStartAtLogin(on).then(
+      (start_at_login) => setPage((now) => now && { ...now, start_at_login }),
+      (reason) => setError(String(reason)),
+    );
+  };
+
+  return (
+    <div className="body">
+      <nav aria-label="Settings" className="sections">
+        {sections.map((name) => (
+          <button
+            key={name}
+            type="button"
+            className="section-item layered"
+            aria-current={name === section ? 'true' : undefined}
+            onClick={() => {
+              setError(null);
+              setSection(name);
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
+      <main className="panel settings">
+        {page && section === 'Billing' && <Billing values={page.settings} change={change} />}
+        {page && section === 'Task defaults' && (
+          <TaskDefaults values={page.settings} change={change} />
+        )}
+        {page && section === 'Models' && <Models models={page.models} />}
+        {page && section === 'Risky areas' && (
+          <RiskyAreas values={page.settings} change={change} />
+        )}
+        {page && section === 'App' && (
+          <>
+            <h1>App</h1>
+            <Switch
+              name="Start at login"
+              hint="The app opens in the tray, and goes on with queued tasks"
+              on={page.start_at_login}
+              onChange={startAtLogin}
+            />
+            <Switch
+              name="Quick add from anywhere"
+              hint="Ctrl + Shift + D opens a new task"
+              on={page.settings.quick_add}
+              onChange={(quick_add) => change({ quick_add })}
+            />
+          </>
+        )}
+        {section === 'System check' && <SystemCheckSection />}
+        {error && (
+          <p role="alert" className="action-error">
+            {error}
+          </p>
+        )}
+      </main>
+    </div>
+  );
+}

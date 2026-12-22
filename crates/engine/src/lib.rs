@@ -24,6 +24,7 @@ pub mod settings;
 pub mod state;
 pub mod stats;
 pub mod store;
+pub mod system;
 pub mod task;
 pub mod tools;
 pub mod worker;

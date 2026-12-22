@@ -1103,3 +1103,194 @@ code {
   overflow-wrap: anywhere;
 }
 
+/* settings */
+.sections {
+  display: flex;
+  flex: 0 0 240px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.section-item {
+  flex: 0 0 48px;
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-row);
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.section-item[aria-current] {
+  background-color: var(--surface-panel);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.panel.settings {
+  gap: var(--space-28);
+}
+
+.settings > * {
+  width: 100%;
+  max-width: 640px;
+}
+
+.settings .panel-head {
+  gap: var(--space-12);
+}
+
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12) var(--space-24);
+}
+
+.setting > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings .switch-row {
+  width: 100%;
+}
+
+.settings select,
+.settings input[type='text'] {
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+}
+
+.settings select {
+  min-width: 96px;
+  padding: 0 10px;
+}
+
+.settings :is(select, input):focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.settings h2 {
+  margin: 0;
+  font: var(--type-section-title);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.status.good {
+  color: var(--state-done);
+}
+
+.status.bad {
+  color: var(--signal-error);
+}
+
+.tick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  cursor: pointer;
+}
+
+.tick input {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 2px solid var(--text-secondary);
+  border-radius: 5px;
+  background: var(--surface-window);
+}
+
+.tick input:checked {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+}
+
+.tick input:checked::before {
+  display: block;
+  width: 11px;
+  height: 7px;
+  border-bottom: 2px solid var(--surface-window);
+  border-left: 2px solid var(--surface-window);
+  content: '';
+  transform: translate(2.5px, 3px) rotate(-45deg);
+}
+
+.tick span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings table {
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.settings th,
+.settings td {
+  height: 49px;
+  padding: 0 var(--space-12) 0 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.settings thead th {
+  height: 36px;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-weight: 600;
+}
+
+.settings tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.settings td {
+  color: var(--text-secondary);
+}
+
+.settings td.model {
+  text-transform: capitalize;
+}
+
+.areas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.areas li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  min-height: 48px;
+  padding: 0 var(--space-4) 0 var(--space-16);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+}
+
+.settings .command-line input {
+  flex: 1;
+  min-width: 0;
+}
+

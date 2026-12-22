@@ -10,6 +10,7 @@ import {
 } from './api';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
+import { Switch } from './Switch';
 
 const sizes: { value: Size; label: string; hint: string }[] = [
   { value: 'small', label: 'Small', hint: 'Sonnet does everything.' },
@@ -52,33 +53,6 @@ const empty: Draft = {
   rounds: null,
   finish: null,
 };
-
-interface SwitchProps {
-  name: string;
-  hint: string;
-  on: boolean;
-  locked?: boolean;
-  onChange: (on: boolean) => void;
-}
-
-function Switch({ name, hint, on, locked, onChange }: SwitchProps) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      className="switch-row"
-      disabled={locked}
-      onClick={() => onChange(!on)}
-    >
-      <span>
-        <span className="switch-name">{name}</span>
-        <span className="hint">{hint}</span>
-      </span>
-      <span className="switch" />
-    </button>
-  );
-}
 
 interface Props {
   open: boolean;

@@ -9,9 +9,9 @@ use bigpace_engine::overview::Overview;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri::{AppHandle, Manager, Wry};
 
-use crate::{ask_to_quit, notify, read_overview, show};
+use crate::{ask_to_quit, new_task, notify, read_overview, show};
 
 /// How often the tasks are looked at.
 const EVERY: Duration = Duration::from_secs(2);
@@ -96,10 +96,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "quit" => ask_to_quit(app),
-            "new" => {
-                show(app);
-                let _ = app.emit("new-task", ());
-            }
+            "new" => new_task(app),
             _ => show(app),
         })
         .on_tray_icon_event(|tray, event| {

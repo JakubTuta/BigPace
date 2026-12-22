@@ -9,6 +9,7 @@ import { Icon } from './Icon';
 import { Menu, type Page } from './Menu';
 import { NewTask } from './NewTask';
 import { Projects } from './Projects';
+import { Settings } from './Settings';
 import { TaskList } from './TaskList';
 import { TaskPanel } from './TaskPanel';
 
@@ -221,14 +222,7 @@ export function App() {
           onToast={toast.show}
           onChanged={refresh}
         />
-        {page === 'settings' && (
-          <div className="body">
-            <main className="panel">
-              <h1>Settings</h1>
-              <p className="panel-note">This page is still being built.</p>
-            </main>
-          </div>
-        )}
+        <Settings shown={page === 'settings'} />
       </div>
       <NewTask
         open={adding}
