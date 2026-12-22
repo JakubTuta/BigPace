@@ -32,6 +32,8 @@ pub trait Sandbox {
     fn create(&self, task: &str, repo: &Path, start: &str, branch: &str) -> Result<()>;
     /// Git on the task. Fails if git fails.
     fn git(&self, task: &str, args: &[&str]) -> Result<String>;
+    /// Downloads the toolchains the project asks for; later commands find them.
+    fn tools(&self, task: &str, tools: &[String]) -> Result<CommandResult>;
     /// A project command: setup or a check. A failing command is a result, not an error.
     fn run(&self, task: &str, profile: Profile, command: &str) -> Result<CommandResult>;
     /// Patterns that are never committed.
@@ -119,6 +121,19 @@ impl Sandbox for WslSandbox {
         Ok(String::from_utf8_lossy(&self.git_bytes(task, args)?).into_owned())
     }
 
+    fn tools(&self, task: &str, tools: &[String]) -> Result<CommandResult> {
+        let mut process = wsl("devagent-task");
+        process.args(["tools", task]).args(tools);
+        let (finished, output) = capture(process, b"", COMMAND_LIMIT, &self.cancel)?;
+        if finished.stderr.contains("devagent-task:") {
+            bail!("could not get the tools: {}", finished.stderr.trim());
+        }
+        Ok(CommandResult {
+            ok: finished.ok(),
+            output: String::from_utf8_lossy(&output).into_owned(),
+        })
+    }
+
     fn run(&self, task: &str, profile: Profile, command: &str) -> Result<CommandResult> {
         let profile = match profile {
             Profile::Checks => "checks",
@@ -204,5 +219,32 @@ mod tests {
             .map(|part| String::from_utf8_lossy(part).into_owned())
             .collect();
         assert_eq!(&got[..hostile.len()], &hostile);
+    }
+
+    /// Downloads a real Node the first time, so it needs the network too.
+    #[test]
+    #[ignore = "needs the devagent WSL distribution"]
+    fn a_fetched_toolchain_is_what_project_commands_find() {
+        let folder = tempfile::tempdir().unwrap();
+        let repo = folder.path();
+        host_git(repo, &["init", "-q", "-b", "main"]).unwrap();
+        let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "start"];
+        host_git(repo, &[&who[..], &commit[..]].concat()).unwrap();
+        let sandbox = WslSandbox {
+            temp: repo.to_path_buf(),
+            cancel: Cancel::default(),
+        };
+
+        let task = "test-toolchain";
+        sandbox.create(task, repo, "main", "work").unwrap();
+        let fetched = sandbox.tools(task, &["node@20".into()]).unwrap();
+        let ran = sandbox
+            .run(task, Profile::Checks, "node --version")
+            .unwrap();
+        sandbox.remove(task).unwrap();
+
+        assert!(fetched.ok, "{}", fetched.output);
+        assert!(ran.output.starts_with("v20."), "{}", ran.output);
     }
 }

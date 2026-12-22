@@ -39,6 +39,7 @@ fn git(folder: &Path, args: &[&str]) -> Result<String> {
 
 struct LocalSandbox {
     root: PathBuf,
+    tools: RefCell<Vec<String>>,
     removed: RefCell<Vec<String>>,
 }
 
@@ -55,6 +56,14 @@ impl Sandbox for LocalSandbox {
 
     fn git(&self, task: &str, args: &[&str]) -> Result<String> {
         git(&self.root.join(task), args)
+    }
+
+    fn tools(&self, _task: &str, tools: &[String]) -> Result<CommandResult> {
+        self.tools.borrow_mut().extend_from_slice(tools);
+        Ok(CommandResult {
+            ok: true,
+            output: String::new(),
+        })
     }
 
     fn run(&self, task: &str, _profile: Profile, command: &str) -> Result<CommandResult> {
@@ -334,6 +343,7 @@ impl Fixture {
             store,
             sandbox: LocalSandbox {
                 root,
+                tools: RefCell::default(),
                 removed: RefCell::default(),
             },
             agent,
@@ -459,6 +469,21 @@ fn a_task_goes_from_plan_to_a_branch_in_the_users_repository() {
     assert_eq!(files, "feature.txt\ntests/expected.txt\n", "no test output");
     // the user's checkout is left alone
     assert_eq!(fixture.project(&["branch", "--show-current"]), "main\n");
+}
+
+#[test]
+fn the_tools_the_base_commit_asks_for_are_fetched() {
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let repo = fixture.folder.path().join("project");
+    fs::write(repo.join(".nvmrc"), "20\n").unwrap();
+    fixture.project(&["add", "-A"]);
+    let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    fixture.project(&[&who[..], &["commit", "-qm", "pin node"]].concat());
+    assert_eq!(fixture.run().state, State::Done);
+    assert_eq!(*fixture.sandbox.tools.borrow(), ["node@20"]);
 }
 
 #[test]

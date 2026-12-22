@@ -20,11 +20,12 @@ use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{Plan, Project, Review, Size, Task};
+use crate::tools;
 use crate::worker::now;
 
 /// Never committed, whatever the project's .gitignore says.
 const ALWAYS_EXCLUDED: &str = "node_modules/\ntarget/\n.venv/\n__pycache__/\n*.pyc\n\
-                               .pytest_cache/\n";
+                               .pytest_cache/\n.yarn/cache/\n.pnpm-store/\n";
 
 /// Automatic continues in a row, after usage limits, before a person is asked.
 const MAX_RESUMES: u32 = 3;
@@ -239,6 +240,19 @@ impl Engine<'_> {
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
 
+        // Versions are read from the base commit: what a task writes later can't choose tools.
+        let base = task.base_commit.clone().context("the task has no base")?;
+        let wanted = tools::wanted(&|file| repo.show(&base, file));
+        if !wanted.is_empty() {
+            self.note(task, &format!("getting {}", wanted.join(" ")))?;
+            let result = self.sandbox.tools(&key, &wanted)?;
+            if !result.ok {
+                return Ok(Event::Stuck(Need::SetupFailed {
+                    output: result.output,
+                }));
+            }
+        }
+
         if let Some(setup) = &project.checks.setup {
             let result = self.sandbox.run(&key, Profile::Setup, setup)?;
             if !result.ok {
@@ -395,8 +409,8 @@ impl Engine<'_> {
         if let Some(setup) = &project.checks.setup
             && changes.iter().any(|c| protect::is_manifest(&c.path))
         {
-            // `npm ci` refuses a manifest the lock file doesn't match yet
-            let setup = setup.replace("npm ci", "npm install");
+            // a locked install refuses a manifest the lock file doesn't match yet
+            let setup = unlocked(setup);
             let result = self.sandbox.run(&key, Profile::Setup, &setup)?;
             if !result.ok {
                 task.feedback = Some(format!("Setup failed:\n{}", result.output));
@@ -474,6 +488,14 @@ fn author(project: &Project) -> (&str, &str) {
 fn parse<T: DeserializeOwned>(role: Role, value: Value) -> Result<T> {
     serde_json::from_value(value)
         .with_context(|| format!("the {}'s answer has the wrong shape", role.name()))
+}
+
+/// The setup command without what stops it updating the lock file.
+fn unlocked(setup: &str) -> String {
+    setup
+        .replace("npm ci", "npm install")
+        .replace(" --frozen-lockfile", "")
+        .replace(" --immutable", "")
 }
 
 /// The line for git's exclude list that matches exactly this path.

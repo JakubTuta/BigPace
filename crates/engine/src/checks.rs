@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::sandbox::{Profile, Sandbox};
 use crate::task::{Check, Checks};
+use crate::tools::{self, Manager};
 
 /// Output kept from a failing check. The end is where the errors usually are.
 const KEPT: usize = 4000;
@@ -32,19 +33,30 @@ pub fn detect(repo: &Path) -> Checks {
         let has_dependencies = ["dependencies", "devDependencies"]
             .iter()
             .any(|key| package[key].as_object().is_some_and(|d| !d.is_empty()));
-        if has_dependencies {
-            checks.setup = Some(if exists("package-lock.json") {
-                "npm ci".into()
-            } else {
-                "npm install".into()
-            });
+        let manager = tools::manager(&read, &package);
+        let (name, install) = match &manager {
+            Manager::Npm if exists("package-lock.json") => ("npm", "npm ci"),
+            Manager::Npm => ("npm", "npm install"),
+            Manager::Pnpm(_) if exists("pnpm-lock.yaml") => {
+                ("pnpm", "pnpm install --frozen-lockfile")
+            }
+            Manager::Pnpm(_) => ("pnpm", "pnpm install"),
+            Manager::Yarn(_) if !exists("yarn.lock") => ("yarn", "yarn install"),
+            _ if manager.is_classic_yarn() => ("yarn", "yarn install --frozen-lockfile"),
+            Manager::Yarn(_) => ("yarn", "yarn install --immutable"),
+        };
+        // the root of a workspace may have no dependencies of its own
+        let workspace = !package["workspaces"].is_null() || exists("pnpm-workspace.yaml");
+        if has_dependencies || workspace {
+            checks.setup = Some(install.into());
         }
         if script("test").is_some() {
-            checks.test = "npm test".into();
+            checks.test = format!("{name} test");
         }
-        for name in ["lint", "typecheck", "build"] {
-            if script(name).is_some() {
-                checks.others.push(other(name, &format!("npm run {name}")));
+        for script_name in ["lint", "typecheck", "build"] {
+            if script(script_name).is_some() {
+                let command = format!("{name} run {script_name}");
+                checks.others.push(other(script_name, &command));
             }
         }
     } else if exists("Cargo.toml") {
@@ -54,14 +66,18 @@ pub fn detect(repo: &Path) -> Checks {
             .others
             .push(other("clippy", "cargo clippy --offline -- -D warnings"));
     } else if exists("pyproject.toml") || exists("requirements.txt") {
-        let install = if exists("requirements.txt") {
-            "-r requirements.txt"
+        checks.setup = Some(if exists("uv.lock") {
+            "uv sync && uv pip install -q pytest".into()
+        } else if exists("poetry.lock") {
+            "poetry install && .venv/bin/pip install -q pytest".into()
         } else {
-            "-e ."
-        };
-        checks.setup = Some(format!(
-            "python3 -m venv .venv && .venv/bin/pip install -q {install} pytest"
-        ));
+            let install = if exists("requirements.txt") {
+                "-r requirements.txt"
+            } else {
+                "-e ."
+            };
+            format!("python3 -m venv .venv && .venv/bin/pip install -q {install} pytest")
+        });
         checks.test = ".venv/bin/python -m pytest -q".into();
     }
     checks
@@ -129,6 +145,30 @@ mod tests {
         assert_eq!(checks.test, "npm test");
         assert_eq!(checks.setup.as_deref(), Some("npm install"));
         assert_eq!(checks.others[0].command, "npm run lint");
+    }
+
+    #[test]
+    fn the_projects_own_package_manager_is_used() {
+        let package = r#"{"scripts":{"test":"t","lint":"l"},"devDependencies":{"a":"1"}}"#;
+        let checks = detect_from(&[
+            ("package.json", package),
+            ("pnpm-lock.yaml", "lockfileVersion: '9.0'"),
+        ]);
+        assert_eq!(
+            checks.setup.as_deref(),
+            Some("pnpm install --frozen-lockfile")
+        );
+        assert_eq!(
+            (checks.test.as_str(), checks.others[0].command.as_str()),
+            ("pnpm test", "pnpm run lint")
+        );
+        let checks = detect_from(&[("package.json", package), ("yarn.lock", "__metadata:")]);
+        assert_eq!(checks.setup.as_deref(), Some("yarn install --immutable"));
+        let checks = detect_from(&[("pyproject.toml", ""), ("uv.lock", "")]);
+        assert_eq!(
+            checks.setup.as_deref(),
+            Some("uv sync && uv pip install -q pytest")
+        );
     }
 
     #[test]

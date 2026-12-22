@@ -18,6 +18,7 @@ use devagent_engine::sandbox::{Sandbox, WslSandbox};
 use devagent_engine::state::{Need, State};
 use devagent_engine::store::{self, Request, Store};
 use devagent_engine::task::{Check, Finish, Project, Size, Task};
+use devagent_engine::tools;
 use devagent_engine::worker::Worker;
 
 /// Tasks worked on at once. Each one uses the same plan limits.
@@ -497,6 +498,10 @@ fn print_project(project: &Project) {
         println!("  setup: {setup}");
     }
     println!("  test:  {}", project.checks.test);
+    let tools = tools::wanted(&|file| std::fs::read_to_string(project.repo.join(file)).ok());
+    if !tools.is_empty() {
+        println!("  tools: {}", tools.join(" "));
+    }
     for check in &project.checks.others {
         println!("  {}: {}", check.name, check.command);
     }

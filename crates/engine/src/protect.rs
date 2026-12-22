@@ -57,7 +57,15 @@ pub fn is_manifest(path: &str) -> bool {
     let name = name_of(path);
     matches!(
         name,
-        "package.json" | "package-lock.json" | "pyproject.toml" | "Cargo.toml" | "Cargo.lock"
+        "package.json"
+            | "package-lock.json"
+            | "pnpm-lock.yaml"
+            | "yarn.lock"
+            | "pyproject.toml"
+            | "uv.lock"
+            | "poetry.lock"
+            | "Cargo.toml"
+            | "Cargo.lock"
     ) || (name.starts_with("requirements") && name.ends_with(".txt"))
 }
 

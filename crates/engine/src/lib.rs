@@ -16,4 +16,5 @@ pub mod sandbox;
 pub mod state;
 pub mod store;
 pub mod task;
+pub mod tools;
 pub mod worker;
