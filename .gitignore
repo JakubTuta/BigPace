@@ -1,0 +1,13 @@
+# build output
+target/
+node_modules/
+dist/
+# secrets and local data
+.env
+.env.*
+*.db
+*.log
+.claude/settings.local.json
+# local only, not published: UI design handoff and the first project description
+/dev-agent-design/
+/dev-agent-app.md

@@ -1,0 +1,26 @@
+# Dev Agent
+
+A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
+
+**Status:** Milestone 0 (foundations and spike) done. Next: Milestone 1, the WSL2 sandbox. No application code yet.
+
+## Read first
+- `docs/architecture.md`: the decisions. It wins over the design spec where they differ.
+- `docs/spike-results.md`: how headless Claude Code behaves. Check it before touching how agents are launched.
+- `dev-agent-design/README.md`: UI reference, needed from Milestone 5. Local only (git-ignored), so a fresh clone or worktree won't have it. Don't edit that folder.
+
+## Rules that don't change without the user agreeing
+- Code decides task state and the next step. Models only do the work inside a step.
+- Agents and checks run only inside the sandbox.
+- Agents never push or open PRs; the app does. Nothing merges to `main` unless the user chose that option.
+- Agents run only on the user's claude.ai plan. Never pass an API key to an agent, never switch billing.
+- Don't loosen the agent launch flags in `docs/architecture.md`.
+- No secrets and nothing about company code in this repository.
+
+## How we work
+- The user is the only author on git and GitHub. No `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PRs, issues or comments.
+- Small commits. Once there is code: `cargo fmt`, `cargo clippy` and tests pass before each commit.
+- Test engine logic with `FakeAgent`, not real Claude runs; real runs use the user's limit.
+- Record each important choice in `docs/decisions/` (short: context, choice, why, consequences).
+- The user is learning best practices: explain the why, and ask when a decision is theirs.
+- UI wording: "Needs you", "Done when", "When it's done".

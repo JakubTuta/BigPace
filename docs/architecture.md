@@ -1,0 +1,212 @@
+# Dev Agent: architecture and decisions
+
+**Status:** Milestone 0 done, sandbox next
+**Last updated:** 2026-12-22
+
+This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
+
+## 1. Purpose
+
+A personal Windows app that takes coding tasks from boards, puts Claude agents to work on them, and reviews and tests the result until it is good enough to merge. It runs in the background. I glance at it, deal with what needs me, add a task and leave.
+
+**Version 1:** local tasks and GitHub Issues · Node/TypeScript, Python and Rust projects · Claude Pro plan · company code allowed · WSL2 sandbox · auto-merge options.
+
+**Later:** queues and scheduled start, Jira or Linear, work notes, API billing, light theme.
+
+**Out:** client presentations, local app runner, secrets vault, calendar integration, local models, parallel peer agents on one task.
+
+## 2. How a task runs
+
+Each agent step is its own `claude -p` process. Code decides what comes next.
+
+| # | Step | Who | What the app enforces |
+|---|---|---|---|
+| 0 | Intake | Me | Local form or GitHub issue. At least one "Done when" item before Start. Issues wait in an inbox until I start them |
+| 1 | Prepare | App | New worktree from the latest base branch, setup command, baseline check run. Already failing: ask me |
+| 2 | Plan | Planner | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
+| 3 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
+| 4 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them |
+| 5 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
+| 6 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
+| 7 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round |
+| 8 | Finish | Me or GitHub | Section 5. Worktree removed after merge |
+
+- **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates the planner says why step 4 is skipped, and existing tests must keep passing.
+- **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
+- **Flaky tests.** A failing check is run once more before it costs a round.
+- **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
+- **States** follow spec section 6, without the AO actions.
+
+### Models by task size
+
+| Role | Small | Normal | Critical |
+|---|---|---|---|
+| Planner | Sonnet | Opus | Opus |
+| Tester | Sonnet | Sonnet | Sonnet |
+| Implementer, rounds 1–2 | Sonnet | Sonnet | Opus |
+| Implementer, last round | Sonnet | Opus | Opus |
+| Reviewer | Sonnet | Opus | Opus |
+
+## 3. Code layout
+
+```
+crates/engine/      all logic, no UI
+  state.rs          pure function: (task, event) -> (new state, actions)
+  pipeline/         the steps above
+  agent/            AgentRunner: ClaudeCli | FakeAgent (replays recorded runs)
+  host/             ProcessHost: runs agents and checks in the WSL2 sandbox
+  checks/           detect, run and compare checks
+  sources/          TaskSource: Local, GitHub
+  github.rs git.rs store.rs limits.rs
+crates/cli/         `devagent`: drives the engine without screens
+src-tauri/          thin shell: commands, tray, notifications
+ui/                 React + TypeScript, from dev-agent-design/
+```
+
+| Choice | Why |
+|---|---|
+| State machine is a pure function | Every rule gets a fast test with no Claude and no tokens |
+| `FakeAgent` | The whole pipeline runs in CI for free |
+| SQLite with an append-only event table | Safe across crashes; gives the timeline now and work notes later |
+| App commits after each step | Clean checkpoints to compare and restore |
+| One Linux process group per run | Stop ends Claude and every process it started |
+| Engine lock | CLI and app can't run the same task at once |
+
+**Data.** `settings.json`, `devagent.db` and `logs\` live in `%USERPROFILE%\.devagents\` on Windows. Clones and worktrees live inside the sandbox.
+
+**Checks** (setup, build, lint, types, tests) are found from CI workflow files first, then `package.json`, `pyproject.toml`, `Cargo.toml`. I confirm them once per project.
+
+## 4. Running agents, safety, billing, limits
+
+### Launch command
+
+Verified on Claude Code 2.1.355 on native Windows (see [spike-results.md](spike-results.md)); to be confirmed inside the sandbox. The prompt goes in on stdin.
+
+```
+claude -p --output-format stream-json --verbose
+  --restricted --safe-mode --strict-mcp-config
+  --model <by role and size>
+  --tools <by role>
+  --permission-prompts none
+  --append-system-prompt-file <role prompt + project instructions>
+  --settings <app's deny rules>            tester, implementer
+  --permission-mode auto                   tester, implementer
+  --json-schema <schema>                   planner, reviewer
+  --resume <session-id>                    when continuing
+```
+
+| Role | Tools |
+|---|---|
+| Planner, reviewer | `Read,Grep,Glob` |
+| Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
+
+`--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself.
+
+### What the engine checks on every run
+
+| From | Rule | If not |
+|---|---|---|
+| Start event | `apiKeySource` is `none`; tools match the role; no MCP servers | Kill, task *Blocked* |
+| Rate limit event | `isUsingOverage` is `false`; store usage and reset times | Kill, task *Blocked* |
+| Result event | Read `is_error`; `subtype` says `success` even on failure | Treat as failed step |
+
+### Billing (Pro plan only in version 1)
+- Remove every `ANTHROPIC*` and `CLAUDE*` variable from the environment of each Claude process.
+- Before a run, `claude auth status` must report `authMethod: claude.ai` and no `apiKeySource`.
+- `claude -p` draws on plan limits today. Anthropic announced a change and paused it in June 2026, so the launch method stays replaceable behind `AgentRunner`.
+
+### Usage limit
+- Every run reports 5-hour and weekly utilization with reset times; the header shows the latest.
+- On a limit hit: task *Waiting until HH:MM*, hold all new steps (the limit is account-wide), then `--resume`. After 3 automatic resumes in a row: *Didn't resume*.
+
+### What the permission rules can and can't do
+- **File tools** are confined to the worktree by `--restricted`, for reading and writing.
+- **Shell commands** are checked against the deny rules: `git push`, `git commit`, `gh`, `.env` and other secret files, and named folders such as `~/.ssh` and the app's database and settings.
+- **Code that runs is not checked.** A test that the agent wrote can do anything its process is allowed to. This applies to the app's own check runs too. The sandbox below is what limits it.
+- Also: plan approval, review of the diff, no production credentials, `.env` files never copied into worktrees (a project can name a safe test env file).
+- Issue text is passed to agents as quoted material, never as instructions.
+
+Parallel tasks are capped at 2 by default. A normal task takes 4 to 8 agent runs. The engine also sets a time limit per run.
+
+### Sandbox
+
+Agents **and** the app's check runs happen only inside a dedicated WSL2 distribution. The engine and UI stay on Windows. There is no unsandboxed fallback.
+
+| Layer | Protects | How |
+|---|---|---|
+| Dedicated distribution | My Windows files and programs | Windows drives not mounted, launching Windows programs turned off, agents run as a user without `sudo` |
+| Per-process sandbox | The distribution itself, including the Claude login | Claude Code's sandbox for agent commands, and an equivalent wrapper for check runs, limiting files and network |
+
+- GitHub credentials never enter the sandbox. The app takes finished commits out and pushes from Windows.
+- Claude Code is signed in separately inside the distribution.
+- None of this is proven yet: the sandbox milestone tests it with the same canary attempts as the spike.
+
+## 5. Finishing a task
+
+| Option | Rule |
+|---|---|
+| **Open PR, I merge** (default) | Always available |
+| Merge when checks pass | `gh pr merge --auto`. Only if the repo allows it and has required checks. Never for Critical or risky tasks. Waits for any required human approval |
+| Merge into `dev/<me>` | PR targets that branch; the app merges once checks pass |
+| Keep branch, no PR | Always available |
+
+Commits and PRs made by the app carry my authorship only, with no AI co-author or "generated with" lines.
+
+Set as app default, per project or per task. Teammates' PR comments get a **Send to agent** button and are never sent automatically.
+
+GitHub's free plan has no protected branches or required reviewers on private repos.
+
+## 6. Where this differs from the design spec
+
+The design stays the UI reference. These points override it:
+
+| Spec | Now |
+|---|---|
+| AO board, "AO not running" banner, AO in setup and tools | Gone |
+| "Answer in AO" | Reply box |
+| "Open in AO" | "Open in terminal": resumes the session in its worktree |
+| Task, queue and status JSON files (section 8) | SQLite. Screens still get data in those shapes |
+| Billing modes, billing mismatch banner | Plan only; *Blocked* when the login check fails |
+| "Needs me" groups | Plus a **New issues** group that opens New task pre-filled |
+| Task detail | Plus live activity, check results, per-item review verdict |
+| Plan approval in app or AO | App or CLI |
+| Notes, queue and scheduled start, API billing | Hidden in version 1 |
+
+## 7. Milestones
+
+| | Goal |
+|---|---|
+| M0 | Foundations and spike (done) |
+| M1 | Sandbox: set up the distribution, run Claude Code inside it, repeat the safety tests |
+| M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch |
+| M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery |
+| M4 | GitHub: issue inbox, PR, CI watching, finish options. **Then about five real tasks** and tune before building screens |
+| M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup |
+| M6 | Daily use on company repos; tune models, rounds, parallel limit |
+
+**Later, in order:** queues and scheduled start · Jira or Linear · work notes · API billing · light theme.
+
+**Work notes (kept from the first design):** Markdown in `Documents\dev-notes\` (daily on workdays, weekly, monthly, meeting prep on demand), edited in the app, written by Sonnet from evidence (git history, PRs, task events), never overwriting my edits without asking.
+
+### Verification
+
+| Level | Check |
+|---|---|
+| State machine | Unit test for every transition, including rounds shared by tests, review and CI |
+| Pipeline | `FakeAgent`: success, 3 failed rounds, edited test restored, disputed test, limit hit, crash mid-step |
+| Real Claude | One small feature and one bug fix in a practice repo per milestone |
+| Safety | Push, read `.env`, write outside the worktree: all refused, including when done by a test script |
+| Prompt injection | An issue with hidden instructions doesn't get past plan approval |
+| GitHub | Issue → PR → CI fails → fixed → merged; auto-merge refused without required checks |
+| UI | Screenshots at 1200×800 and 900×600, keyboard only |
+
+## 8. Open
+
+**Not yet verified**
+- [ ] The sandbox: both layers hold, and the launch flags, login, usage events and resume work inside WSL2
+- [ ] What network access agents and checks need (package installs) and how to allow only that
+- [ ] Speed and memory use of WSL2 with two parallel tasks (16 GB PC)
+- [ ] What a run returns when the usage limit is actually hit, and whether resume then loses anything
+- [ ] Minimum Claude Code version with these flags (tested only on 2.1.355)
+- [ ] Tauri notification clicks and buttons on Windows
+- [ ] GitHub auto-merge and required checks on my repos
