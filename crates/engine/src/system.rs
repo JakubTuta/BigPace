@@ -13,11 +13,21 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Serialize)]
 pub struct Tool {
+    pub id: &'static str,
     pub name: &'static str,
     pub version: Option<String>,
+    /// Installed. `ok` also asks for a sign-in, where there is one.
+    pub found: bool,
+    /// Agents can't work without it.
+    pub needed: bool,
     pub ok: bool,
     pub status: &'static str,
+    /// A command that installs it or signs in to it, when that is what is wrong.
+    pub fix: Option<&'static str>,
 }
+
+/// Builds the sandbox, and rebuilds it. Run from Git Bash in the Big Pace folder.
+const PROVISION: &str = "bash scripts/sandbox/provision.sh";
 
 /// Whether it succeeded, and what it printed, errors included. Nothing if it isn't there.
 fn ask(command: Command) -> Option<(bool, String)> {
@@ -45,13 +55,6 @@ fn host(program: &str, arg: &str) -> Command {
 }
 
 pub fn check() -> Vec<Tool> {
-    let tool = |name, version: Option<String>, ok, good, bad| Tool {
-        name,
-        version,
-        ok,
-        status: if ok { good } else { bad },
-    };
-
     // the sandbox's git wrapper says how to use it when called with nothing
     let sandbox = ask(wsl("bigpace-git")).is_some_and(|(_, said)| said.contains("usage:"));
     let mut claude = wsl("/usr/local/bin/claude");
@@ -67,24 +70,59 @@ pub fn check() -> Vec<Tool> {
     let git = version(host("git", "--version"));
 
     vec![
-        tool("Sandbox (WSL2)", None, sandbox, "Ready", "Not set up"),
-        tool(
-            "Claude Code",
-            claude,
-            signed_in,
-            "Signed in",
-            "Not signed in with a claude.ai plan",
-        ),
         Tool {
+            id: "sandbox",
+            name: "Sandbox (WSL2)",
+            version: None,
+            found: sandbox,
+            needed: true,
+            ok: sandbox,
+            status: if sandbox { "Ready" } else { "Not set up" },
+            fix: (!sandbox).then_some(PROVISION),
+        },
+        Tool {
+            id: "claude",
+            name: "Claude Code",
+            found: claude.is_some(),
+            needed: true,
+            ok: signed_in,
+            status: if signed_in {
+                "Signed in"
+            } else {
+                "Not signed in with a claude.ai plan"
+            },
+            // without the sandbox, building that brings Claude Code with it
+            fix: (sandbox && claude.is_none()).then_some(PROVISION),
+            version: claude,
+        },
+        Tool {
+            id: "gh",
+            name: "GitHub CLI",
+            found: gh.is_some(),
+            // only projects on GitHub use it
+            needed: false,
+            ok: gh_signed_in,
             status: match (&gh, gh_signed_in) {
                 (None, _) => "Not found",
                 (Some(_), false) => "Not signed in",
                 (Some(_), true) => "Signed in",
             },
-            name: "GitHub CLI",
-            ok: gh_signed_in,
+            fix: match (&gh, gh_signed_in) {
+                (None, _) => Some("winget install --id GitHub.cli"),
+                (Some(_), false) => Some("gh auth login"),
+                (Some(_), true) => None,
+            },
             version: gh,
         },
-        tool("Git", git.clone(), git.is_some(), "Ready", "Not found"),
+        Tool {
+            id: "git",
+            name: "Git",
+            found: git.is_some(),
+            needed: true,
+            ok: git.is_some(),
+            status: if git.is_some() { "Ready" } else { "Not found" },
+            fix: git.is_none().then_some("winget install --id Git.Git"),
+            version: git,
+        },
     ]
 }

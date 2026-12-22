@@ -317,6 +317,27 @@ impl Store {
         Ok(())
     }
 
+    /// First-run setup is shown until it is finished. Somebody with a project is past it.
+    pub fn setup_needed(&self) -> Result<bool> {
+        let finished: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'set_up'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(finished.is_none() && self.projects()?.is_empty())
+    }
+
+    pub fn finish_setup(&self) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('set_up', 'yes')",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Until when no agent should be started, in Unix seconds. The limit is account-wide.
     pub fn limit_until(&self) -> Result<u64> {
         let value: Option<String> = self
@@ -461,7 +482,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::Size;
+    use crate::task::{Checks, Size};
 
     #[test]
     fn a_removed_tasks_id_is_not_used_again() {
@@ -470,5 +491,31 @@ mod tests {
         assert_eq!(store.add_task(task).unwrap().id, 1);
         store.delete_task(1).unwrap();
         assert_eq!(store.add_task(task).unwrap().id, 2);
+    }
+
+    #[test]
+    fn setup_is_for_a_new_install_only() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        assert!(store.setup_needed().unwrap());
+        store.finish_setup().unwrap();
+        assert!(!store.setup_needed().unwrap());
+
+        // added from the command line, before the app was ever opened
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let project = Project {
+            name: "p".into(),
+            repo: "p".into(),
+            base: "main".into(),
+            checks: Checks::default(),
+            author_name: "a".into(),
+            author_email: "a@b".into(),
+            github: None,
+            finish: None,
+            plan_first: None,
+            max_rounds: None,
+            dev_branch: None,
+        };
+        store.save_project(&project).unwrap();
+        assert!(!store.setup_needed().unwrap());
     }
 }
