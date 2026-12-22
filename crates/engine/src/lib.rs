@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod agent;
 pub mod checks;
+pub mod ci;
 pub mod claude;
 pub mod commands;
 pub mod comments;

@@ -1,11 +1,13 @@
 //! Finding a project's check commands and running them.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use anyhow::Result;
 use serde_json::Value;
 
+use crate::ci;
 use crate::sandbox::{Profile, Sandbox};
 use crate::task::{Check, Checks};
 use crate::tools::{self, Manager};
@@ -13,20 +15,62 @@ use crate::tools::{self, Manager};
 /// Output kept from a failing check. The end is where the errors usually are.
 const KEPT: usize = 4000;
 
-/// The file `detect` goes by.
-pub fn source(repo: &Path) -> Option<&'static str> {
-    [
+/// Which file each command was found in, by name: "setup", "test", "lint" and so on.
+pub type Sources = BTreeMap<String, String>;
+
+/// A suggestion from the project's files, which the user confirms when adding the project.
+/// What the project's CI runs wins over what its manifest suggests.
+pub fn detect(repo: &Path) -> (Checks, Sources) {
+    let mut checks = from_manifest(repo);
+    let mut sources = Sources::new();
+    let manifest = [
         "package.json",
         "Cargo.toml",
         "pyproject.toml",
         "requirements.txt",
     ]
     .into_iter()
-    .find(|file| repo.join(file).exists())
+    .find(|file| repo.join(file).exists());
+    if let Some(file) = manifest {
+        let named = checks.others.iter().map(|check| check.name.as_str());
+        let setup = checks.setup.as_ref().map(|_| "setup");
+        let test = (!checks.test.is_empty()).then_some("test");
+        for name in setup.into_iter().chain(test).chain(named) {
+            sources.insert(name.into(), file.into());
+        }
+    }
+
+    for found in ci::commands(repo) {
+        sources.insert(found.name.into(), found.file);
+        let command = found.command;
+        match found.name {
+            "setup" => checks.setup = Some(command),
+            "test" => checks.test = command,
+            name => match checks.others.iter_mut().find(|check| check.name == name) {
+                Some(check) => check.command = command,
+                None => checks.others.push(Check {
+                    name: name.into(),
+                    command,
+                }),
+            },
+        }
+    }
+
+    // checks have no network: crates have to be fetched by the setup, also in a mixed project
+    let uses_cargo = std::iter::once(&checks.test)
+        .chain(checks.others.iter().map(|check| &check.command))
+        .any(|command| command.starts_with("cargo "));
+    if uses_cargo && repo.join("Cargo.toml").exists() {
+        checks.setup = Some(match checks.setup.take() {
+            None => "cargo fetch".into(),
+            Some(setup) if setup.contains("cargo fetch") => setup,
+            Some(setup) => format!("{setup} && cargo fetch"),
+        });
+    }
+    (checks, sources)
 }
 
-/// A suggestion from the project's files. The user confirms it when adding the project.
-pub fn detect(repo: &Path) -> Checks {
+fn from_manifest(repo: &Path) -> Checks {
     let read = |name: &str| fs::read_to_string(repo.join(name)).ok();
     let exists = |name: &str| repo.join(name).exists();
     let mut checks = Checks::default();
@@ -156,7 +200,7 @@ mod tests {
         for (name, content) in files {
             fs::write(folder.path().join(name), content).unwrap();
         }
-        detect(folder.path())
+        detect(folder.path()).0
     }
 
     #[test]
@@ -212,6 +256,24 @@ mod tests {
         );
         let python = detect_from(&[("requirements.txt", "")]);
         assert!(python.setup.unwrap().contains("-r requirements.txt"));
+    }
+
+    #[test]
+    fn what_ci_runs_wins_and_says_where_it_was_found() {
+        let folder = tempfile::tempdir().unwrap();
+        let repo = folder.path();
+        fs::write(repo.join("Cargo.toml"), "").unwrap();
+        let workflows = repo.join(".github/workflows");
+        fs::create_dir_all(&workflows).unwrap();
+        let ci = "on: push\njobs:\n  a:\n    steps:\n      - run: npm ci\n      - run: cargo test --locked\n      - run: cargo fmt --check\n";
+        fs::write(workflows.join("ci.yml"), ci).unwrap();
+        let (checks, sources) = detect(repo);
+        assert_eq!(checks.test, "cargo test --locked --offline");
+        assert_eq!(checks.setup.as_deref(), Some("npm ci && cargo fetch"));
+        let names: Vec<&str> = checks.others.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["clippy", "format"]);
+        assert_eq!(sources["test"], ".github/workflows/ci.yml");
+        assert_eq!(sources["clippy"], "Cargo.toml");
     }
 
     #[test]

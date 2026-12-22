@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::checks;
+use crate::checks::{self, Sources};
 use crate::envfile;
 use crate::git::Repo;
 use crate::github;
@@ -57,8 +57,8 @@ pub struct Found {
     pub branches: Vec<String>,
     pub github: Option<String>,
     pub checks: Checks,
-    /// The file the commands were found in.
-    pub source: Option<&'static str>,
+    /// The file each command was found in.
+    pub sources: Sources,
 }
 
 pub fn inspect(folder: &Path) -> Result<Found> {
@@ -72,6 +72,7 @@ pub fn inspect(folder: &Path) -> Result<Found> {
     .collect();
     ensure!(!branches.is_empty(), "the repository has no commits yet");
     let current = git(&repo, &["branch", "--show-current"])?;
+    let (checks, sources) = checks::detect(&repo);
     Ok(Found {
         name: repo
             .file_name()
@@ -84,8 +85,8 @@ pub fn inspect(folder: &Path) -> Result<Found> {
         },
         branches,
         github: github_of(&repo),
-        checks: checks::detect(&repo),
-        source: checks::source(&repo),
+        checks,
+        sources,
         repo,
     })
 }
@@ -205,7 +206,7 @@ pub struct ProjectView {
     pub checks: Checks,
     /// What the folder's files suggest now, and the file that says so.
     pub detected: Checks,
-    pub source: Option<&'static str>,
+    pub sources: Sources,
     pub finishes: Vec<FinishOption>,
     /// The project's own choices.
     pub overrides: Overrides,
@@ -228,9 +229,10 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 max_rounds: None,
                 ..project.clone()
             };
+            let (detected, sources) = checks::detect(&project.repo);
             ProjectView {
-                detected: checks::detect(&project.repo),
-                source: checks::source(&project.repo),
+                detected,
+                sources,
                 finishes: newtask::choices(&project),
                 missing: !project.repo.is_dir(),
                 app: settings::defaults(&following, &settings),
@@ -419,7 +421,7 @@ mod tests {
         assert_eq!(found.name, "thing");
         assert_eq!(found.base, "main");
         assert_eq!(found.checks.test, "npm test");
-        assert_eq!(found.source, Some("package.json"));
+        assert_eq!(found.sources["test"], "package.json");
 
         let store = Store::open(&folder.path().join("test.db")).unwrap();
         let project = build(new(found), &no_login).unwrap();
