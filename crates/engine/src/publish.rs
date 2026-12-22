@@ -218,6 +218,7 @@ impl Engine<'_> {
                 self.note(task, "CI failed on the pull request")?;
                 self.settle(task, Event::ChecksFailed, |task| {
                     task.feedback = Some(feedback);
+                    task.results.push("CI failed on GitHub".into());
                     if let Some(pr) = &mut task.pr {
                         pr.failed_head = Some(pr.head.clone());
                     }

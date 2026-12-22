@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::process::{Cancel, Finished, capture};
+use crate::process::{self, Cancel, Finished, capture};
 
 const DISTRO: &str = "bigpace";
 const HOME: &str = "/home/agent";
@@ -62,7 +62,7 @@ pub fn task_paths(task: &str) -> (String, String, String) {
 /// `wsl.exe` running `program` inside the sandbox. Arguments reach it exactly as given:
 /// `--exec` avoids the second shell that `--` would put in between.
 pub fn wsl(program: &str) -> Command {
-    let mut command = Command::new("wsl.exe");
+    let mut command = process::command("wsl.exe");
     command.args(["-d", DISTRO, "--exec", program]);
     // WSLENV lists Windows variables to copy into Linux. Nothing should cross.
     command.env_remove("WSLENV");
@@ -86,7 +86,7 @@ fn expect_ok(finished: &Finished, what: &str) -> Result<()> {
 }
 
 fn host_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let mut command = Command::new("git");
+    let mut command = process::command("git");
     command.arg("-C").arg(repo).args(args);
     let (finished, stdout) = capture(command, b"", GIT_LIMIT, &Cancel::default())?;
     expect_ok(&finished, &format!("git {}", args.first().unwrap_or(&"")))?;

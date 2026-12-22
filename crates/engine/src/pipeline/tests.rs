@@ -534,6 +534,10 @@ fn three_failed_rounds_need_you_and_a_retry_starts_new_rounds() {
     );
     let task = fixture.run();
     assert_eq!(*need(&task), Need::TestsFailing);
+    assert_eq!(
+        task.results,
+        [1, 2, 3].map(|round| format!("Round {round}: tests failed"))
+    );
 
     fixture
         .agent

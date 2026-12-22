@@ -87,6 +87,8 @@ pub struct Outcome {
     pub passed: bool,
     /// One line per check, and the output of each failing one.
     pub report: String,
+    /// The names of the checks that failed.
+    pub failed: Vec<String>,
 }
 
 fn tail(text: &str) -> &str {
@@ -102,6 +104,7 @@ fn tail(text: &str) -> &str {
 pub fn run(sandbox: &dyn Sandbox, task: &str, checks: &Checks) -> Result<Outcome> {
     let mut passed = true;
     let mut report = String::new();
+    let mut failed = Vec::new();
     let all = std::iter::once(("test", checks.test.as_str())).chain(
         checks
             .others
@@ -117,11 +120,19 @@ pub fn run(sandbox: &dyn Sandbox, task: &str, checks: &Checks) -> Result<Outcome
             report.push_str(&format!("{name}: passed (`{command}`)\n"));
         } else {
             passed = false;
+            failed.push(match name {
+                "test" => "tests".to_string(),
+                other => other.to_string(),
+            });
             let output = tail(&result.output);
             report.push_str(&format!("{name}: FAILED (`{command}`)\n{output}\n"));
         }
     }
-    Ok(Outcome { passed, report })
+    Ok(Outcome {
+        passed,
+        report,
+        failed,
+    })
 }
 
 #[cfg(test)]

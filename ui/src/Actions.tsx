@@ -1,0 +1,111 @@
+import { useState, type KeyboardEvent } from 'react';
+
+import { act, type Action, type Detail, type TaskIcon } from './api';
+
+interface Props {
+  id: number;
+  detail: Detail;
+  icon: TaskIcon;
+  onDone: (message: string) => void;
+}
+
+/** The task's buttons, or the question that takes their place. */
+export function Actions({ id, detail, icon, onDone }: Props) {
+  // the question keeps the state it was asked about, so a late answer can't hit another one
+  const [asked, setAsked] = useState<{ kind: Action['kind']; seen: string } | null>(null);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [actedOn, setActedOn] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const question = detail.actions.find((a) => a.kind === asked?.kind && a.ask);
+  // until the task is seen to move, its old buttons can't be pressed again
+  const busy = sending || actedOn === detail.seen;
+
+  const close = () => {
+    setAsked(null);
+    setText('');
+    setError(null);
+  };
+
+  const send = async (action: Action, seen: string) => {
+    setSending(true);
+    setError(null);
+    try {
+      const message = await act(id, action.kind, action.ask ? text : '', seen);
+      if (action.kind !== 'open_pr') setActedOn(seen);
+      close();
+      onDone(message);
+    } catch (reason) {
+      setError(String(reason));
+    }
+    setSending(false);
+  };
+
+  const escape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') close();
+  };
+
+  if (!detail.actions.length) return null;
+
+  const main = icon === 'needs' ? 'attention' : 'neutral';
+  return (
+    <div className="actions-block">
+      {question?.ask && asked ? (
+        <div className="question" onKeyDown={escape}>
+          <label htmlFor="answer">{question.ask.question}</label>
+          {question.ask.input !== 'none' && (
+            <textarea
+              id="answer"
+              rows={3}
+              autoFocus
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          )}
+          <div className="actions">
+            <button
+              type="button"
+              className="button light"
+              disabled={busy || (question.ask.input === 'required' && !text.trim())}
+              onClick={() => void send(question, asked.seen)}
+            >
+              {question.ask.confirm}
+            </button>
+            <button
+              type="button"
+              className="button quiet layered"
+              autoFocus={question.ask.input === 'none'}
+              onClick={close}
+            >
+              {question.ask.cancel}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="actions">
+          {detail.actions.map((action, index) => (
+            <button
+              key={action.kind}
+              type="button"
+              className={index === 0 ? `button ${main}` : 'button quiet layered'}
+              disabled={busy}
+              onClick={() => {
+                if (!action.ask) return void send(action, detail.seen);
+                setError(null);
+                setAsked({ kind: action.kind, seen: detail.seen });
+              }}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="action-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

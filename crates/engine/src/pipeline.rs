@@ -247,6 +247,7 @@ impl Engine<'_> {
         task.feedback = None;
         task.check_report = None;
         task.warnings.clear();
+        task.results.clear();
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
 
@@ -390,6 +391,7 @@ impl Engine<'_> {
                 "The implementer says the test in {} is wrong: {}. Check it, and fix it if so.",
                 dispute.file, dispute.reason
             ));
+            record(task, round, "a test is disputed");
             return Ok(Event::Stuck(Need::TestDisputed {
                 file: dispute.file,
                 reason: dispute.reason,
@@ -413,6 +415,7 @@ impl Engine<'_> {
         if scripts_changed(&repo, &head) {
             task.feedback =
                 Some("You changed \"scripts\" in package.json. They run the checks.".into());
+            record(task, round, "package.json scripts were changed");
             return Ok(Event::ChecksFailed);
         }
 
@@ -424,6 +427,7 @@ impl Engine<'_> {
             let result = self.sandbox.run(&key, Profile::Setup, &setup)?;
             if !result.ok {
                 task.feedback = Some(format!("Setup failed:\n{}", result.output));
+                record(task, round, "setup failed");
                 return Ok(Event::ChecksFailed);
             }
             changes = repo.stage_and_compare(&head)?;
@@ -438,6 +442,11 @@ impl Engine<'_> {
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;
         if !outcome.passed {
             task.feedback = Some(format!("{problems}{}", outcome.report));
+            record(
+                task,
+                round,
+                &format!("{} failed", outcome.failed.join(" and ")),
+            );
             return Ok(Event::ChecksFailed);
         }
         // Commits what was staged before the checks ran, so their output stays out.
@@ -452,10 +461,12 @@ impl Engine<'_> {
         let committed = repo.commit(author(project), &message)?;
         if !committed && task.base_commit.as_deref() == Some(head.as_str()) {
             task.feedback = Some(format!("{problems}You changed nothing."));
+            record(task, round, "nothing was changed");
             return Ok(Event::ChecksFailed);
         }
         task.check_report = Some(outcome.report);
         task.feedback = None;
+        record(task, round, "checks passed");
         Ok(Event::ChecksPassed)
     }
 
@@ -482,6 +493,14 @@ impl Engine<'_> {
             }
             task.feedback = Some(feedback);
         }
+        if let State::Reviewing { round } = task.state {
+            let ended = if passes {
+                "passed review"
+            } else {
+                "the review found problems"
+            };
+            record(task, round, ended);
+        }
         task.review = Some(review);
         Ok(if passes {
             Event::ReviewPassed
@@ -489,6 +508,10 @@ impl Engine<'_> {
             Event::ReviewFailed
         })
     }
+}
+
+fn record(task: &mut Task, round: u32, ended: &str) {
+    task.results.push(format!("Round {round}: {ended}"));
 }
 
 fn author(project: &Project) -> (&str, &str) {

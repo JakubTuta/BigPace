@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::process::{Cancel, capture};
+use crate::process::{self, Cancel, capture};
 
 const LIMIT: Duration = Duration::from_secs(5 * 60);
 /// The end of a failing CI log that is passed to the implementer.
@@ -109,7 +109,7 @@ fn run(mut command: Command, stdin: &str) -> Result<String> {
 }
 
 fn gh(args: &[&str], stdin: &str) -> Result<String> {
-    let mut command = Command::new("gh");
+    let mut command = process::command("gh");
     command.args(args);
     run(command, stdin)
 }
@@ -119,7 +119,7 @@ fn gh_json(args: &[&str]) -> Result<Value> {
 }
 
 fn git(local: &Path, args: &[&str]) -> Result<String> {
-    let mut command = Command::new("git");
+    let mut command = process::command("git");
     command.arg("-C").arg(local).args(args);
     run(command, "")
 }

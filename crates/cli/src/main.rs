@@ -12,19 +12,15 @@ use bigpace_engine::checks;
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
-use bigpace_engine::pipeline::Engine;
-use bigpace_engine::process::{Cancel, end_children_with_this_process};
+use bigpace_engine::process::Cancel;
 use bigpace_engine::publish;
+use bigpace_engine::runtime::{self, PARALLEL};
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
 use bigpace_engine::task::{Check, Finish, Project, Size, Task};
 use bigpace_engine::tools;
-use bigpace_engine::worker::Worker;
-
-/// Tasks worked on at once. Each one uses the same plan limits.
-const PARALLEL: usize = 2;
 
 #[derive(Parser)]
 #[command(version, about = "Agents plan, test, implement and review your tasks")]
@@ -217,7 +213,7 @@ fn main() -> Result<()> {
         Top::Inbox { project } => inbox(&store, project),
         Top::Stats => stats_report(&store),
         Top::Work { watch, parallel } => {
-            if !drive(&store, &data, parallel.into(), watch)? {
+            if !drive(&data, parallel.into(), watch)? {
                 bail!("Big Pace is already working in another window");
             }
             list(&store)
@@ -225,50 +221,16 @@ fn main() -> Result<()> {
     }
 }
 
-/// Runs `work` with an engine of its own, as each thread needs.
-fn with_engine<T>(
-    data: &Path,
-    cancel: Cancel,
-    work: impl FnOnce(&Engine) -> Result<T>,
-) -> Result<T> {
-    let store = Store::open(&store::database(data))?;
-    let sandbox = WslSandbox {
-        temp: data.join("temp"),
-        cancel: cancel.clone(),
-    };
-    let agent = ClaudeCli { cancel };
-    let progress = |id: u64, text: &str| println!("[{id}] {text}");
-    work(&Engine {
-        store: &store,
-        sandbox: &sandbox,
-        agent: &agent,
-        forge: &Gh,
-        logs: data.join("logs"),
-        progress: &progress,
-    })
-}
-
 /// Works on everything that is queued, unless another process already does.
-fn drive(store: &Store, data: &Path, parallel: usize, watch: bool) -> Result<bool> {
-    let Some(_lock) = store::try_lock(data)? else {
-        return Ok(false);
-    };
-    end_children_with_this_process()?;
-    Worker {
-        store,
-        parallel,
-        watch,
-        advance: &|id, cancel| with_engine(data, cancel, |engine| engine.advance(id).map(drop)),
-        follow: &|all| with_engine(data, Cancel::default(), |engine| engine.watch(all)),
-        say: &|text| println!("{text}"),
-    }
-    .run()?;
-    Ok(true)
+fn drive(data: &Path, parallel: usize, watch: bool) -> Result<bool> {
+    let say = |text: &str| println!("{text}");
+    let progress = |id: u64, text: &str| println!("[{id}] {text}");
+    runtime::drive(data, parallel, watch, &say, &progress)
 }
 
 /// Continues a task that was just queued, and says where it ended up.
 fn follow(store: &Store, data: &Path, id: u64) -> Result<()> {
-    if drive(store, data, PARALLEL, false)? {
+    if drive(data, PARALLEL, false)? {
         report(store, &store.task(id)?)
     } else {
         println!("Queued. The running worker picks it up.");

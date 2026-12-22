@@ -19,6 +19,8 @@ pub struct Store {
 
 pub struct Entry {
     pub at: String,
+    /// The same moment in Unix seconds.
+    pub unix: u64,
     pub text: String,
 }
 
@@ -393,15 +395,40 @@ impl Store {
         Ok(())
     }
 
+    /// The tasks the worker is on, listed only while it has no room for another.
+    pub fn busy(&self) -> Result<Vec<u64>> {
+        let value: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'busy'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn set_busy(&self, tasks: &[u64]) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('busy', ?1)",
+            [serde_json::to_string(tasks)?],
+        )?;
+        Ok(())
+    }
+
     /// The task's history, oldest first, in local time.
     pub fn history(&self, task: u64) -> Result<Vec<Entry>> {
         let mut query = self.db.prepare(
-            "SELECT datetime(at, 'localtime'), text FROM events WHERE task_id = ?1 ORDER BY rowid",
+            "SELECT datetime(at, 'localtime'), text, CAST(strftime('%s', at) AS INTEGER)
+             FROM events WHERE task_id = ?1 ORDER BY rowid",
         )?;
         let rows = query.query_map([task as i64], |row| {
             Ok(Entry {
                 at: row.get(0)?,
                 text: row.get(1)?,
+                unix: row.get::<_, i64>(2)? as u64,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -1,18 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { readOverview, type Overview, type Row } from './api';
+import { readDetail, readOverview, type Detail, type Overview } from './api';
 import { Filter } from './Filter';
 import { Header } from './Header';
 import { Icon } from './Icon';
 import { Menu, type Page } from './Menu';
 import { TaskList } from './TaskList';
+import { TaskPanel } from './TaskPanel';
 
 const REFRESH_MS = 2000;
+const TOAST_MS = 3500;
 
-/** The latest overview, asked for again every couple of seconds. */
+/** The latest overview, asked for again every couple of seconds and when `refresh` is called. */
 function useOverview() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState(0);
   useEffect(() => {
     let timer: number;
     let stopped = false;
@@ -33,43 +36,55 @@ function useOverview() {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, []);
-  return { overview, error };
+  }, [asked]);
+  const refresh = useCallback(() => setAsked((times) => times + 1), []);
+  return { overview, error, refresh };
 }
 
-/** The panel for one task. Its plan, actions and history are still to be built. */
-function Panel({ task, empty }: { task: Row | undefined; empty: boolean }) {
-  if (!task) {
-    return (
-      <main className="panel">
-        {empty && (
-          <p className="panel-note">
-            No tasks yet. Add one with <code>bigpace task add</code>.
-          </p>
-        )}
-      </main>
+/**
+ * The open task's details, read again with every overview. Those read before are kept, so going
+ * back to a task shows it at once.
+ */
+function useDetail(id: number | undefined, overview: Overview | null) {
+  const read = useRef(new Map<number, Detail>());
+  const [, setTimes] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (id === undefined) return;
+    let stale = false;
+    readDetail(id).then(
+      (detail) => {
+        if (stale) return;
+        read.current.set(id, detail);
+        setError(null);
+        setTimes((times) => times + 1);
+      },
+      (reason) => {
+        if (!stale) setError(String(reason));
+      },
     );
-  }
-  return (
-    <main className="panel">
-      <div className="panel-state">
-        <span className={`panel-label state-${task.icon}`}>
-          <Icon name={task.icon} />
-          {task.label}
-        </span>
-        <span>{task.project}</span>
-      </div>
-      <h1>{task.title}</h1>
-      <p className="panel-note">
-        Details and actions are still being built. For now:{' '}
-        <code>bigpace task show {task.id}</code>
-      </p>
-    </main>
-  );
+    return () => {
+      stale = true;
+    };
+  }, [id, overview]);
+  return { detail: id === undefined ? undefined : read.current.get(id), error };
+}
+
+/** A short word on what was just done. */
+function useToast() {
+  const [toast, setToast] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+  const show = (text: string) => setToast(text ? { text } : null);
+  return { text: toast?.text, show };
 }
 
 export function App() {
-  const { overview, error } = useOverview();
+  const { overview, error, refresh } = useOverview();
+  const toast = useToast();
   const [page, setPage] = useState<Page>('tasks');
   const [chosen, setChosen] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
@@ -83,6 +98,7 @@ export function App() {
   const open = shown.find((task) => task.id === picked) ?? shown[0];
   // once shown, a task stays open when the list changes around it
   const openId = open?.id;
+  const { detail, error: detailError } = useDetail(openId, overview);
   useEffect(() => {
     if (openId !== undefined) setPicked(openId);
   }, [openId]);
@@ -95,9 +111,9 @@ export function App() {
       <Menu page={page} onOpen={setPage} />
       <div className="content">
         <Header overview={overview} />
-        {error && (
+        {(error ?? detailError) && (
           <p role="alert" className="app-error">
-            Can't read the tasks: {error}
+            Can't read the tasks: {error ?? detailError}
           </p>
         )}
         {page === 'tasks' ? (
@@ -132,7 +148,26 @@ export function App() {
                 </>
               )}
             </div>
-            <Panel task={open} empty={overview !== null && all.length === 0} />
+            {open ? (
+              <TaskPanel
+                // a half-written answer belongs to the task it was typed for
+                key={open.id}
+                task={open}
+                detail={detail}
+                onDone={(message) => {
+                  toast.show(message);
+                  refresh();
+                }}
+              />
+            ) : (
+              <main className="panel">
+                {overview !== null && all.length === 0 && (
+                  <p className="panel-note">
+                    No tasks yet. Add one with <code>bigpace task add</code>.
+                  </p>
+                )}
+              </main>
+            )}
           </div>
         ) : (
           <div className="body">
@@ -150,6 +185,9 @@ export function App() {
             </main>
           </div>
         )}
+      </div>
+      <div role="status" className="toast-place">
+        {toast.text && <p className="toast">{toast.text}</p>}
       </div>
     </div>
   );

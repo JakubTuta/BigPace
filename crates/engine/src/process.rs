@@ -14,6 +14,26 @@ use anyhow::{Context, Result};
 /// How often a running process is checked for its time limit and for being cancelled.
 const POLL: Duration = Duration::from_millis(200);
 
+/// A command that opens no console window of its own. Without this the desktop app, which has no
+/// console, would flash one for every `wsl`, `git` and `gh` it runs.
+pub fn command(program: &str) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Console::GetConsoleWindow;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        // SAFETY: takes no arguments and only reads the process's own console.
+        // With a console, leave things as they are, so Ctrl+C still reaches the child.
+        if unsafe { GetConsoleWindow() }.is_null() {
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+    }
+    command
+}
+
 /// Set from another thread to end the processes of a task that is being stopped or paused.
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<AtomicBool>);
@@ -169,11 +189,11 @@ pub fn end_children_with_this_process() -> Result<()> {
 fn kill_tree(pid: u32) {
     let pid = pid.to_string();
     let mut command = if cfg!(windows) {
-        let mut command = Command::new("taskkill");
+        let mut command = self::command("taskkill");
         command.args(["/T", "/F", "/PID", &pid]);
         command
     } else {
-        let mut command = Command::new("kill");
+        let mut command = self::command("kill");
         command.args(["-9", &pid]);
         command
     };

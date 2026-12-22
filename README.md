@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-It is used from the command line for now. The desktop app is being built: so far it lists your tasks and how much of your plan is used, and changes nothing. See [the milestones](docs/architecture.md#7-milestones).
+Projects and tasks are added from the command line for now. The desktop app is being built: it lists your tasks, shows each one, lets you approve, answer, retry, pause and stop, and does the work while it is open. See [the milestones](docs/architecture.md#7-milestones).
 
 ## Set up once
 
@@ -61,7 +61,7 @@ While a task is running, or when it needs you, from any window:
 | `bigpace work` | Works on every queued task, two at a time, and waits out usage limits |
 | `bigpace work --watch` | The same, and stays running to pick up new tasks |
 
-Only one window does the work at a time. A command in a second window queues the task for the first. If the window closes or the PC restarts, `bigpace work` continues where it was.
+Only one window does the work at a time, the app included. A command in a second window queues the task for the first. If that window closes or the PC restarts, the next worker (the app, or `bigpace work`) continues where it was.
 
 Settings, the task database and the run logs are in `%USERPROFILE%\.bigpace\`. Set `BIGPACE_HOME` to use another folder, for example to try something out. The task folders inside the sandbox are named by task number, so **don't keep tasks in two data folders at once**: they would overwrite each other's work.
 
@@ -81,7 +81,7 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 
 ## Limits of this version
 
-- Nothing runs in the background by itself: `bigpace work --watch` has to be running. The desktop app will do this.
+- Work happens only while the app or `bigpace work` is running. Closing the app's window ends the running step; there is no tray icon yet.
 - Waiting for a usage limit is tested with a fake agent only. The real limit hasn't been hit yet.
 - Successful auto-merge is tested with a fake GitHub only: it needs a paid plan or a public repository.
 - `dev/<you>` is created from `main` the first time and is not updated from it after that.

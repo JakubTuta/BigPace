@@ -1,0 +1,132 @@
+import { Actions } from './Actions';
+import type { Detail, Row } from './api';
+import { Icon } from './Icon';
+
+const stages = ['Plan', 'Tests', 'Implement', 'Review', 'Merge'];
+
+/** Text from agents and tasks, shown as text. Backticks mark code. */
+function Words({ text }: { text: string }) {
+  return text
+    .split(/`([^`\n]+)`/)
+    .map((part, index) => (index % 2 ? <code key={index}>{part}</code> : part));
+}
+
+function Stages({ stage, icon }: { stage: Detail['stage']; icon: Row['icon'] }) {
+  const { finished, current } = stage;
+  const said =
+    current !== null
+      ? `Stage ${current + 1} of 5: ${stages[current]}`
+      : `${finished} of 5 stages finished`;
+  return (
+    <ol className="stages" aria-label={said}>
+      {stages.map((name, index) => {
+        const now = index === current;
+        const kind = now ? `current state-${icon}` : index < finished ? 'finished' : '';
+        return (
+          <li key={name} className={kind} aria-current={now ? 'step' : undefined}>
+            <span className="stage-bar" />
+            {name}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Body({ detail }: { detail: Detail }) {
+  return (
+    <>
+      <div className="columns">
+        <div className="column">
+          {detail.sections.map((section) => (
+            <section key={section.title}>
+              <h2>{section.title}</h2>
+              {section.lines.map((line, index) => (
+                <p key={index}>
+                  <Words text={line} />
+                </p>
+              ))}
+              {section.code !== null && (
+                <pre className="output" tabIndex={0}>
+                  {section.code}
+                </pre>
+              )}
+            </section>
+          ))}
+        </div>
+        <section>
+          <h2>Done when</h2>
+          {detail.done_when.map((item, index) => (
+            <div key={index} className="criterion">
+              <p>
+                <Words text={item.text} />
+              </p>
+              {item.met !== null && (
+                <p className="verdict">
+                  <span className={item.met ? 'state-done' : 'verdict-unmet'}>
+                    <Icon name={item.met ? 'done' : 'close'} size={16} />
+                  </span>
+                  <span>
+                    <strong>{item.met ? 'Met' : 'Not met'}.</strong>{' '}
+                    <Words text={item.evidence ?? ''} />
+                  </span>
+                </p>
+              )}
+            </div>
+          ))}
+        </section>
+      </div>
+      {detail.timeline.length > 0 && (
+        <section>
+          <h2>Timeline</h2>
+          <ul className="timeline">
+            {detail.timeline.map((moment, index) => (
+              <li key={detail.timeline.length - index}>
+                <span>{moment.when}</span>
+                <span>{moment.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+interface Props {
+  task: Row;
+  /** Missing until it has been read, which takes a moment the first time. */
+  detail: Detail | undefined;
+  onDone: (message: string) => void;
+}
+
+export function TaskPanel({ task, detail, onDone }: Props) {
+  return (
+    <main className="panel">
+      <div className="panel-head">
+        <div className="panel-state">
+          <span className={`panel-label state-${task.icon}`}>
+            <Icon name={task.icon} />
+            {task.label}
+          </span>
+          <span>{task.project}</span>
+        </div>
+        <h1>{task.title}</h1>
+        {detail && <p className="panel-note">{detail.sentence}</p>}
+        {detail?.cautions.map((caution) => (
+          <p key={caution} className="caution-line">
+            <Icon name="caution" size={16} />
+            {caution}
+          </p>
+        ))}
+      </div>
+      {detail && (
+        <>
+          <Actions id={task.id} detail={detail} icon={task.icon} onDone={onDone} />
+          <Stages stage={detail.stage} icon={task.icon} />
+          <Body detail={detail} />
+        </>
+      )}
+    </main>
+  );
+}

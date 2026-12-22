@@ -84,6 +84,7 @@ pub struct Overview {
 
 pub fn overview(store: &Store, now: u64) -> Result<Overview> {
     let working = now.saturating_sub(store.worker_seen()?) < WORKER_SILENT;
+    let busy = store.busy()?;
     let mut rows = Vec::new();
     for task in store.tasks()? {
         // tasks from before this was recorded go by the last line of their history
@@ -91,10 +92,15 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             0 => store.last_event(task.id)?,
             since => since,
         };
-        let (group, icon, short) = place(&task, working, store)?;
+        let (group, icon, short) = place(&task, working, &busy, store)?;
         if group == Group::Done && now.saturating_sub(since) > DONE_KEPT {
             continue;
         }
+        let label = match group {
+            // not started on yet, whatever step it is at
+            Group::Queued if task.state.is_running() => short.clone(),
+            _ => label(&task, store)?,
+        };
         let row = Row {
             id: task.id,
             title: task.title,
@@ -102,7 +108,7 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             group,
             icon,
             short,
-            label: task.state.label(task.max_rounds),
+            label,
             time: match group {
                 // a queued task has nothing to time yet
                 Group::Queued => String::new(),
@@ -140,12 +146,53 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
     })
 }
 
-fn place(task: &Task, working: bool, store: &Store) -> Result<(Group, Icon, String)> {
+/// Whether an agent step or a check of this task is in hand right now.
+pub(crate) fn working_on(store: &Store, task: &Task, now: u64) -> Result<bool> {
+    let working = now.saturating_sub(store.worker_seen()?) < WORKER_SILENT;
+    let busy = store.busy()?;
+    Ok(task.state.is_running() && place(task, working, &busy, store)?.0 == Group::Running)
+}
+
+/// The state in full, in the design's words.
+fn label(task: &Task, store: &Store) -> Result<String> {
+    let rounds = task.max_rounds;
+    Ok(match &task.state {
+        State::New => "Not started".into(),
+        State::PrOpen => "Ready to merge".into(),
+        State::Checking { .. } => "PR open: CI running".into(),
+        State::Waiting { until, .. } => {
+            format!("Waiting for limit reset until {}", store.clock(*until)?)
+        }
+        State::NeedsYou { need, .. } => match need {
+            Need::SetupFailed { .. } => "Project setup failed".into(),
+            Need::BaselineFailing { .. } => "Checks fail before any change".into(),
+            Need::NoTestsWritten => "The tester wrote no tests".into(),
+            Need::NewTestsPass => "New tests pass before any change".into(),
+            Need::NewTestsFail => "New tests fail although nothing should change".into(),
+            Need::TestDisputed { .. } => "Implementer says a test is wrong".into(),
+            Need::TestsFailing => format!("Tests still fail after {rounds} rounds"),
+            Need::ReviewOpen => "Review changes open, no rounds left".into(),
+            Need::Question { .. } => "Agent has a question".into(),
+            Need::ResumeFailed => "Didn't resume after the limit".into(),
+            Need::Blocked { .. } => "Blocked".into(),
+            Need::StepFailed { .. } => "A step failed".into(),
+            Need::CiFailing => "CI still fails".into(),
+            Need::CiFiles { .. } => "The change edits CI files".into(),
+            Need::PrClosed => "Pull request closed without merging".into(),
+        },
+        state => state.label(rounds),
+    })
+}
+
+fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Group, Icon, String)> {
     use Group::{Done, Needs, Queued, Running, Waiting};
 
     // a step only happens while a worker is there to run it
     if task.state.is_running() && !working {
         return Ok((Queued, Icon::Queued, "Waiting for a worker".into()));
+    }
+    if task.state.is_running() && !busy.is_empty() && !busy.contains(&task.id) {
+        return Ok((Queued, Icon::Queued, "Waiting for its turn".into()));
     }
     let running = |text: &str| (Running, Icon::Running, text.to_string());
     Ok(match &task.state {
@@ -293,6 +340,19 @@ mod tests {
             (row.group, row.short.as_str()),
             (Group::Queued, "Waiting for a worker")
         );
+    }
+
+    #[test]
+    fn a_task_with_no_free_slot_waits_its_turn() {
+        let (_folder, store) = store();
+        let first = add(&store, State::Planning);
+        add(&store, State::Planning);
+        store.set_worker_seen(now()).unwrap();
+        store.set_busy(&[first]).unwrap();
+
+        let seen = overview(&store, now()).unwrap();
+        let shorts: Vec<_> = seen.tasks.iter().map(|row| row.short.as_str()).collect();
+        assert_eq!(shorts, ["Planning", "Waiting for its turn"]);
     }
 
     #[test]

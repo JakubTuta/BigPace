@@ -66,6 +66,8 @@ impl Worker<'_> {
         let (mut looked, mut looked_at_all) = (None::<Instant>, None::<Instant>);
         let (mut said_ci, mut follow_error) = (false, String::new());
         let mut heard = None::<Instant>;
+        let mut busy = Vec::new();
+        self.store.set_busy(&busy)?;
         loop {
             if heard.is_none_or(|at| at.elapsed() >= HEARTBEAT) {
                 self.store.set_worker_seen(now())?;
@@ -86,6 +88,9 @@ impl Worker<'_> {
                     Err(_) => "the engine crashed".into(),
                 };
                 (self.say)(&format!("task {id} could not be worked on: {failure}"));
+                // where there is no window to say it in
+                self.store
+                    .log(id, &format!("could not be worked on: {failure}"))?;
                 broken.insert(id);
             }
 
@@ -130,6 +135,16 @@ impl Worker<'_> {
                     let advance = self.advance;
                     active.insert(id, (cancel, scope.spawn(move || advance(id, flag))));
                 }
+            }
+
+            let now_busy: Vec<u64> = if active.len() >= self.parallel {
+                active.keys().copied().collect()
+            } else {
+                Vec::new()
+            };
+            if now_busy != busy {
+                busy = now_busy;
+                self.store.set_busy(&busy)?;
             }
 
             let checking = tasks

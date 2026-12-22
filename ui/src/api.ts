@@ -1,4 +1,5 @@
-// The one place that talks to the Rust side. The shapes match crates/engine/src/overview.rs.
+// The one place that talks to the Rust side. The shapes match crates/engine/src/overview.rs and
+// detail.rs.
 import { invoke } from '@tauri-apps/api/core';
 
 export type Group = 'needs' | 'running' | 'waiting' | 'queued' | 'done';
@@ -22,6 +23,47 @@ export interface Overview {
   usage: { five_hour: number | null; resets: string | null; weekly: number | null };
 }
 
+export type ActionKind =
+  | 'start'
+  | 'approve'
+  | 'request_changes'
+  | 'answer'
+  | 'retry'
+  | 'pause'
+  | 'stop'
+  | 'open_pr';
+
+export interface Action {
+  kind: ActionKind;
+  label: string;
+  ask: {
+    question: string;
+    confirm: string;
+    cancel: string;
+    input: 'none' | 'optional' | 'required';
+  } | null;
+}
+
+export interface Detail {
+  seen: string;
+  sentence: string;
+  cautions: string[];
+  actions: Action[];
+  stage: { finished: number; current: number | null };
+  sections: { title: string; lines: string[]; code: string | null }[];
+  done_when: { text: string; met: boolean | null; evidence: string | null }[];
+  timeline: { when: string; text: string }[];
+}
+
 export function readOverview(): Promise<Overview> {
   return invoke<Overview>('overview');
+}
+
+export function readDetail(id: number): Promise<Detail> {
+  return invoke<Detail>('detail', { id });
+}
+
+/** Does what a button says. Resolves to what to tell the person, which may be nothing. */
+export function act(id: number, kind: ActionKind, text: string, seen: string): Promise<string> {
+  return invoke<string>('act', { id, kind, text, seen });
 }

@@ -1,0 +1,127 @@
+//! The buttons of the main panel: checks that the task is still as the person saw it, and then
+//! does what the command line would.
+
+use anyhow::{Result, bail, ensure};
+
+use crate::commands;
+use crate::detail::{self, Kind};
+use crate::github::Forge;
+use crate::publish;
+use crate::state::{Need, State};
+use crate::store::{Request, Store};
+
+/// Does `kind` to task `id` and says what happened. `seen` is the stamp of the state the person
+/// was looking at; `worker_running` is whether any process is working on tasks.
+pub fn perform(
+    store: &Store,
+    forge: &dyn Forge,
+    worker_running: bool,
+    id: u64,
+    kind: Kind,
+    text: &str,
+    seen: &str,
+) -> Result<String> {
+    let task = store.task(id)?;
+    ensure!(
+        detail::stamp(&task) == seen,
+        "The task changed while you were looking at it. Check it and try again."
+    );
+    ensure!(
+        detail::actions(&task).iter().any(|a| a.kind == kind),
+        "that can't be done to this task now"
+    );
+    let text = text.trim();
+    let needs_text = matches!(kind, Kind::RequestChanges | Kind::Answer);
+    ensure!(!needs_text || !text.is_empty(), "write something first");
+
+    Ok(match kind {
+        Kind::Start => {
+            commands::start(store, id, None)?;
+            "Started.".into()
+        }
+        Kind::Approve => {
+            let task = commands::approve(store, id)?;
+            match task.state {
+                State::WritingTests => "Plan approved. Tests are being written.",
+                State::Finishing { .. } => "Pushing the change.",
+                _ => "Plan approved. The change is being written.",
+            }
+            .into()
+        }
+        Kind::RequestChanges => {
+            let planning = task.state == State::PlanReady;
+            commands::request_changes(store, id, text)?;
+            publish::disarm(store, forge, id)?;
+            if planning {
+                "Sent to the planner.".into()
+            } else {
+                "Sent. The change is being worked on.".into()
+            }
+        }
+        Kind::Answer => {
+            commands::answer(store, id, text)?;
+            "Answer sent.".into()
+        }
+        Kind::Retry => {
+            let note = (!text.is_empty()).then(|| text.to_string());
+            commands::start(store, id, note)?;
+            match &task.state {
+                State::Paused { .. }
+                | State::NeedsYou {
+                    need: Need::ResumeFailed,
+                    ..
+                } => "Resumed.".into(),
+                State::NeedsYou {
+                    need: Need::TestsFailing | Need::ReviewOpen | Need::CiFailing,
+                    ..
+                } => format!("{} new rounds started.", task.max_rounds),
+                _ => "Trying again.".into(),
+            }
+        }
+        Kind::Pause => {
+            if commands::interrupt(store, id, Request::Pause, worker_running)? {
+                "Pausing. The current step is ending.".into()
+            } else {
+                "Paused.".into()
+            }
+        }
+        Kind::Stop => {
+            let waiting = commands::interrupt(store, id, Request::Stop, worker_running)?;
+            publish::disarm(store, forge, id)?;
+            if waiting {
+                "Stopping. The current step is ending.".into()
+            } else {
+                "Stopped. The work so far is kept.".into()
+            }
+        }
+        Kind::OpenPr => bail!("opening a pull request is the app's to do"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::Gh;
+    use crate::task::{Size, Task};
+
+    #[test]
+    fn an_action_is_refused_once_the_task_has_moved_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        store
+            .add_task(|id| Task::new(id, "p".into(), "t".into(), vec![], Size::Small))
+            .unwrap();
+        // no pull request, so GitHub is never asked
+        let act = |kind, seen: &str| perform(&store, &Gh, false, 1, kind, "", seen);
+
+        let seen = detail::stamp(&store.task(1).unwrap());
+        assert!(act(Kind::Approve, &seen).is_err(), "not offered");
+        assert_eq!(act(Kind::Start, &seen).unwrap(), "Started.");
+        assert!(act(Kind::Start, &seen).is_err(), "seen before it started");
+        let seen = detail::stamp(&store.task(1).unwrap());
+        assert_eq!(
+            act(Kind::Stop, &seen).unwrap(),
+            "Stopped. The work so far is kept."
+        );
+    }
+}

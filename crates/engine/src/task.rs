@@ -114,6 +114,9 @@ pub struct Task {
     /// later agent is told, or it can't know what was decided.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// How each round ended, oldest first, for the screens.
+    #[serde(default)]
+    pub results: Vec<String>,
     /// Usage limits hit in a row, without an agent finishing in between.
     #[serde(default)]
     pub limit_hits: u32,
@@ -171,6 +174,7 @@ impl Task {
             check_report: None,
             warnings: Vec::new(),
             notes: Vec::new(),
+            results: Vec::new(),
             limit_hits: 0,
             finish: Finish::KeepBranch,
             issue: None,
