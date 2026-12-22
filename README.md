@@ -29,6 +29,10 @@ bigpace stats                                  # rounds, time and plan usage, pe
 
 Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On **Projects**, **Add project** takes a folder, shows the check commands it found for you to confirm, and lets you run each one once in the sandbox. **New task** (Ctrl+N) adds a task.
 
+**A project** can also be added without a test command: either its first task sets tests up, and asks you to allow the command before using it, or its tasks run with no test gate, carry a warning and are never merged by the app on its own. **Ask scout** has an agent read the project and suggest the commands; you still confirm them. A project's page holds its branches, the paths where a change is risky, and **Remove project**, which leaves the folder and its branches alone.
+
+**Tasks** can be edited until they start, duplicated, deleted once stopped, and searched (Ctrl+F); right-click a row for its actions. New task can also put one in a **queue**, where it starts after the one before it has merged (drag to reorder), or schedule it for a time or for when your usage limit resets. These start only while the app or `bigpace work` is running.
+
 **Settings** holds what new tasks start with (plan first, fix rounds, what happens when done, tasks at once), the risky areas that make a plan wait for you, start at login, a Ctrl+Shift+D shortcut for a new task from anywhere, and a system check. A project can choose its own on **Projects**, and a task on New task.
 
 **New issues**, under the tasks, holds the open GitHub issues assigned to you that aren't tasks yet. Choosing one opens New task filled in from it. The issue's text is shown but not editable; what you want to add goes in its own field. A task from an issue always shows you its plan first. GitHub is asked every five minutes and when you come back to the window.
@@ -105,7 +109,7 @@ If a project's tests read a file that git ignores, such as `.env.test`, name it 
 - `dev/<you>` is created from `main` the first time and is not updated from it after that.
 - A pull request that conflicts with its base is yours to resolve.
 - Check commands are suggested from the project's GitHub Actions workflows, then from `package.json`, `Cargo.toml` or `pyproject.toml`. A CI command that needs variables, a subfolder or a shell chain is left out. Change them on the **Projects** page, or with `--setup`, `--test` and `--check`.
-- A project needs a working test command. Agents have no network, so the tester can't add a test framework.
+- Setting tests up adds packages through the project's setup command, which is the only step with network access. It is tested with a fake agent only, and so is **Ask scout**.
 - No private package registries, git submodules or Git LFS.
 - Only what is listed above can be installed: no system packages, other languages, or services such as a database or Docker.
 

@@ -1,7 +1,7 @@
 # Big Pace: architecture and decisions
 
-**Status:** Milestone 4 (GitHub) done. Next: about five real tasks, then the desktop app
-**Last updated:** 2026-12-22
+**Status:** Milestones 0 to 5 done: the desktop app is built. Next: about five real tasks, tune, then daily use (M6). Work notes are parked.
+**Last updated:** 2026-12-23
 
 This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
 
@@ -9,9 +9,11 @@ This replaces the first design document, `dev-agent-app.md`. That file and the U
 
 A personal Windows app that takes coding tasks from boards, puts Claude agents to work on them, and reviews and tests the result until it is good enough to merge. It runs in the background. I glance at it, deal with what needs me, add a task and leave.
 
-**Version 1:** local tasks and GitHub Issues · Node/TypeScript, Python and Rust projects · Claude Pro plan · company code allowed · WSL2 sandbox · auto-merge options.
+**Version 1:** local tasks and GitHub Issues · queues and scheduled start · Node/TypeScript, Python and Rust projects · Claude Pro plan · company code allowed · WSL2 sandbox · auto-merge options.
 
-**Later:** queues and scheduled start, Jira or Linear, work notes, API billing, light theme.
+**Later:** Jira or Linear, API billing, light theme.
+
+**Parked:** work notes and dailies (2026-12-23, my choice). Not planned until I ask for them.
 
 **Out:** client presentations, local app runner, secrets vault, calendar integration, local models, parallel peer agents on one task.
 
@@ -31,6 +33,8 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | 7 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round, with the log. A change to `.github/` is pushed only after I allow it |
 | 8 | Finish | Me or GitHub | Section 5. Task folder removed after merge |
 
+- **Projects without tests** run either with no test gate (a warning on every task, so nothing merges by itself) or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
+- **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
 - **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates step 4 is skipped, unless the planner says tests are asked for. Existing tests must keep passing. The implementer never writes tests.
 - **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
@@ -47,6 +51,8 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | Implementer, last round | Sonnet | Opus | Opus |
 | Reviewer | Sonnet | Opus | Opus |
 
+The **scout** is no step of a task: Haiku, on request, suggests a project's check commands.
+
 ## 3. Code layout
 
 ```
@@ -57,10 +63,12 @@ crates/engine/      all logic, no UI
   commands.rs       what a person can do to a task; changes the database only
   worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
   publish.rs        keeps the branch, or opens the pull request and follows it
+  queue.rs          which queued or scheduled task starts next
+  projects.rs       adding, changing and removing projects; the scout
   github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
-  checks.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
+  checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `bigpace`: drives the engine without screens
 scripts/sandbox/    builds and checks the WSL2 distribution
 src-tauri/          (M5) thin shell: commands, tray, notifications; package.json is at the root
@@ -95,13 +103,13 @@ claude -p --output-format stream-json --verbose
   --append-system-prompt-file <role prompt + project instructions>
   --settings <opens this task's folders>   tester, implementer
   --permission-mode auto                   tester, implementer
-  --json-schema <schema>                   planner, reviewer
+  --json-schema <schema>                   planner, reviewer, scout
   --resume <session-id>                    when continuing
 ```
 
 | Role | Tools |
 |---|---|
-| Planner, reviewer | `Read,Grep,Glob` |
+| Planner, reviewer, scout | `Read,Grep,Glob` |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 
 `--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself.
@@ -182,13 +190,14 @@ The design stays the UI reference. These points override it:
 |---|---|
 | AO board, "AO not running" banner, AO in setup and tools | Gone |
 | "Answer in AO" | Reply box |
-| "Open in AO" | "Open in terminal": resumes the session in its task folder |
+| "Open in AO" | "Open in terminal": resumes the session in its task folder. Not built: waits for my decision, as it opens a new way into task files |
 | Task, queue and status JSON files (section 8) | SQLite. Screens still get data in those shapes |
 | Billing modes, billing mismatch banner | Plan only; *Blocked* when the login check fails |
 | "Needs me" groups | Plus a **New issues** group that opens New task pre-filled |
 | Task detail | Plus live activity, check results, per-item review verdict |
 | Plan approval in app or AO | App or CLI |
-| Notes, queue and scheduled start, API billing | Hidden in version 1 |
+| Notes, API billing | Hidden in version 1 |
+| Removing a project, changing its branches | On the Projects page |
 
 ## 7. Milestones
 
@@ -199,10 +208,10 @@ The design stays the UI reference. These points override it:
 | M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch (done) |
 | M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery (done) |
 | M4 | GitHub: issue inbox, PR, CI watching, finish options (done). **Then about five real tasks** and tune before building screens |
-| M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup |
+| M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup, queues (done) |
 | M6 | Daily use on company repos; tune models, rounds, parallel limit |
 
-**Later, in order:** queues and scheduled start · Jira or Linear · work notes · API billing · light theme.
+**Later, in order:** Jira or Linear · API billing · light theme.
 
 **Work notes (kept from the first design):** Markdown in `Documents\dev-notes\` (daily on workdays, weekly, monthly, meeting prep on demand), edited in the app, written by Sonnet from evidence (git history, PRs, task events), never overwriting my edits without asking.
 
