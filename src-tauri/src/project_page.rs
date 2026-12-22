@@ -51,6 +51,11 @@ pub fn change_checks(name: String, checks: Checks) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn change_env_file(name: String, path: Option<String>) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_env_file(&store, &name, path)))
+}
+
+#[tauri::command(async)]
 pub fn change_overrides(name: String, overrides: Overrides) -> Result<(), String> {
     said(open_store().and_then(|store| projects::change_overrides(&store, &name, overrides)))
 }

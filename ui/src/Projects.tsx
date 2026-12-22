@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
 import {
   addProject,
   changeChecks,
+  changeEnvFile,
   changeOverrides,
   chooseProjectFolder,
   readAutoMergeRefusal,
@@ -309,6 +310,52 @@ function AddProject(props: AddProps) {
   );
 }
 
+/** A file of test values that tasks are given a copy of. */
+function EnvFile({ project, onSaved }: { project: Project; onSaved: () => Promise<void> }) {
+  const [path, setPath] = useState(project.env_file ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const changed = path.trim() !== (project.env_file ?? '');
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    changeEnvFile(project.name, path.trim() || null)
+      .then(onSaved)
+      .catch((reason) => setError(String(reason)));
+  };
+  return (
+    <section className="commands">
+      <div>
+        <h2>Test environment file</h2>
+        <p>
+          A file that git ignores, with test values only. Each task gets a copy, so that tests can
+          read it. Agents can read it too: never name one that holds real secrets.
+        </p>
+      </div>
+      <form className="field" onSubmit={save}>
+        <label htmlFor="project-env">File in the project folder</label>
+        <div className="command-line">
+          <input
+            id="project-env"
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="None"
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+          />
+          <button type="submit" className="button outline layered" disabled={!changed}>
+            Save
+          </button>
+        </div>
+        {error && (
+          <p role="alert" className="action-error">
+            {error}
+          </p>
+        )}
+      </form>
+    </section>
+  );
+}
+
 interface PanelProps {
   project: Project;
   draft: Checks;
@@ -320,6 +367,7 @@ interface PanelProps {
   onConfirm: () => Promise<void>;
   onUndo: () => void;
   onOverrides: (overrides: Overrides) => Promise<void>;
+  onEnvFile: () => Promise<void>;
 }
 
 function ProjectPanel(props: PanelProps) {
@@ -423,6 +471,8 @@ function ProjectPanel(props: PanelProps) {
           </p>
         )}
       </section>
+
+      <EnvFile project={project} onSaved={props.onEnvFile} />
 
       <section className="commands">
         <div>
@@ -611,6 +661,10 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
           onOverrides={async (overrides) => {
             await changeOverrides(open.name, overrides);
             await reload();
+          }}
+          onEnvFile={async () => {
+            await reload();
+            onToast('Saved');
           }}
         />
       ) : (

@@ -140,6 +140,8 @@ export interface Project {
   /** What the app's settings give a project that chooses nothing itself. */
   app: Pick<ProjectOptions, 'finish' | 'plan_first' | 'max_rounds'>;
   missing: boolean;
+  /** A file of test values that each task gets a copy of. */
+  env_file: string | null;
 }
 
 /** A project's own choices. Null follows the app's settings. */
@@ -181,6 +183,10 @@ export function addProject(found: Found): Promise<string> {
 
 export function changeChecks(name: string, checks: Checks): Promise<void> {
   return invoke('change_checks', { name, checks });
+}
+
+export function changeEnvFile(name: string, path: string | null): Promise<void> {
+  return invoke('change_env_file', { name, path });
 }
 
 export function changeOverrides(name: string, overrides: Overrides): Promise<void> {

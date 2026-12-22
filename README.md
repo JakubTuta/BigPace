@@ -93,6 +93,10 @@ Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Anything 
 
 `bigpace project list` shows what each project will get. Check commands are chosen when a project is added, so **if you added one before this version, add it again**.
 
+## Tests that need settings
+
+If a project's tests read a file that git ignores, such as `.env.test`, name it on the **Projects** page under **Test environment file**. Each task gets a copy before anything runs, and it is never committed. Agents can read it, so it must hold test values only, never real secrets. Git has to ignore the file, or it is refused.
+
 ## Limits of this version
 
 - Work happens only while the app (open or in the tray) or `bigpace work` is running. Quitting ends the running step; it continues next time.
