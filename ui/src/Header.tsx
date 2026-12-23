@@ -28,6 +28,9 @@ export function Header({ overview, onNewTask }: Props) {
   const noProjects = !overview?.projects.length;
   const counts = overview?.counts;
   const usage = overview?.usage;
+  const credits = overview?.credits;
+  // chosen in Settings, the plan's limits don't matter
+  const onPlan = !credits?.chosen;
   return (
     <header className="header">
       <div className="counts">
@@ -49,10 +52,24 @@ export function Header({ overview, onNewTask }: Props) {
         ))}
       </div>
       <div className="header-end">
-        <span className="plan">Pro plan</span>
-        <Usage name="5-hour" used={usage?.five_hour ?? null} note={usage?.resets} />
-        <Usage name="Weekly" used={usage?.weekly ?? null} />
-        {usage?.as_of && <span className="as-of">as of {usage.as_of}</span>}
+        <span className="plan">
+          {!credits && 'Pro plan'}
+          {credits?.chosen && 'API credits'}
+          {credits && !credits.chosen && `API credits until ${credits.until}`}
+        </span>
+        {onPlan && (
+          <>
+            <Usage name="5-hour" used={usage?.five_hour ?? null} note={usage?.resets} />
+            <Usage name="Weekly" used={usage?.weekly ?? null} />
+            {usage?.as_of && <span className="as-of">as of {usage.as_of}</span>}
+          </>
+        )}
+        {credits && (
+          <span className="usage-text">
+            Today about <strong>${credits.today.toFixed(2)}</strong> · month{' '}
+            <strong>${credits.month.toFixed(2)}</strong>
+          </span>
+        )}
         <button
           type="button"
           className="button light"

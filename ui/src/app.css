@@ -1274,7 +1274,8 @@ code {
 
 .settings select,
 .settings input[type='text'],
-.settings input[type='time'] {
+.settings input[type='time'],
+.key-form input {
   height: var(--control-height);
   padding: 0 14px;
   border: 1px solid var(--line-field);
@@ -1289,7 +1290,8 @@ code {
   padding: 0 10px;
 }
 
-.settings :is(select, input):focus-visible {
+.settings :is(select, input):focus-visible,
+.key-form input:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
@@ -1313,6 +1315,35 @@ code {
 
 .status.bad {
   color: var(--signal-error);
+}
+
+.api-key {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--space-8);
+}
+
+.api-key h2 {
+  margin: 0;
+  font: var(--type-section-title);
+}
+
+.key-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.key-form input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.tick:has(input:disabled),
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .tick {

@@ -31,6 +31,8 @@ export interface Overview {
   projects: { name: string; open: number }[];
   queues: QueueRow[];
   counts: { needs: number; running: number; waiting: number };
+  /** Set while API credits are what an agent run would be paid with. */
+  credits: (Spend & { chosen: boolean; until: string | null }) | null;
   usage: {
     five_hour: number | null;
     resets: string | null;
@@ -391,8 +393,20 @@ export interface Settings {
   pause_queue: boolean;
   risky_areas: string[];
   credits_off: boolean;
+  billing: Billing;
+  /** While the plan is at its limit, go on with API credits instead of waiting. */
+  switch_at_limit: boolean;
   quick_add: boolean;
   notes: NoteSettings;
+}
+
+/** What agents are paid with: the claude.ai plan, or pre-paid API credits. */
+export type Billing = 'plan' | 'credits';
+
+/** Dollars of API credits, as Claude estimates them. */
+export interface Spend {
+  today: number;
+  month: number;
 }
 
 /** When a kind of note is written by itself. */
@@ -431,6 +445,7 @@ export interface SettingsPage {
   start_at_login: boolean;
   /** Where notes go when no folder is chosen. */
   documents_notes: string;
+  spent: Spend;
 }
 
 export interface Tool {
@@ -491,6 +506,19 @@ export function setStartAtLogin(on: boolean): Promise<boolean> {
 
 export function checkSignIn(): Promise<void> {
   return invoke('check_sign_in');
+}
+
+export function apiKeySaved(): Promise<boolean> {
+  return invoke<boolean>('api_key_saved');
+}
+
+/** False if Anthropic could not be reached to check the key; it is saved all the same. */
+export function saveApiKey(key: string): Promise<boolean> {
+  return invoke<boolean>('save_api_key', { key });
+}
+
+export function removeApiKey(): Promise<Settings> {
+  return invoke<Settings>('remove_api_key');
 }
 
 export function checkSystem(): Promise<SystemCheck> {
