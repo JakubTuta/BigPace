@@ -30,6 +30,8 @@ pub fn arguments(request: &AgentRequest) -> Vec<String> {
         "none",
         "--model",
         request.model,
+        "--effort",
+        request.effort.name(),
         "--tools",
     ]
     .map(String::from)
@@ -328,12 +330,14 @@ impl AgentRunner for ClaudeCli {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::Effort;
 
     fn request(role: Role) -> AgentRequest {
         AgentRequest {
             task: "t-1".into(),
             role,
             model: "sonnet",
+            effort: Effort::Medium,
             prompt: String::new(),
             instructions: String::new(),
             schema: json!({"type": "object"}),
@@ -469,6 +473,8 @@ mod tests {
             }
             let position = args.iter().position(|a| a == "--permission-prompts");
             assert_eq!(args[position.unwrap() + 1], "none");
+            let position = args.iter().position(|a| a == "--effort");
+            assert_eq!(args[position.unwrap() + 1], "medium");
             assert!(!args.iter().any(|a| a.contains("dangerously")));
             assert_eq!(args.iter().any(|a| a == "--settings"), role.writes());
         }

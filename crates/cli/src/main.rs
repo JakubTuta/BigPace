@@ -21,7 +21,7 @@ use bigpace_engine::settings::{self, Settings};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
-use bigpace_engine::task::{Check, Finish, Project, Task};
+use bigpace_engine::task::{Check, Effort, Finish, Model, Project, Task};
 use bigpace_engine::tools;
 
 #[derive(Parser)]
@@ -258,17 +258,19 @@ fn stats_report(store: &Store) -> Result<()> {
     }
 
     println!(
-        "\n{:<12}  {:<7}  {:>4}  {:>9}  {:>7}  {:>7}  {:>9}",
-        "role", "model", "runs", "no answer", "minutes", "output", "API price"
+        "\n{:<12}  {:<7}  {:<6}  {:>4}  {:>9}  {:>7}  {:>7}  {:>9}",
+        "role", "model", "effort", "runs", "no answer", "minutes", "output", "API price"
     );
-    let mut kinds: BTreeMap<(&str, &str), Vec<&Run>> = BTreeMap::new();
+    let mut kinds: BTreeMap<(&str, &str, &str), Vec<&Run>> = BTreeMap::new();
     for run in &all {
-        kinds.entry((&run.role, &run.model)).or_default().push(run);
+        let effort = run.effort.map_or("-", Effort::name);
+        let kind = (run.role.as_str(), run.model.as_str(), effort);
+        kinds.entry(kind).or_default().push(run);
     }
-    for ((role, model), runs) in kinds {
+    for ((role, model, effort), runs) in kinds {
         let total = Total::of(runs);
         println!(
-            "{role:<12}  {model:<7}  {:>4}  {:>9}  {:>7.1}  {:>6.1}k  {:>9.2}",
+            "{role:<12}  {model:<7}  {effort:<6}  {:>4}  {:>9}  {:>7.1}  {:>6.1}k  {:>9.2}",
             total.runs,
             total.unanswered,
             total.seconds / 60.0,
@@ -598,14 +600,16 @@ fn report(store: &Store, task: &Task) -> Result<()> {
             };
             println!("Plan: {plan}");
             println!("Rounds: up to {}", form.max_rounds);
-            let models = form.models;
+            let (models, efforts) = (form.models, form.efforts);
+            let with = |model: Model, effort: Effort| format!("{} {}", model.name(), effort.name());
             println!(
-                "Models: planner {}, tester {}, implementer {} (last round {}), reviewer {}",
-                models.planner.name(),
-                models.tester.name(),
-                models.implementer.name(),
-                models.last_round.name(),
-                models.reviewer.name()
+                "Models and effort: planner {}, tester {}, implementer {} (last round {}), \
+                 reviewer {}",
+                with(models.planner, efforts.planner),
+                with(models.tester, efforts.tester),
+                with(models.implementer, efforts.implementer),
+                with(models.last_round, efforts.last_round),
+                with(models.reviewer, efforts.reviewer)
             );
             for item in &form.done_when {
                 println!("Done when: {item}");

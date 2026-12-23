@@ -150,14 +150,19 @@ export interface NewTask {
 
 export type Model = 'haiku' | 'sonnet' | 'opus';
 
-/** Who does each phase of a task. */
-export interface Models {
-  planner: Model;
-  tester: Model;
-  implementer: Model;
-  last_round: Model;
-  reviewer: Model;
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** A choice for each phase of a task. */
+export interface Phases<T> {
+  planner: T;
+  tester: T;
+  implementer: T;
+  last_round: T;
+  reviewer: T;
 }
+
+export type Models = Phases<Model>;
+export type Efforts = Phases<Effort>;
 
 /** What is confirmed before a task starts. */
 export interface Confirm {
@@ -167,6 +172,7 @@ export interface Confirm {
   approve_plan: boolean;
   tests_first: boolean;
   models: Models;
+  efforts: Efforts;
   max_rounds: number;
   finish: Finish;
   start: When;
@@ -179,12 +185,13 @@ export interface SetupForm {
   approve_plan: boolean;
   tests_first: boolean;
   models: Models;
+  efforts: Efforts;
   max_rounds: number;
   finish: Finish;
   /** Why the plan and its approval stay on whatever size is chosen. */
   locked: string | null;
   has_tests: boolean;
-  usual: Record<Size, Models>;
+  usual: Record<Size, { models: Models; efforts: Efforts }>;
   finishes: FinishOption[];
   queues: { name: string; last: string | null }[];
   /** When the usage limit resets, if that is known. */
@@ -387,11 +394,16 @@ export interface Settings {
   quick_add: boolean;
 }
 
+export interface ModelChoice {
+  model: Model;
+  effort: Effort;
+}
+
 export interface ModelRow {
   role: string;
-  small: string;
-  normal: string;
-  critical: string;
+  small: ModelChoice;
+  normal: ModelChoice;
+  critical: ModelChoice;
 }
 
 export interface SettingsPage {

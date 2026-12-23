@@ -12,7 +12,7 @@ use crate::queue::{self, Advance, LONGEST_NAME, Queue};
 use crate::settings::{self, MOST_ROUNDS};
 use crate::state::{Event, State, transition};
 use crate::store::Store;
-use crate::task::{Finish, Gate, Models, Project, Size, Task};
+use crate::task::{Efforts, Finish, Gate, Models, Project, Size, Task};
 use crate::worker::now;
 
 /// Everything the New task form offers.
@@ -321,6 +321,7 @@ pub fn change(store: &Store, id: u64, new: NewTask) -> Result<Task> {
             task.plan_step = true;
             task.tests_first = true;
             task.models = None;
+            task.efforts = None;
             task.setup = None;
             task.queue = None;
             task.start_at = None;
@@ -333,12 +334,25 @@ pub fn change(store: &Store, id: u64, new: NewTask) -> Result<Task> {
     Ok(task)
 }
 
-/// The usual models for each size.
+/// What is usual for each size.
 #[derive(Debug, Serialize)]
 pub struct Usual {
-    pub small: Models,
-    pub normal: Models,
-    pub critical: Models,
+    pub small: Choices,
+    pub normal: Choices,
+    pub critical: Choices,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Choices {
+    pub models: Models,
+    pub efforts: Efforts,
+}
+
+fn usual(size: Size) -> Choices {
+    Choices {
+        models: models::for_size(size),
+        efforts: models::efforts_for(size),
+    }
 }
 
 /// What the person confirms or changes before a task starts.
@@ -350,6 +364,7 @@ pub struct SetupForm {
     pub approve_plan: bool,
     pub tests_first: bool,
     pub models: Models,
+    pub efforts: Efforts,
     pub max_rounds: u32,
     pub finish: Finish,
     /// Why the plan and its approval stay on whatever size is chosen.
@@ -398,14 +413,17 @@ pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
         approve_plan: task.plan_first,
         tests_first: task.tests_first,
         models: task.models.unwrap_or_else(|| models::for_size(task.size)),
+        efforts: task
+            .efforts
+            .unwrap_or_else(|| models::efforts_for(task.size)),
         max_rounds: task.max_rounds,
         finish: task.finish,
         locked: locked.map(String::from),
         has_tests: project.gate == Gate::Tests,
         usual: Usual {
-            small: models::for_size(Size::Small),
-            normal: models::for_size(Size::Normal),
-            critical: models::for_size(Size::Critical),
+            small: usual(Size::Small),
+            normal: usual(Size::Normal),
+            critical: usual(Size::Critical),
         },
         finishes: choices(&project),
         queues,
@@ -428,6 +446,7 @@ pub struct Confirm {
     pub approve_plan: bool,
     pub tests_first: bool,
     pub models: Models,
+    pub efforts: Efforts,
     pub max_rounds: u32,
     pub finish: Finish,
     #[serde(default)]
@@ -444,6 +463,7 @@ pub fn as_suggested(store: &Store, id: u64) -> Result<Confirm> {
         approve_plan: form.approve_plan,
         tests_first: form.tests_first,
         models: form.models,
+        efforts: form.efforts,
         max_rounds: form.max_rounds,
         finish: form.finish,
         start: When::Now,
@@ -483,6 +503,7 @@ pub fn confirm(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
         task.plan_first = locked || (chosen.plan && chosen.approve_plan);
         task.tests_first = chosen.tests_first;
         task.models = Some(chosen.models);
+        task.efforts = Some(chosen.efforts);
         task.max_rounds = chosen.max_rounds;
         task.finish = chosen.finish;
         let queue = held.queue.as_ref().map(|queue| queue.name.clone());

@@ -305,7 +305,8 @@ fn facts(store: &Store, task: &Task, project: &Project) -> Result<Vec<Fact>> {
     ];
     let mut models: Vec<String> = Vec::new();
     for run in store.runs(task.id)? {
-        let used = format!("{} {}", run.role, run.model);
+        let effort = run.effort.map(|effort| format!(" ({})", effort.name()));
+        let used = format!("{} {}{}", run.role, run.model, effort.unwrap_or_default());
         if !models.contains(&used) {
             models.push(used);
         }

@@ -34,16 +34,45 @@ impl Model {
     }
 }
 
-/// Who does each phase of a task.
+/// How long a model thinks before and while it works. More costs more of the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Models {
-    pub planner: Model,
-    pub tester: Model,
-    pub implementer: Model,
-    /// The implementer in the last round it has.
-    pub last_round: Model,
-    pub reviewer: Model,
+#[serde(rename_all = "snake_case")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
 }
+
+impl Effort {
+    /// As Claude Code's `--effort` takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+}
+
+/// A choice for each phase of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Phases<T> {
+    pub planner: T,
+    pub tester: T,
+    pub implementer: T,
+    /// The implementer in the last round it has.
+    pub last_round: T,
+    pub reviewer: T,
+}
+
+/// Who does each phase.
+pub type Models = Phases<Model>;
+/// How hard each phase is thought about.
+pub type Efforts = Phases<Effort>;
 
 /// What setup found out about a task, beyond the settings it suggested.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -174,6 +203,9 @@ pub struct Task {
     /// None to go by the size.
     #[serde(default)]
     pub models: Option<Models>,
+    /// None to go by the size.
+    #[serde(default)]
+    pub efforts: Option<Efforts>,
     #[serde(default)]
     pub setup: Option<SetupNotes>,
     pub max_rounds: u32,
@@ -291,6 +323,7 @@ impl Task {
             plan_step: true,
             tests_first: true,
             models: None,
+            efforts: None,
             setup: None,
             max_rounds: 3,
             state: State::New,

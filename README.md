@@ -30,7 +30,7 @@ bigpace stats                                  # rounds, time and plan usage, pe
 
 Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On **Projects**, **Add project** takes a folder, shows the check commands it found for you to confirm, and lets you run each one once in the sandbox. **New task** (Ctrl+N) adds a task: project, title, description and "Done when".
 
-**Run setup** on the task has an agent look at the project and suggest how to work on it: size, whether to write a plan, and a model for each phase. You change what you like, choose the fix rounds, what happens when it's done and when it starts (now, in a queue, at a time or after your usage limit resets), and confirm. Nothing is written before that.
+**Run setup** on the task has an agent look at the project and suggest how to work on it: size, whether to write a plan, and a model for each phase. You change what you like, set how much effort each phase gets, choose the fix rounds, what happens when it's done and when it starts (now, in a queue, at a time or after your usage limit resets), and confirm. Nothing is written before that.
 
 **A project** can also be added without a test command: either its first task sets tests up, and asks you to allow the command before using it, or its tasks run with no test gate, carry a warning and are never merged by the app on its own. **Ask scout** has an agent read the project and suggest the commands; you still confirm them. A project's page holds its branches, the paths where a change is risky, and **Remove project**, which leaves the folder and its branches alone.
 

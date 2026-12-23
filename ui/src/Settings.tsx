@@ -11,6 +11,7 @@ import {
   type SettingsPage,
   type SystemCheck,
 } from './api';
+import { effortNames } from './effort';
 import { Icon } from './Icon';
 import { Switch } from './Switch';
 
@@ -173,7 +174,7 @@ function Models({ models }: { models: SettingsPage['models'] }) {
     <>
       <div className="panel-head">
         <h1>Models</h1>
-        <p className="panel-note">Setup suggests a model for each phase from this. You can change it per task.</p>
+        <p className="panel-note">Setup suggests a model and effort for each phase from this. You can change both per task.</p>
       </div>
       <table>
         <thead>
@@ -188,9 +189,11 @@ function Models({ models }: { models: SettingsPage['models'] }) {
           {models.map((row) => (
             <tr key={row.role}>
               <th scope="row">{row.role}</th>
-              <td className="model">{row.small}</td>
-              <td className="model">{row.normal}</td>
-              <td className="model">{row.critical}</td>
+              {[row.small, row.normal, row.critical].map((choice, size) => (
+                <td key={size}>
+                  <span className="model">{choice.model}</span> · {effortNames[choice.effort]}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>

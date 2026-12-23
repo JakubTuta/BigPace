@@ -22,7 +22,7 @@ use crate::newtask;
 use crate::publish;
 use crate::sandbox::CommandResult;
 use crate::store::Request;
-use crate::task::{Checks, Finish, Gate, Size};
+use crate::task::{Checks, Effort, Finish, Gate, Size};
 
 fn git(folder: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
@@ -1388,16 +1388,22 @@ fn setup_suggests_and_waits_then_a_task_without_a_plan_goes_straight_to_the_chan
     assert_eq!(fixture.sandbox.removed(), ["t-1"]);
 
     fixture.more(vec![good_implementer(), reviewer(true)]);
-    let chosen = newtask::as_suggested(&fixture.store, fixture.task).unwrap();
+    let mut chosen = newtask::as_suggested(&fixture.store, fixture.task).unwrap();
+    // usual for the small task setup made of it, until the person says otherwise
+    assert_eq!(chosen.efforts.implementer, Effort::Medium);
+    chosen.efforts.implementer = Effort::Max;
     newtask::confirm(&fixture.store, fixture.task, chosen).unwrap();
     let task = fixture.advance();
     assert_eq!(task.state, State::Done);
     assert!(fixture.all_turns_used());
-    // the implementer is told what setup saw, and runs on the model it was given
+    let effort: Vec<_> = fixture.store.runs(fixture.task).unwrap();
+    let effort: Vec<_> = effort.iter().map(|run| run.effort.unwrap()).collect();
+    assert_eq!(effort, [Effort::Medium, Effort::Max, Effort::Medium]);
+    // the implementer is told what setup saw, and runs as it was confirmed
     assert!(fixture.agent.prompts.borrow()[1].contains("Add feature.txt at the top."));
     let history = fixture.store.history(fixture.task).unwrap();
     let said = |line: &str| history.iter().any(|entry| entry.text == line);
-    assert!(said("implementer started (haiku)"));
+    assert!(said("implementer started (haiku, max effort)"));
     assert!(said("Round 1: checks passed"));
     assert!(
         !history

@@ -569,6 +569,7 @@ fn ask_scout(
         task: SCOUT.into(),
         role: Role::Scout,
         model: Role::Scout.model(Default::default(), false),
+        effort: Role::Scout.effort(Default::default()),
         prompt: "Find the commands that set up, test, lint, type-check and build this project."
             .into(),
         instructions: prompts::instructions(
@@ -585,6 +586,7 @@ fn ask_scout(
         &Run {
             role: Role::Scout.name().into(),
             model: request.model.into(),
+            effort: Some(request.effort),
             answered: matches!(report.end, AgentEnd::Ok(_)),
             spent: report.spent,
             usage: report.usage,

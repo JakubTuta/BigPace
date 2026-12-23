@@ -207,6 +207,7 @@ impl Engine<'_> {
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = self.repo(task).show(base, "CLAUDE.md");
         let model = models::of_task(task, role, last_round);
+        let effort = models::effort_of_task(task, role, last_round);
         let number = self.store.history(task.id)?.len();
         let step = format!("{:?}", task.state);
         let resume = self.store.session(task.id, &step)?;
@@ -214,6 +215,7 @@ impl Engine<'_> {
             task: task.key(),
             role,
             model,
+            effort,
             prompt: match &resume {
                 Some(_) => prompts::resume(task),
                 None => prompt,
@@ -231,7 +233,8 @@ impl Engine<'_> {
         } else {
             "started"
         };
-        self.note(task, &format!("{} {started} ({model})", role.name()))?;
+        let (who, how) = (role.name(), effort.name());
+        self.note(task, &format!("{who} {started} ({model}, {how} effort)"))?;
         let mut saved = Ok(());
         let report = self.agent.run(&request, &mut |session| {
             saved = self.store.set_session(task.id, &step, session);
@@ -240,6 +243,7 @@ impl Engine<'_> {
         let run = Run {
             role: role.name().into(),
             model: model.into(),
+            effort: Some(effort),
             answered: matches!(report.end, AgentEnd::Ok(_)),
             spent: report.spent,
             usage: report.usage,
@@ -746,6 +750,8 @@ fn allow_for_gate(plan: &mut Plan, project: &Project) {
 fn suggest(task: &mut Task, answer: SetupAnswer) {
     task.size = answer.size;
     task.models = Some(answer.models);
+    // a new suggestion starts again from what is usual for its size
+    task.efforts = None;
     task.tests_first = answer.tests_first;
     if task.done_when.is_empty() {
         task.done_when = answer

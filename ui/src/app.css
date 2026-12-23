@@ -610,10 +610,15 @@ code {
 
 .setup-models {
   grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: var(--space-12);
+  gap: var(--space-8);
 }
 
-.setup-models label {
+/* five side by side, and "Extra high" still fits */
+.form .setup-models select {
+  padding: 0 var(--space-4);
+}
+
+.setup-models > div {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -1378,7 +1383,7 @@ code {
   color: var(--text-secondary);
 }
 
-.settings td.model {
+.settings td .model {
   text-transform: capitalize;
 }
 

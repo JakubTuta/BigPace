@@ -24,7 +24,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | # | Step | Who | What the app enforces |
 |---|---|---|---|
 | 0 | Intake | Me | Local form or GitHub issue: project, title, description and "Done when". Issues wait in an inbox until I add them. Nothing runs by itself |
-| 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
+| 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose effort, rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
 | 2 | Prepare | App | New repository from the latest base branch, the toolchains the project pins, setup command, baseline check run. Already failing: ask me |
 | 3 | Plan | Planner, unless setup said none | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
 | 4 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
@@ -42,7 +42,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 - **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
 - **States** follow spec section 6, without the AO actions.
 
-### Models by task size
+### Models and effort by task size
 
 The usual choice. Setup suggests a model for each phase, going by this, and I can change them per task. Setup itself runs on Sonnet.
 
@@ -53,6 +53,15 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 | Implementer, rounds 1–2 | Sonnet | Sonnet | Opus |
 | Implementer, last round | Sonnet | Opus | Opus |
 | Reviewer | Sonnet | Opus | Opus |
+
+**Effort** is always passed, so it doesn't move when Claude Code changes its default ([0028](decisions/0028-effort.md)). It goes by size, and I can change it per phase in setup:
+
+| Role | Small | Normal | Critical |
+|---|---|---|---|
+| Planner, implementer, reviewer | medium | high | xhigh |
+| Tester | medium | high | high |
+
+Setup and the scout run at medium. `max` is never suggested.
 
 The **scout** is no step of a task: Haiku, on request, suggests a project's check commands.
 
@@ -101,6 +110,7 @@ Verified on Claude Code 2.1.355 on native Windows (see [spike-results.md](spike-
 claude -p --output-format stream-json --verbose
   --restricted --safe-mode --strict-mcp-config
   --model <by role and size>
+  --effort <by role and size>
   --tools <by role>
   --permission-prompts none
   --append-system-prompt-file <role prompt + project instructions>

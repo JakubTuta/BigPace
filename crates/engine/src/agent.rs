@@ -7,11 +7,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::Role;
+use crate::task::Effort;
 
 pub struct AgentRequest {
     pub task: String,
     pub role: Role,
     pub model: &'static str,
+    pub effort: Effort,
     /// Sent on stdin.
     pub prompt: String,
     /// The role prompt and the project's instructions.

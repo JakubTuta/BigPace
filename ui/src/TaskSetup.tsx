@@ -5,6 +5,8 @@ import {
   readAutoMergeRefusal,
   readSetupForm,
   type Advance,
+  type Effort,
+  type Efforts,
   type Finish,
   type Model,
   type Models,
@@ -13,6 +15,7 @@ import {
   type When,
 } from './api';
 import { Criteria } from './Criteria';
+import { effortNames } from './effort';
 import { Switch } from './Switch';
 
 const sizes: { value: Size; label: string }[] = [
@@ -34,6 +37,8 @@ const models: { value: Model; label: string }[] = [
   { value: 'sonnet', label: 'Sonnet' },
   { value: 'opus', label: 'Opus' },
 ];
+
+const efforts = Object.entries(effortNames) as [Effort, string][];
 
 const outcomes: Record<Finish, string> = {
   pull_request: 'opens a PR',
@@ -71,6 +76,7 @@ interface Values {
   approve: boolean;
   testsFirst: boolean;
   models: Models;
+  efforts: Efforts;
   rounds: number;
   finish: Finish;
   start: Start;
@@ -89,6 +95,7 @@ function initial(form: SetupForm): Values {
     approve: form.approve_plan,
     testsFirst: form.tests_first,
     models: form.models,
+    efforts: form.efforts,
     rounds: form.max_rounds,
     finish: form.finish,
     start: form.queue ? 'queue' : form.after_reset ? 'reset' : form.time ? 'time' : 'now',
@@ -181,6 +188,9 @@ function Fields({ id, project, seen, running, onDone, form }: Props & { form: Se
           models: keepFixing
             ? values.models
             : { ...values.models, last_round: values.models.implementer },
+          efforts: keepFixing
+            ? values.efforts
+            : { ...values.efforts, last_round: values.efforts.implementer },
           max_rounds: values.rounds,
           finish: finish.value,
           start: when,
@@ -236,13 +246,12 @@ function Fields({ id, project, seen, running, onDone, form }: Props & { form: Se
               type="button"
               className="chip layered"
               aria-pressed={values.size === size.value}
-              // each size has its usual models; the suggested one keeps what was suggested
-              onClick={() =>
-                change({
-                  size: size.value,
-                  models: size.value === form.size ? form.models : form.usual[size.value],
-                })
-              }
+              // each size has its usual models and effort; the suggested one keeps what the
+              // form opened with
+              onClick={() => {
+                const usual = size.value === form.size ? form : form.usual[size.value];
+                change({ size: size.value, models: usual.models, efforts: usual.efforts });
+              }}
             >
               {size.label}
             </button>
@@ -280,15 +289,17 @@ function Fields({ id, project, seen, running, onDone, form }: Props & { form: Se
         )}
       </div>
       <fieldset className="field">
-        <legend>Models</legend>
+        <legend>Model and effort</legend>
+        <p className="hint">Higher effort thinks longer and uses more of your plan.</p>
         <div className="setup-models">
           {phases
             .filter((phase) => plan || phase.key !== 'planner')
             .filter((phase) => keepFixing || phase.key !== 'last_round')
             .map((phase) => (
-              <label key={phase.key}>
-                {phase.label}
+              <div key={phase.key}>
+                <span>{phase.label}</span>
                 <select
+                  aria-label={`${phase.label}: model`}
                   value={values.models[phase.key]}
                   onChange={(event) =>
                     change({
@@ -302,7 +313,22 @@ function Fields({ id, project, seen, running, onDone, form }: Props & { form: Se
                     </option>
                   ))}
                 </select>
-              </label>
+                <select
+                  aria-label={`${phase.label}: effort`}
+                  value={values.efforts[phase.key]}
+                  onChange={(event) =>
+                    change({
+                      efforts: { ...values.efforts, [phase.key]: event.target.value as Effort },
+                    })
+                  }
+                >
+                  {efforts.map(([value, name]) => (
+                    <option key={value} value={value}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             ))}
         </div>
       </fieldset>

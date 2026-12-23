@@ -1,10 +1,10 @@
-//! Which model and tools each role gets.
+//! Which model, effort and tools each role gets.
 
 use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::task::{Model, Models, Size, Task};
+use crate::task::{Effort, Efforts, Model, Models, Phases, Size, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -67,6 +67,29 @@ impl Role {
         };
         if opus { "opus" } else { "sonnet" }
     }
+
+    /// Never `Max` unless the person asks: it can use up the 5-hour window quickly.
+    pub fn effort(self, size: Size) -> Effort {
+        match (self, size) {
+            (Role::Scout | Role::Setup, _) | (_, Size::Small) => Effort::Medium,
+            (_, Size::Normal) | (Role::Tester, Size::Critical) => Effort::High,
+            (_, Size::Critical) => Effort::Xhigh,
+        }
+    }
+}
+
+impl<T: Copy> Phases<T> {
+    /// What was chosen for `role`; nothing for the roles that are no phase of a task.
+    fn of(&self, role: Role, last_round: bool) -> Option<T> {
+        match role {
+            Role::Planner => Some(self.planner),
+            Role::Tester => Some(self.tester),
+            Role::Implementer if last_round => Some(self.last_round),
+            Role::Implementer => Some(self.implementer),
+            Role::Reviewer => Some(self.reviewer),
+            Role::Setup | Role::Scout => None,
+        }
+    }
 }
 
 /// The usual choice for a size.
@@ -85,29 +108,44 @@ pub fn for_size(size: Size) -> Models {
     }
 }
 
+/// The usual effort for a size.
+pub fn efforts_for(size: Size) -> Efforts {
+    Efforts {
+        planner: Role::Planner.effort(size),
+        tester: Role::Tester.effort(size),
+        implementer: Role::Implementer.effort(size),
+        last_round: Role::Implementer.effort(size),
+        reviewer: Role::Reviewer.effort(size),
+    }
+}
+
 /// The model this task's `role` runs on: what was chosen for it, or else by its size.
 pub fn of_task(task: &Task, role: Role, last_round: bool) -> &'static str {
-    let chosen = task.models.and_then(|models| match role {
-        Role::Planner => Some(models.planner),
-        Role::Tester => Some(models.tester),
-        Role::Implementer if last_round => Some(models.last_round),
-        Role::Implementer => Some(models.implementer),
-        Role::Reviewer => Some(models.reviewer),
-        Role::Setup | Role::Scout => None,
-    });
-    match chosen {
+    match task.models.and_then(|chosen| chosen.of(role, last_round)) {
         Some(model) => model.name(),
         None => role.model(task.size, last_round),
     }
 }
 
-/// Who gets which model, as Settings shows it.
+/// The effort it runs with, the same way.
+pub fn effort_of_task(task: &Task, role: Role, last_round: bool) -> Effort {
+    let chosen = task.efforts.and_then(|chosen| chosen.of(role, last_round));
+    chosen.unwrap_or_else(|| role.effort(task.size))
+}
+
+/// Who gets which model and effort, as Settings shows it.
 #[derive(Debug, Serialize)]
 pub struct ModelRow {
     pub role: &'static str,
-    pub small: &'static str,
-    pub normal: &'static str,
-    pub critical: &'static str,
+    pub small: Choice,
+    pub normal: Choice,
+    pub critical: Choice,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Choice {
+    pub model: &'static str,
+    pub effort: Effort,
 }
 
 pub fn table() -> Vec<ModelRow> {
@@ -120,11 +158,17 @@ pub fn table() -> Vec<ModelRow> {
         ("Reviewer", Role::Reviewer, false),
     ]
     .into_iter()
-    .map(|(role, who, last_round)| ModelRow {
-        role,
-        small: who.model(Size::Small, last_round),
-        normal: who.model(Size::Normal, last_round),
-        critical: who.model(Size::Critical, last_round),
+    .map(|(role, who, last_round)| {
+        let choice = |size| Choice {
+            model: who.model(size, last_round),
+            effort: who.effort(size),
+        };
+        ModelRow {
+            role,
+            small: choice(Size::Small),
+            normal: choice(Size::Normal),
+            critical: choice(Size::Critical),
+        }
     })
     .collect()
 }
@@ -149,5 +193,26 @@ mod tests {
             row(Size::Critical, false),
             ["opus", "sonnet", "opus", "opus"]
         );
+    }
+
+    #[test]
+    fn effort_follows_the_size_unless_the_task_says_otherwise() {
+        use Effort::*;
+        use Role::*;
+        let row = |size| [Planner, Tester, Implementer, Reviewer].map(|role| role.effort(size));
+        assert_eq!(row(Size::Small), [Medium; 4]);
+        assert_eq!(row(Size::Normal), [High; 4]);
+        assert_eq!(row(Size::Critical), [Xhigh, High, Xhigh, Xhigh]);
+
+        let mut task = Task::new(1, "p".into(), "t".into(), vec![], Size::Small);
+        assert_eq!(effort_of_task(&task, Implementer, true), Medium);
+        task.efforts = Some(Efforts {
+            last_round: Max,
+            ..efforts_for(Size::Normal)
+        });
+        assert_eq!(effort_of_task(&task, Implementer, false), High);
+        assert_eq!(effort_of_task(&task, Implementer, true), Max);
+        // setup decides the size, so it can't go by it or by an earlier choice
+        assert_eq!(effort_of_task(&task, Setup, false), Medium);
     }
 }

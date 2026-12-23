@@ -5,11 +5,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Spent, Usage};
+use crate::task::Effort;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Run {
     pub role: String,
     pub model: String,
+    /// Not recorded for runs from before it was chosen.
+    #[serde(default)]
+    pub effort: Option<Effort>,
     /// It gave an answer: not cut off, failed or stopped by the usage limit.
     pub answered: bool,
     pub spent: Option<Spent>,
@@ -74,6 +78,7 @@ mod tests {
         Run {
             role: role.into(),
             model: "sonnet".into(),
+            effort: None,
             answered,
             spent: Some(Spent {
                 seconds: 10.0,
