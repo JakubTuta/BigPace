@@ -34,7 +34,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 - **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
 - **Changes to an open PR** go through steps 6 to 8 again. With **Tests need to change too**, the tester goes first, and its tests may pass or fail at the start ([0033](decisions/0033-tests-in-change-requests.md)). Without it, a change that only touched tests stops at *Needs you*.
 - **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates step 5 is skipped, unless the planner says tests are asked for. Existing tests must keep passing. The implementer never writes tests.
-- **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
+- **Rust.** Files in a `tests/` folder, files named `tests.rs` and files ending in `_test.rs` or `_tests.rs` are test files; only the tester changes them. Unit tests often live inside source files (`#[cfg(test)] mod tests { ... }`); inline tests the implementer adds there don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
 - **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
 - **States** are defined in `state.rs`.
