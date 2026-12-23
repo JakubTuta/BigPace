@@ -18,7 +18,10 @@ pub fn is_test_file(path: &str) -> bool {
         "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"
     );
     let python = extension == "py";
+    // Only whole Rust test modules: a source file with inline tests also holds code.
+    let rust = name == "tests.rs" || name.ends_with("_test.rs") || name.ends_with("_tests.rs");
     in_test_folder
+        || rust
         || (script && (name.contains(".test.") || name.contains(".spec.")))
         || (python
             && (name.starts_with("test_") || name.ends_with("_test.py") || name == "conftest.py"))
