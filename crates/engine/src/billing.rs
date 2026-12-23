@@ -71,6 +71,8 @@ pub fn run(
         let mut saved = Ok(());
         let report = agent.run(&request, &mut |session| saved = started(session))?;
         saved?;
+        // a run takes minutes: what it says about the limit is as old as its end
+        let ended = crate::worker::now().max(now);
         store.save_run(
             task,
             &Run {
@@ -80,7 +82,7 @@ pub fn run(
                 answered: matches!(report.end, AgentEnd::Ok(_)),
                 spent: report.spent,
                 usage: report.usage,
-                at: now,
+                at: ended,
                 billing,
             },
         )?;
@@ -89,8 +91,8 @@ pub fn run(
         match report.end {
             AgentEnd::UsageLimit { resets_at } => {
                 // a minute's margin, and never a busy loop on a reset time that has passed
-                store.set_limit_until((resets_at + 60).max(now + 300))?;
-                if billing == Billing::Plan && pay(store, now)? == Pay::With(Billing::Credits) {
+                store.set_limit_until((resets_at + 60).max(ended + 300))?;
+                if billing == Billing::Plan && pay(store, ended)? == Pay::With(Billing::Credits) {
                     continue;
                 }
             }
@@ -113,7 +115,9 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::agent::Spent;
+    use crate::models::Role;
     use crate::settings::Settings;
+    use crate::task::Effort;
 
     fn run_at(at: u64, billing: Billing, cost_usd: f64) -> Run {
         Run {
@@ -152,6 +156,41 @@ mod tests {
         }
         let spent = store.spent(now).unwrap();
         assert_eq!((spent.today, spent.month), (0.5, 2.5));
+    }
+
+    #[test]
+    fn a_run_counts_from_when_it_ends() {
+        struct Limited;
+        impl AgentRunner for Limited {
+            fn run(&self, _: &AgentRequest, _: &mut dyn FnMut(&str)) -> Result<AgentReport> {
+                Ok(AgentReport {
+                    end: AgentEnd::UsageLimit { resets_at: 0 },
+                    usage: None,
+                    spent: None,
+                })
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        // one that has taken an hour
+        let started = crate::worker::now() - 3600;
+        let mut request = |billing| {
+            Ok(AgentRequest {
+                task: "t-1".into(),
+                role: Role::Planner,
+                model: "sonnet",
+                effort: Effort::Medium,
+                prompt: String::new(),
+                instructions: String::new(),
+                schema: serde_json::Value::Null,
+                log: folder.path().join("log"),
+                resume: None,
+                billing,
+            })
+        };
+        run(&store, &Limited, 1, started, &mut request, &mut |_| Ok(())).unwrap();
+        assert!(store.runs(1).unwrap()[0].at >= started + 3600);
+        assert!(store.limit_until().unwrap() >= started + 3600 + 300);
     }
 
     #[test]

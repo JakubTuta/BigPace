@@ -390,9 +390,12 @@ impl Forge for Gh {
             "--json",
             "comments,reviews",
         ])?;
+        // the newest hundred: on a long pull request those are the ones still to answer
         let on_code = gh_json(&[
             "api",
-            &format!("repos/{repo}/pulls/{number}/comments?per_page=100"),
+            &format!(
+                "repos/{repo}/pulls/{number}/comments?per_page=100&sort=created&direction=desc"
+            ),
         ])?;
         Ok(comments(&view, &on_code))
     }
