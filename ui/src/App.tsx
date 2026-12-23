@@ -22,6 +22,8 @@ import { Filter } from './Filter';
 import { Header } from './Header';
 import { Icon } from './Icon';
 import { useInbox } from './inbox';
+import { ReviewPanel } from './ReviewPanel';
+import { reviewKey, useReviews } from './reviews';
 import { Menu, type Page } from './Menu';
 import { NewTask, type Seed } from './NewTask';
 import { Notes } from './Notes';
@@ -200,6 +202,23 @@ export function App() {
   );
   // a problem line starts with the project it is about
   const issueProblems = inbox.problems.filter((line) => !project || line.startsWith(`${project}: `));
+  const reviews = useReviews(overview?.projects.map((p) => p.name).join('\n'), toast.show);
+  // the pull request that is open in place of a task
+  const [reviewed, setReviewed] = useState<string | null>(null);
+  const shownReviews = reviews.waiting.filter(
+    (found) =>
+      (!project || found.project === project) &&
+      [found.title, found.project, found.author, `#${found.number}`].some((text) =>
+        text.toLowerCase().includes(sought),
+      ),
+  );
+  const reviewProblems = reviews.problems.filter(
+    (line) => !project || line.startsWith(`${project}: `),
+  );
+  // one that has been reviewed leaves the list, and the panel with it
+  const review = reviews.waiting.find(
+    (found) => reviewKey(found) === reviewed && (!project || found.project === project),
+  );
   const fromIssue = (found: NewIssue) => {
     toast.show(`Reading issue #${found.number}`);
     readIssue(found.project, found.number).then(
@@ -250,6 +269,7 @@ export function App() {
   const arrived = made !== null && all.some((task) => task.id === made);
   useEffect(() => {
     if (!arrived) return;
+    setReviewed(null);
     setPicked(made);
     setMade(null);
   }, [arrived, made]);
@@ -341,9 +361,12 @@ export function App() {
                     }}
                     tasks={shown}
                     filtered={project !== null}
-                    selected={open?.id ?? null}
+                    selected={review ? null : (open?.id ?? null)}
                     doneOpen={doneOpen}
-                    onSelect={setPicked}
+                    onSelect={(id) => {
+                      setReviewed(null);
+                      setPicked(id);
+                    }}
                     queues={overview.queues}
                     onContinueQueue={(name) =>
                       continueQueue(name).then(
@@ -358,11 +381,26 @@ export function App() {
                     issues={newIssues}
                     problems={issueProblems}
                     onIssue={fromIssue}
+                    reviews={shownReviews}
+                    reviewProblems={reviewProblems}
+                    reviewing={review ? reviewKey(review) : null}
+                    drafting={reviews.drafting}
+                    onReview={(found) => setReviewed(reviewKey(found))}
                   />
                 </>
               )}
             </div>
-            {open ? (
+            {review ? (
+              <ReviewPanel
+                key={reviewKey(review)}
+                review={review}
+                drafting={reviews.drafting === reviewKey(review)}
+                busy={reviews.drafting !== null && reviews.drafting !== reviewKey(review)}
+                error={reviews.failed[reviewKey(review)] ?? null}
+                onDraft={() => reviews.draft(review.project, review.number)}
+                onDone={toast.show}
+              />
+            ) : open ? (
               <TaskPanel
                 // a half-written answer belongs to the task it was typed for
                 key={open.id}

@@ -16,6 +16,7 @@ use bigpace_engine::newtask::{self, NewTask};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
+use bigpace_engine::reviews;
 use bigpace_engine::runtime;
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
 use bigpace_engine::settings::{self, Settings};
@@ -24,6 +25,7 @@ use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
 use bigpace_engine::task::{Check, Effort, Finish, Gate, Model, Project, Task};
 use bigpace_engine::tools;
+use bigpace_engine::worker;
 
 #[derive(Parser)]
 #[command(version, about = "Agents plan, test, implement and review your tasks")]
@@ -44,6 +46,16 @@ enum Top {
     Inbox {
         #[arg(long)]
         project: Option<String>,
+    },
+    /// Teammates' pull requests that wait for your review
+    Reviews,
+    /// Have an agent draft a review of a pull request, for you to read. Nothing is posted
+    Review {
+        project: String,
+        number: u64,
+        /// Show the last draft instead of making one
+        #[arg(long)]
+        saved: bool,
     },
     /// What the agent runs took: rounds, time, tokens and plan usage
     Stats,
@@ -194,6 +206,12 @@ fn main() -> Result<()> {
         Top::Project(command) => project(&store, command),
         Top::Task(command) => task(&store, &sandbox, &data, command),
         Top::Inbox { project } => inbox(&store, project),
+        Top::Reviews => waiting_reviews(&store),
+        Top::Review {
+            project,
+            number,
+            saved,
+        } => review(&store, &data, &project, number, saved),
         Top::Stats => stats_report(&store),
         Top::Work { watch, parallel } => {
             if !drive(&data, parallel.map(Into::into), watch)? {
@@ -331,6 +349,50 @@ fn inbox(store: &Store, only: Option<String>) -> Result<()> {
         println!("No new issues are assigned to you.");
     }
     ensure!(found.problems.is_empty(), "{}", found.problems.join("\n"));
+    Ok(())
+}
+
+fn waiting_reviews(store: &Store) -> Result<()> {
+    let found = reviews::list(store, &github::review_requests)?;
+    for one in &found.waiting {
+        let draft = match (one.drafted, one.stale) {
+            (false, _) => "",
+            (true, false) => "  (drafted)",
+            (true, true) => "  (drafted, changed since)",
+        };
+        println!(
+            "{}  #{}  {}  by {}{draft}",
+            one.project, one.number, one.title, one.author
+        );
+    }
+    if !found.waiting.is_empty() {
+        println!("\nDraft a review: bigpace review <project> <number>");
+    } else if found.problems.is_empty() {
+        println!("No pull request waits for your review.");
+    }
+    ensure!(found.problems.is_empty(), "{}", found.problems.join("\n"));
+    Ok(())
+}
+
+fn review(store: &Store, data: &Path, project: &str, number: u64, saved: bool) -> Result<()> {
+    let draft = if saved {
+        store
+            .review(project, number)?
+            .context("no review of that pull request has been drafted")?
+    } else {
+        let sandbox = runtime::sandbox(data);
+        let agent = ClaudeCli {
+            cancel: Cancel::default(),
+        };
+        let outside = reviews::Outside {
+            sandbox: &sandbox,
+            agent: &agent,
+            forge: &Gh,
+        };
+        let logs = data.join("logs");
+        reviews::draft(store, &outside, project, number, &logs, worker::now())?
+    };
+    println!("{}  {}\n\n{}", draft.title, draft.url, draft.text());
     Ok(())
 }
 

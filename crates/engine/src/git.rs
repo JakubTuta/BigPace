@@ -90,6 +90,11 @@ impl Repo<'_> {
             .to_string())
     }
 
+    /// Where two branches parted.
+    pub fn merge_base(&self, one: &str, other: &str) -> Result<String> {
+        Ok(self.git(&["merge-base", one, other])?.trim().to_string())
+    }
+
     /// Whether `commit` is in the history of the branch.
     pub fn contains(&self, commit: &str) -> bool {
         self.git(&["merge-base", "--is-ancestor", commit, "HEAD"])

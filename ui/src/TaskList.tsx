@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
 
-import type { Group, NewIssue, QueueRow, Row } from './api';
+import type { Group, NewIssue, QueueRow, Row, Waiting } from './api';
 import { Icon } from './Icon';
+import { reviewKey } from './reviews';
 
 /** A group without words for being empty is only shown when it has tasks. */
 const groups: { group: Group; heading: string; empty: string | null }[] = [
@@ -44,12 +45,21 @@ interface Props {
   /** Why some couldn't be read. */
   problems: string[];
   onIssue: (issue: NewIssue) => void;
+  /** Teammates' pull requests that wait for your review. */
+  reviews: Waiting[];
+  reviewProblems: string[];
+  /** The one that is open, as reviewKey gives it. */
+  reviewing: string | null;
+  /** The one a review is being drafted for. */
+  drafting: string | null;
+  onReview: (review: Waiting) => void;
 }
 
 export function TaskList(props: Props) {
   const { tasks, filtered, selected, doneOpen, onSelect, onToggleDone } = props;
   const { issues, problems, onIssue, queues, onContinueQueue } = props;
   const { onDrop, onMenu, searching } = props;
+  const { reviews, reviewProblems, reviewing, drafting, onReview } = props;
   // the queued task being dragged
   const dragged = useRef<Row | null>(null);
   const rows = (list: Row[]) =>
@@ -176,6 +186,40 @@ export function TaskList(props: Props) {
           {problems.length > 0 && (
             <p className="group-empty" title={problems.join('\n')}>
               Couldn't read the issues from GitHub.
+            </p>
+          )}
+        </section>
+      )}
+      {(reviews.length > 0 || reviewProblems.length > 0) && (
+        <section className="group">
+          <h2 className="group-heading">Reviews for you</h2>
+          {reviews.map((review) => {
+            const key = reviewKey(review);
+            const state = review.stale ? 'Changed' : review.drafted ? 'Drafted' : '';
+            return (
+              <button
+                key={key}
+                type="button"
+                className="row layered"
+                aria-current={key === reviewing ? 'true' : undefined}
+                onClick={() => onReview(review)}
+              >
+                <span className="state-queued">
+                  <Icon name="review" />
+                </span>
+                <span className="row-text">
+                  <span className="row-title">{review.title}</span>
+                  <span className="row-meta">
+                    #{review.number} · {review.project} · {review.author}
+                  </span>
+                </span>
+                <span className="row-time">{key === drafting ? 'Drafting' : state}</span>
+              </button>
+            );
+          })}
+          {reviewProblems.length > 0 && (
+            <p className="group-empty" title={reviewProblems.join('\n')}>
+              Couldn't read the pull requests from GitHub.
             </p>
           )}
         </section>

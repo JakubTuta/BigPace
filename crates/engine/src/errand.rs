@@ -1,5 +1,5 @@
-//! One run of an agent outside any task: the scout, a meeting note. It reads a folder made for
-//! it, which is removed afterwards.
+//! One run of an agent outside any task: the scout, a meeting note, a review draft. It reads a
+//! folder made for it, which is removed afterwards.
 
 use std::path::{Path, PathBuf};
 
@@ -21,9 +21,17 @@ pub struct Errand<'a> {
     /// What the folder starts from: a ref of this repository.
     pub repo: &'a Path,
     pub start: &'a str,
-    pub prompt: String,
     pub log: PathBuf,
 }
+
+/// What the agent is told, put together once its folder is there.
+pub struct Brief {
+    pub prompt: String,
+    /// The commit the project's instructions are read from: one whose content is trusted.
+    pub trusted: String,
+}
+
+type Briefing<'a> = dyn FnMut(&Repo) -> Result<Brief> + 'a;
 
 /// Has an agent do an errand and returns its answer, or says why there is none.
 pub fn run<T: DeserializeOwned>(
@@ -32,6 +40,7 @@ pub fn run<T: DeserializeOwned>(
     agent: &dyn AgentRunner,
     now: u64,
     errand: Errand,
+    brief: &mut Briefing,
 ) -> Result<T> {
     // asked before a folder is made for it
     if let Pay::Wait(until) = billing::pay(store, now)? {
@@ -41,7 +50,7 @@ pub fn run<T: DeserializeOwned>(
         );
     }
     sandbox.create(errand.folder, errand.repo, errand.start, errand.folder)?;
-    let answer = ask(store, sandbox, agent, now, &errand);
+    let answer = ask(store, sandbox, agent, now, &errand, brief);
     // a failure to tidy up must not hide the answer
     let _ = sandbox.remove(errand.folder);
     answer
@@ -53,14 +62,16 @@ fn ask<T: DeserializeOwned>(
     agent: &dyn AgentRunner,
     now: u64,
     errand: &Errand,
+    brief: &mut Briefing,
 ) -> Result<T> {
     let folder = Repo {
         sandbox,
         task: errand.folder.into(),
         keep_out: Vec::new(),
     };
+    let Brief { prompt, trusted } = brief(&folder)?;
     // from the commit, not the folder: what is in a folder can't change what agents are told
-    let project_instructions = folder.show("HEAD", "CLAUDE.md");
+    let project_instructions = folder.show(&trusted, "CLAUDE.md");
     let role = errand.role;
     let mut request = |billing| -> Result<AgentRequest> {
         Ok(AgentRequest {
@@ -68,7 +79,7 @@ fn ask<T: DeserializeOwned>(
             role,
             model: role.model(Default::default(), false),
             effort: role.effort(Default::default()),
-            prompt: errand.prompt.clone(),
+            prompt: prompt.clone(),
             instructions: prompts::instructions(role, project_instructions.as_deref()),
             schema: prompts::schema(role),
             log: errand.log.clone(),

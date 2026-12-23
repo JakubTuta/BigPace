@@ -26,6 +26,7 @@ pub mod prompts;
 pub mod protect;
 pub mod publish;
 pub mod queue;
+pub mod reviews;
 pub mod runtime;
 pub mod sandbox;
 pub mod settings;

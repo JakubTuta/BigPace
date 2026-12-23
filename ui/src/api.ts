@@ -594,6 +594,57 @@ export interface IssueDraft {
   done_when: string[];
 }
 
+/** A teammate's pull request that waits for your review. */
+export interface Waiting {
+  project: string;
+  number: number;
+  title: string;
+  author: string;
+  drafted: boolean;
+  /** It has changed since the draft was made. */
+  stale: boolean;
+}
+
+export interface Reviews {
+  waiting: Waiting[];
+  /** One line per project whose pull requests couldn't be read. */
+  problems: string[];
+}
+
+export interface Finding {
+  blocking: boolean;
+  file: string | null;
+  line: number | null;
+  description: string;
+}
+
+export interface ShownReview {
+  draft: {
+    summary: string;
+    findings: Finding[];
+    questions: string[];
+    cut: boolean;
+  };
+  made: string;
+  text: string;
+}
+
+export function readReviews(): Promise<Reviews> {
+  return invoke<Reviews>('read_reviews');
+}
+
+export function readReview(project: string, number: number): Promise<ShownReview | null> {
+  return invoke<ShownReview | null>('read_review', { project, number });
+}
+
+export function draftReview(project: string, number: number): Promise<ShownReview> {
+  return invoke<ShownReview>('draft_review', { project, number });
+}
+
+export function openReview(project: string, number: number): Promise<void> {
+  return invoke('open_review', { project, number });
+}
+
 export function readInbox(): Promise<Inbox> {
   return invoke<Inbox>('read_inbox');
 }

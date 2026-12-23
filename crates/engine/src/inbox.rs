@@ -120,6 +120,15 @@ pub fn address(store: &Store, project: &str, number: u64) -> Result<String> {
     ))
 }
 
+/// The pull request's page, built the same way.
+pub fn pull_address(store: &Store, project: &str, number: u64) -> Result<String> {
+    let project = store.project(project)?;
+    Ok(format!(
+        "https://github.com/{}/pull/{number}",
+        project.on_github()?
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

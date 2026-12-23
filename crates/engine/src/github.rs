@@ -112,6 +112,11 @@ pub trait Forge {
     /// Merges now, or with `auto` once GitHub's rules are met.
     fn merge(&self, repo: &str, number: u64, auto: bool, subject: &str, body: &str) -> Result<()>;
     fn cancel_auto_merge(&self, repo: &str, number: u64) -> Result<()>;
+    /// What a pull request says about itself.
+    fn pull_text(&self, repo: &str, number: u64) -> Result<PullText>;
+    /// Brings a pull request's commits, also one from a fork, and returns the local ref that
+    /// now holds them.
+    fn fetch_pull(&self, local: &Path, number: u64) -> Result<String>;
 }
 
 /// The real thing.
@@ -200,6 +205,64 @@ pub fn issue(repo: &str, number: u64) -> Result<Issue> {
         "",
     )?;
     Ok(serde_json::from_str(&issue)?)
+}
+
+/// What a pull request says about itself.
+#[derive(Debug, Clone, Default)]
+pub struct PullText {
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub state: String,
+    pub author: String,
+    /// The branch it goes into.
+    pub base: String,
+}
+
+/// A pull request that asks for the user's review.
+#[derive(Debug, Clone)]
+pub struct Requested {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub head: String,
+}
+
+fn requested(listing: &Value) -> Vec<Requested> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    listing
+        .as_array()
+        .into_iter()
+        .flatten()
+        // a draft isn't waiting for anyone yet
+        .filter(|one| one["isDraft"] != true)
+        .filter_map(|one| {
+            Some(Requested {
+                number: one["number"].as_u64()?,
+                title: text(&one["title"]),
+                author: text(&one["author"]["login"]),
+                head: text(&one["headRefOid"]),
+            })
+        })
+        .collect()
+}
+
+/// Open pull requests that ask for the user's review, directly or through a team.
+pub fn review_requests(repo: &str) -> Result<Vec<Requested>> {
+    Ok(requested(&gh_json(&[
+        "pr",
+        "list",
+        "-R",
+        repo,
+        "--search",
+        "review-requested:@me",
+        "--state",
+        "open",
+        "--limit",
+        "50",
+        "--json",
+        "number,title,author,headRefOid,isDraft",
+    ])?))
 }
 
 /// A pull request the user opened, as a meeting note tells of it.
@@ -475,6 +538,49 @@ impl Forge for Gh {
         gh(&["pr", "merge", &number, "-R", repo, "--disable-auto"], "")?;
         Ok(())
     }
+
+    fn pull_text(&self, repo: &str, number: u64) -> Result<PullText> {
+        let number = number.to_string();
+        let view = gh_json(&[
+            "pr",
+            "view",
+            &number,
+            "-R",
+            repo,
+            "--json",
+            "title,body,url,state,author,baseRefName",
+        ])?;
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        Ok(PullText {
+            title: text(&view["title"]),
+            body: text(&view["body"]),
+            url: text(&view["url"]),
+            state: text(&view["state"]),
+            author: text(&view["author"]["login"]),
+            base: text(&view["baseRefName"]),
+        })
+    }
+
+    fn fetch_pull(&self, local: &Path, number: u64) -> Result<String> {
+        let kept = format!("refs/bigpace/pull/{number}");
+        let refspec = format!("+refs/pull/{number}/head:{kept}");
+        // checked on arrival: these may be a stranger's objects
+        let checked = "transfer.fsckObjects=true";
+        git(
+            local,
+            &[
+                "-c",
+                checked,
+                "fetch",
+                "-q",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "origin",
+                &refspec,
+            ],
+        )?;
+        Ok(kept)
+    }
 }
 
 /// GitHub gives the three kinds in two shapes. Ones without words are left out.
@@ -716,6 +822,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn drafts_are_not_waiting_for_a_review() {
+        let listing = json!([
+            {"number": 1, "title": "a", "author": {"login": "sam"}, "headRefOid": "abc"},
+            {"number": 2, "title": "b", "isDraft": true},
+        ]);
+        let found = requested(&listing);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].author.as_str(), found[0].head.as_str()),
+            ("sam", "abc")
+        );
+    }
 
     #[test]
     fn a_pull_request_says_what_holds_it() {

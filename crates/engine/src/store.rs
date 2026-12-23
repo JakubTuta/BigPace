@@ -11,6 +11,7 @@ use crate::agent::Usage;
 use crate::billing::Billing;
 use crate::claude::PlanReading;
 use crate::queue::Queue;
+use crate::reviews::Draft;
 use crate::settings::Settings;
 use crate::state::Event;
 use crate::stats::Run;
@@ -157,6 +158,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS runs (task_id INTEGER NOT NULL, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS queues (name TEXT PRIMARY KEY, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS reviews (project TEXT NOT NULL, number INTEGER NOT NULL,
+                 data TEXT NOT NULL, PRIMARY KEY (project, number));
              CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);",
         )?;
         Ok(Self { db })
@@ -214,7 +217,35 @@ impl Store {
     pub fn delete_project(&self, name: &str) -> Result<()> {
         self.db
             .execute("DELETE FROM projects WHERE name = ?1", [name])?;
+        self.db
+            .execute("DELETE FROM reviews WHERE project = ?1", [name])?;
         Ok(())
+    }
+
+    pub fn save_review(&self, draft: &Draft) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO reviews (project, number, data) VALUES (?1, ?2, ?3)",
+            params![
+                draft.project,
+                draft.number as i64,
+                serde_json::to_string(draft)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The review drafted for a pull request, if there is one.
+    pub fn review(&self, project: &str, number: u64) -> Result<Option<Draft>> {
+        let data: Option<String> = self
+            .db
+            .query_row(
+                "SELECT data FROM reviews WHERE project = ?1 AND number = ?2",
+                params![project, number as i64],
+                |row| row.get(0),
+            )
+            .optional()?;
+        data.map(|data| Ok(serde_json::from_str(&data)?))
+            .transpose()
     }
 
     /// Runs `work` while no other process can write.

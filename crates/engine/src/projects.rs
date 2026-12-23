@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::AgentRunner;
 use crate::checks::{self, Sources};
 use crate::envfile;
-use crate::errand::{self, Errand};
+use crate::errand::{self, Brief, Errand};
 use crate::git::Repo;
 use crate::github;
 use crate::models::Role;
@@ -608,11 +608,15 @@ pub fn scout(
         folder: SCOUT,
         repo: &repo,
         start: &format!("refs/heads/{base}"),
-        prompt: "Find the commands that set up, test, lint, type-check and build this project."
-            .into(),
         log: logs.join(SCOUT).join("scout.jsonl"),
     };
-    let answer: ScoutAnswer = errand::run(store, sandbox, agent, now(), errand)?;
+    let asked = "Find the commands that set up, test, lint, type-check and build this project.";
+    let answer: ScoutAnswer = errand::run(store, sandbox, agent, now(), errand, &mut |_| {
+        Ok(Brief {
+            prompt: asked.into(),
+            trusted: "HEAD".into(),
+        })
+    })?;
     let others = [
         ("lint", answer.lint),
         ("typecheck", answer.typecheck),

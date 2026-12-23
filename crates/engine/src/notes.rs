@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agent::AgentRunner;
 use crate::billing::{self, Pay};
-use crate::errand::{self, Errand};
+use crate::errand::{self, Brief, Errand};
 use crate::github::{Pull, plain};
 use crate::models::Role;
 use crate::projects::git;
@@ -551,13 +551,25 @@ fn ask(
         folder: FOLDER,
         repo: &empty_repository(data)?,
         start: "refs/heads/main",
-        prompt: prompt(kind, facts),
         log: data
             .join("logs")
             .join(FOLDER)
             .join(format!("{date}-{}.jsonl", kind.name())),
     };
-    let answer: Answer = errand::run(store, outside.sandbox, outside.agent, now, errand)?;
+    let prompt = prompt(kind, facts);
+    let answer: Answer = errand::run(
+        store,
+        outside.sandbox,
+        outside.agent,
+        now,
+        errand,
+        &mut |_| {
+            Ok(Brief {
+                prompt: prompt.clone(),
+                trusted: "HEAD".into(),
+            })
+        },
+    )?;
     Ok(answer.lines)
 }
 
