@@ -316,7 +316,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         actions: offered(store, &task)?,
         stage: stage(&task.state),
         tabs,
-        opens_on: opens_on(&task.state, working),
+        opens_on: opens_on(&task.state),
         issue: task.issue,
         comments: commands::takes_comments(&task),
         asks_tests: task.pr.is_some() && project.gate != Gate::Open,
@@ -324,10 +324,10 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
 }
 
 /// The tab with the most to say about the state.
-fn opens_on(state: &State, working: bool) -> TabId {
+fn opens_on(state: &State) -> TabId {
     match state {
         State::New | State::Ready | State::SetupReady => TabId::Task,
-        State::SettingUp | State::Preparing | State::Planning if working => TabId::Task,
+        State::SettingUp | State::Preparing | State::Planning => TabId::Task,
         State::PlanReady | State::WritingTests => TabId::Plan,
         State::Updating | State::Checking { .. } | State::PrOpen | State::Merged => {
             TabId::PullRequest
@@ -433,7 +433,7 @@ fn pull_request_links(task: &Task) -> Vec<Link> {
 /// A link to the output of what failed, saying how much of it there is.
 fn see_output(title: &str, task: &Task) -> Option<Link> {
     let (_, output) = tabs::output(task)?;
-    let note = format!("{} of output", tabs::count(output.lines().count(), "line"));
+    let note = tabs::count(output.lines().count(), "line");
     Some(link(title, note, TabId::Results, PartId::Results))
 }
 
@@ -826,9 +826,11 @@ fn step_of(state: &State) -> Option<usize> {
             Need::NoTestsWritten
             | Need::NewTestsPass
             | Need::NewTestsFail
-            | Need::TestDisputed { .. }
             | Need::ConfirmTests { .. } => Some(2),
-            Need::CiFiles { .. } => Some(5),
+            // about the pull request, whatever the agents would do next
+            Need::CiFiles { .. } | Need::CiFailing | Need::PrClosed | Need::Outdated { .. } => {
+                Some(5)
+            }
             _ => step_of(resume),
         },
         State::Waiting { resume, .. } | State::Paused { resume } | State::Stopped { resume } => {
@@ -885,7 +887,7 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
                 "It can't be merged until the conflict is resolved. Update does that."
             }
             Some(Alert::Pushed) => "Somebody has added commits to its branch on GitHub.",
-            Some(Alert::CiFails) => "CI fails on the pull request now.",
+            Some(Alert::CiFails) => "CI fails on the pull request.",
             Some(Alert::ChangesRequested) => "A reviewer asked for changes on GitHub.",
             Some(Alert::NewComments) => "Somebody commented on the pull request.",
             Some(Alert::Approved) => "The pull request is approved on GitHub.",
@@ -1168,7 +1170,7 @@ mod tests {
             file: "a".into(),
             reason: "b".into(),
         };
-        assert_eq!(stage(&stuck(disputed, implementing)), at(2, Some(2)));
+        assert_eq!(stage(&stuck(disputed, implementing)), at(3, Some(3)));
         assert_eq!(stage(&State::Merged), at(6, None));
     }
 
