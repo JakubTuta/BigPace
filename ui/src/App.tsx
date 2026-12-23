@@ -24,6 +24,7 @@ import { Icon } from './Icon';
 import { useInbox } from './inbox';
 import { Menu, type Page } from './Menu';
 import { NewTask, type Seed } from './NewTask';
+import { Notes } from './Notes';
 import { Projects } from './Projects';
 import { RowMenu } from './RowMenu';
 import { Settings } from './Settings';
@@ -396,6 +397,7 @@ export function App() {
           onToast={toast.show}
           onChanged={refresh}
         />
+        <Notes shown={page === 'notes'} onToast={toast.show} />
         <Settings shown={page === 'settings'} fixing={fixing} onShown={fixed} />
       </div>
       <NewTask

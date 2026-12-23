@@ -15,6 +15,7 @@ const paths = {
   'chevron-right': 'M7.5 5l5 5-5 5',
   'nav-tasks': 'M3.5 5.2l1.4 1.4 2.4-2.8M3.5 13.2l1.4 1.4 2.4-2.8M10.5 5.5h6.5M10.5 13.5h6.5',
   'nav-projects': 'M3 5.5h5l1.6 2H17V16H3z',
+  'nav-notes': 'M5 3h7l3.5 3.5V17h-10.5zM12 3v3.5h3.5M7.5 10h5.5M7.5 13.5h5.5',
   'nav-settings': 'M3.5 6.5h7M14.5 6.5h2M3.5 13.5h2M9.5 13.5h7M12.5 4.5v4M7.5 11.5v4',
 };
 

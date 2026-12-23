@@ -1273,7 +1273,8 @@ code {
 }
 
 .settings select,
-.settings input[type='text'] {
+.settings input[type='text'],
+.settings input[type='time'] {
   height: var(--control-height);
   padding: 0 14px;
   border: 1px solid var(--line-field);
@@ -1410,6 +1411,84 @@ code {
 .settings .command-line input {
   flex: 1;
   min-width: 0;
+}
+
+.settings .choices {
+  max-width: 320px;
+}
+
+.schedule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.schedule-when {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.schedule-when select {
+  min-width: 140px;
+}
+
+.notes-folder {
+  overflow-wrap: anywhere;
+}
+
+/* notes */
+.note-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.note-buttons .button {
+  flex: 1;
+  justify-content: center;
+}
+
+.note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  max-width: 76ch;
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+}
+
+.panel .note h2 {
+  margin: var(--space-16) 0 0;
+  font: var(--type-section-title);
+}
+
+.note ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding-left: var(--space-20);
+}
+
+.note p {
+  color: var(--text-secondary);
+}
+
+.note-editor {
+  width: 100%;
+  min-height: 320px;
+  padding: var(--space-12) 14px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-code);
+  resize: vertical;
+}
+
+.note-editor:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 /* github issues */

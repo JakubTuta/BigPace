@@ -1,11 +1,11 @@
 import { Icon, type IconName } from './Icon';
 
-export type Page = 'tasks' | 'projects' | 'settings';
+export type Page = 'tasks' | 'projects' | 'notes' | 'settings';
 
-// Notes is not in this version (docs/architecture.md, section 6).
 const items: { page: Page; label: string; icon: IconName }[] = [
   { page: 'tasks', label: 'Tasks', icon: 'nav-tasks' },
   { page: 'projects', label: 'Projects', icon: 'nav-projects' },
+  { page: 'notes', label: 'Notes', icon: 'nav-notes' },
   { page: 'settings', label: 'Settings', icon: 'nav-settings' },
 ];
 

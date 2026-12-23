@@ -1,5 +1,5 @@
-// What a new install sees first. The design's billing choice and notes folder are not in this
-// version: agents run on a claude.ai plan only, and there are no notes (docs/architecture.md).
+// What a new install sees first. The design's billing choice and notes folder are not here:
+// agents run on a claude.ai plan only, and the notes folder is chosen in Settings.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {

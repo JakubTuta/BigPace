@@ -1,8 +1,11 @@
 //! What the Settings page and first-run setup ask for.
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::models::{self, ModelRow};
+use bigpace_engine::notes;
 use bigpace_engine::settings::Settings;
 use bigpace_engine::system::{self, Tool};
 use bigpace_engine::worker::now;
@@ -10,7 +13,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
-use crate::{open_store, said, startup};
+use crate::{notes_page, open_store, said, startup};
 
 pub const QUICK_ADD: &str = "ctrl+shift+d";
 
@@ -19,19 +22,21 @@ pub struct Page {
     settings: Settings,
     models: Vec<ModelRow>,
     start_at_login: bool,
+    /// Where notes go when no folder is chosen.
+    documents_notes: PathBuf,
 }
 
 #[tauri::command(async)]
-pub fn read_settings() -> Result<Page, String> {
-    said(
-        open_store()
-            .and_then(|store| store.settings())
-            .map(|settings| Page {
-                settings,
-                models: models::table(),
-                start_at_login: startup::enabled(),
-            }),
-    )
+pub fn read_settings(app: AppHandle) -> Result<Page, String> {
+    said((|| {
+        let documents = notes_page::documents(&app)?;
+        Ok(Page {
+            settings: open_store()?.settings()?,
+            models: models::table(),
+            start_at_login: startup::enabled(),
+            documents_notes: notes::folder(&Default::default(), &documents),
+        })
+    })())
 }
 
 /// Claims or gives back the shortcut that works from any program.
@@ -58,7 +63,9 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
         let settings = settings.cleaned()?;
         // a shortcut that can't be had is not saved as if it were
         quick_add(&app, settings.quick_add)?;
-        open_store()?.save_settings(&settings)?;
+        let store = open_store()?;
+        notes::rescheduled(&store, &store.settings()?.notes, &settings.notes, now())?;
+        store.save_settings(&settings)?;
         Ok(settings)
     })())
 }

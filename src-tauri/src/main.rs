@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod issues;
+mod notes_page;
 mod notify;
 mod project_page;
 mod settings_page;
@@ -219,15 +220,15 @@ fn open_pr(store: &Store, id: u64) -> Result<()> {
         "not a GitHub address: {}",
         pr.url
     );
-    open_in_browser(&pr.url)
+    open_in_explorer(&pr.url)
 }
 
-fn open_in_browser(address: &str) -> Result<()> {
+fn open_in_explorer(what: &str) -> Result<()> {
     // Through Explorer: a browser started as our own child would close with the app.
     process::command("explorer")
-        .arg(address)
+        .arg(what)
         .spawn()
-        .context("could not open the browser")?;
+        .context("could not open it")?;
     Ok(())
 }
 
@@ -283,6 +284,7 @@ fn main() {
             }
             work();
             tray::start(app.handle())?;
+            notes_page::start(app.handle());
             if open_store()
                 .and_then(|store| store.settings())
                 .is_ok_and(|settings| settings.quick_add)
@@ -333,7 +335,13 @@ fn main() {
             issues::read_issue,
             issues::open_issue,
             issues::read_comments,
-            issues::send_comments
+            issues::send_comments,
+            notes_page::list_notes,
+            notes_page::read_note,
+            notes_page::save_note,
+            notes_page::write_note,
+            notes_page::open_notes_folder,
+            notes_page::choose_notes_folder
         ])
         .run(tauri::generate_context!())
         .expect("could not start Big Pace");
