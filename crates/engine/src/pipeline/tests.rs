@@ -348,24 +348,13 @@ impl Fixture {
         let store = Store::open(&folder.path().join("data/test.db")).unwrap();
         store
             .save_project(&Project {
-                name: "demo".into(),
                 repo,
-                base: "main".into(),
                 checks: Checks {
                     setup: None,
                     test: "test".into(),
                     others: vec![],
                 },
-                author_name: "Me".into(),
-                author_email: "me@example.com".into(),
-                github: None,
-                finish: None,
-                plan_first: None,
-                max_rounds: None,
-                dev_branch: None,
-                env_file: None,
-                gate: Default::default(),
-                risky_paths: Vec::new(),
+                ..Project::example("demo")
             })
             .unwrap();
         let task = store

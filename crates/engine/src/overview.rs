@@ -1,4 +1,4 @@
-//! What the desktop app shows: where each task stands, in the words and groups of the design.
+//! What the desktop app shows: where each task stands, in the words and groups of the list.
 //! The screens only draw it.
 
 use std::collections::HashSet;
@@ -85,7 +85,8 @@ pub struct Counts {
     pub waiting: usize,
 }
 
-/// How much of the plan is used, from the last agent run. Missing means unknown, never zero.
+/// How much of the plan is used, as claude.ai or the last agent run said. Missing means unknown,
+/// never zero.
 #[derive(Debug, Default, Serialize)]
 pub struct PlanUsage {
     pub five_hour: Option<f64>,
@@ -243,7 +244,7 @@ pub(crate) fn working_on(store: &Store, task: &Task, now: u64) -> Result<bool> {
     Ok(task.state.is_running() && place(task, working, &busy, store)?.0 == Group::Running)
 }
 
-/// The state in full, in the design's words.
+/// The state in full, for the screens.
 fn label(task: &Task, store: &Store) -> Result<String> {
     let rounds = task.max_rounds;
     Ok(match &task.state {
@@ -253,25 +254,7 @@ fn label(task: &Task, store: &Store) -> Result<String> {
         State::Waiting { until, .. } => {
             format!("Waiting for limit reset until {}", store.clock(*until)?)
         }
-        State::NeedsYou { need, .. } => match need {
-            Need::SetupFailed { .. } => "Project setup failed".into(),
-            Need::BaselineFailing { .. } => "Checks fail before any change".into(),
-            Need::NoTestsWritten => "The tester wrote no tests".into(),
-            Need::ConfirmTests { .. } => "Check the test command".into(),
-            Need::NewTestsPass => "New tests pass before any change".into(),
-            Need::NewTestsFail => "New tests fail although nothing should change".into(),
-            Need::TestDisputed { .. } => "Implementer says a test is wrong".into(),
-            Need::TestsFailing => format!("Tests still fail after {rounds} rounds"),
-            Need::ReviewOpen => "Review changes open, no rounds left".into(),
-            Need::Question { .. } => "Agent has a question".into(),
-            Need::ResumeFailed => "Didn't resume after the limit".into(),
-            Need::Blocked { .. } => "Blocked".into(),
-            Need::StepFailed { .. } => "A step failed".into(),
-            Need::CiFailing => "CI still fails".into(),
-            Need::CiFiles { .. } => "The change edits CI files".into(),
-            Need::PrClosed => "Pull request closed without merging".into(),
-            Need::OnlyTests { .. } => "Only tests would have changed".into(),
-        },
+        State::NeedsYou { need, .. } => need.title(rounds),
         state => state.label(rounds),
     })
 }
@@ -301,7 +284,7 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         State::Checking { .. } => running("Waiting for CI"),
         State::PlanReady => (Needs, Icon::Needs, "Plan ready".into()),
         State::PrOpen => (Needs, Icon::Needs, "Ready to merge".into()),
-        State::NeedsYou { need, .. } => (Needs, Icon::Needs, short(need).into()),
+        State::NeedsYou { need, .. } => (Needs, Icon::Needs, need.short().into()),
         State::Waiting { until, .. } => (
             Waiting,
             Icon::Waiting,
@@ -312,28 +295,6 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         State::Done => (Done, Icon::Done, "Branch kept".into()),
         State::Merged => (Done, Icon::Done, "Merged".into()),
     })
-}
-
-fn short(need: &Need) -> &'static str {
-    match need {
-        Need::SetupFailed { .. } => "Setup failed",
-        Need::BaselineFailing { .. } => "Checks already fail",
-        Need::NoTestsWritten => "No tests written",
-        Need::ConfirmTests { .. } => "Confirm test command",
-        Need::NewTestsPass => "New tests already pass",
-        Need::NewTestsFail => "New tests fail",
-        Need::TestDisputed { .. } => "Test disputed",
-        Need::TestsFailing => "Tests still fail",
-        Need::ReviewOpen => "Review still open",
-        Need::Question { .. } => "Has a question",
-        Need::ResumeFailed => "Didn't resume",
-        Need::Blocked { .. } => "Blocked",
-        Need::StepFailed { .. } => "A step failed",
-        Need::CiFailing => "CI still fails",
-        Need::CiFiles { .. } => "CI files changed",
-        Need::PrClosed => "Pull request closed",
-        Need::OnlyTests { .. } => "Only tests to change",
-    }
 }
 
 fn duration(seconds: u64) -> String {
@@ -508,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn times_are_said_the_way_the_design_says_them() {
+    fn times_are_said_in_a_few_words() {
         let said = [30, 8 * 60, 70 * 60, 2 * 3600, 3 * 86400].map(duration);
         assert_eq!(said, ["just now", "8 min", "1 h 10 min", "2 h", "3 days"]);
     }

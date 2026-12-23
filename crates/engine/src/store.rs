@@ -749,7 +749,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::{Checks, Size};
+    use crate::task::Size;
 
     #[test]
     fn a_removed_tasks_id_is_not_used_again() {
@@ -770,20 +770,7 @@ mod tests {
         // added from the command line, before the app was ever opened
         let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
         let project = Project {
-            name: "p".into(),
-            repo: "p".into(),
-            base: "main".into(),
-            checks: Checks::default(),
-            author_name: "a".into(),
-            author_email: "a@b".into(),
-            github: None,
-            finish: None,
-            plan_first: None,
-            max_rounds: None,
-            dev_branch: None,
-            env_file: None,
-            gate: Default::default(),
-            risky_paths: Vec::new(),
+            ..Project::example("p")
         };
         store.save_project(&project).unwrap();
         assert!(!store.setup_needed().unwrap());

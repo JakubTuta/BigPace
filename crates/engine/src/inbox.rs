@@ -123,7 +123,7 @@ pub fn address(store: &Store, project: &str, number: u64) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::{Checks, Size, Task};
+    use crate::task::{Size, Task};
 
     fn store() -> (tempfile::TempDir, Store) {
         let folder = tempfile::tempdir().unwrap();
@@ -131,20 +131,9 @@ mod tests {
         for (name, github) in [("here", Some("me/here")), ("local", None)] {
             store
                 .save_project(&Project {
-                    name: name.into(),
                     repo: folder.path().into(),
-                    base: "main".into(),
-                    checks: Checks::default(),
-                    author_name: "a".into(),
-                    author_email: "a@b".into(),
                     github: github.map(Into::into),
-                    finish: None,
-                    plan_first: None,
-                    max_rounds: None,
-                    dev_branch: None,
-                    env_file: None,
-                    gate: Default::default(),
-                    risky_paths: Vec::new(),
+                    ..Project::example(name)
                 })
                 .unwrap();
         }

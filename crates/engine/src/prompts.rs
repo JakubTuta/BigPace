@@ -355,26 +355,12 @@ pub fn schema(role: Role) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::Checks;
 
     #[test]
     fn the_planner_is_told_the_risky_areas() {
         let task = Task::new(1, "p".into(), "t".into(), vec!["d".into()], Size::Normal);
         let project = Project {
-            name: "p".into(),
-            repo: "p".into(),
-            base: "main".into(),
-            checks: Checks::default(),
-            author_name: "a".into(),
-            author_email: "a@b".into(),
-            github: None,
-            finish: None,
-            plan_first: None,
-            max_rounds: None,
-            dev_branch: None,
-            env_file: None,
-            gate: Default::default(),
-            risky_paths: Vec::new(),
+            ..Project::example("p")
         };
         let told = planner(&task, &project, &["Payments".into()]);
         assert!(told.contains("Risky areas:\n- Payments\n"));

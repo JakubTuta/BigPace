@@ -141,6 +141,29 @@ pub enum Gate {
     Open,
 }
 
+#[cfg(test)]
+impl Project {
+    /// A project with nothing chosen and no commands, for a test to change what it is about.
+    pub(crate) fn example(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            repo: name.into(),
+            base: "main".into(),
+            checks: Checks::default(),
+            author_name: "Me".into(),
+            author_email: "me@example.com".into(),
+            github: None,
+            finish: None,
+            plan_first: None,
+            max_rounds: None,
+            dev_branch: None,
+            env_file: None,
+            gate: Gate::default(),
+            risky_paths: Vec::new(),
+        }
+    }
+}
+
 impl Project {
     /// The "owner/name" of the project on GitHub.
     pub fn on_github(&self) -> anyhow::Result<&str> {

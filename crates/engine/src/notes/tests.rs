@@ -1,9 +1,9 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
-use crate::agent::AgentReport;
+use crate::agent::{AgentEnd, AgentReport, AgentRequest};
 use crate::pipeline::tests::LocalSandbox;
-use crate::task::{Checks, Plan, PullRequest, Size, TaskType};
+use crate::task::{Plan, PullRequest, Size, TaskType};
 
 type Words = dyn Fn(&[Value]) -> AgentEnd;
 
@@ -86,20 +86,9 @@ impl Fixture {
         commit(&repo, "start", "someone@else.com");
         self.store
             .save_project(&Project {
-                name: name.into(),
                 repo: repo.clone(),
-                base: "main".into(),
-                checks: Checks::default(),
-                author_name: "Me".into(),
-                author_email: "me@example.com".into(),
                 github: github.map(Into::into),
-                finish: None,
-                plan_first: None,
-                max_rounds: None,
-                dev_branch: None,
-                env_file: None,
-                gate: Default::default(),
-                risky_paths: Vec::new(),
+                ..Project::example(name)
             })
             .unwrap();
         repo
@@ -329,7 +318,12 @@ fn a_note_that_is_there_is_replaced_only_when_asked() {
     // what was typed over an older text is not saved
     assert!(save(&notes, Kind::Weekly, &date, &written, "other").is_err());
     fixture.write(&scribe, &no_pulls, true).unwrap();
-    assert_eq!(fixture.text(&date), written);
+    // all of it again, apart from the line that says up to what minute it covers
+    let without_times = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| !line.starts_with("Covers "));
+        lines.map(String::from).collect()
+    };
+    assert_eq!(without_times(&fixture.text(&date)), without_times(&written));
 
     fs::write(notes.join("shopping.md"), "").unwrap();
     fs::write(notes.join("2026-01-05-daily.md"), "\u{feff}hi").unwrap();

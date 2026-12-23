@@ -204,7 +204,13 @@ impl State {
             State::Checking { .. } => "Waiting for CI".into(),
             State::PrOpen => "PR ready for you".into(),
             State::Merged => "Merged".into(),
-            State::NeedsYou { need, .. } => format!("Needs you: {}", need.label()),
+            State::NeedsYou { need, .. } => {
+                let why = need.in_a_line(max_rounds);
+                match need {
+                    Need::TestDisputed { file, .. } => format!("Needs you: {why} ({file})"),
+                    _ => format!("Needs you: {why}"),
+                }
+            }
             State::Waiting { .. } => "Waiting for the usage limit".into(),
             State::Paused { .. } => "Paused by you".into(),
             State::Stopped { .. } => "Stopped by you".into(),
@@ -213,25 +219,62 @@ impl State {
 }
 
 impl Need {
-    pub fn label(&self) -> String {
+    /// The reason in full, as the panel says it.
+    pub fn title(&self, max_rounds: u32) -> String {
         match self {
-            Need::SetupFailed { .. } => "project setup failed".into(),
-            Need::BaselineFailing { .. } => "checks fail before any change".into(),
-            Need::NoTestsWritten => "the tester wrote no tests".into(),
-            Need::ConfirmTests { .. } => "confirm the test command".into(),
-            Need::NewTestsPass => "the new tests pass before any change".into(),
-            Need::NewTestsFail => "the new tests fail although nothing should change".into(),
-            Need::TestDisputed { file, .. } => format!("a test is disputed ({file})"),
-            Need::TestsFailing => "checks still fail, no rounds left".into(),
-            Need::ReviewOpen => "review changes open, no rounds left".into(),
-            Need::Question { .. } => "an agent has a question".into(),
-            Need::ResumeFailed => "didn't resume after the usage limit".into(),
-            Need::Blocked { .. } => "blocked".into(),
-            Need::StepFailed { .. } => "a step failed".into(),
+            Need::SetupFailed { .. } => "Project setup failed".into(),
+            Need::BaselineFailing { .. } => "Checks fail before any change".into(),
+            Need::NoTestsWritten => "The tester wrote no tests".into(),
+            Need::ConfirmTests { .. } => "Check the test command".into(),
+            Need::NewTestsPass => "New tests pass before any change".into(),
+            Need::NewTestsFail => "New tests fail although nothing should change".into(),
+            Need::TestDisputed { .. } => "Implementer says a test is wrong".into(),
+            Need::TestsFailing => format!("Tests still fail after {max_rounds} rounds"),
+            Need::ReviewOpen => "Review changes open, no rounds left".into(),
+            Need::Question { .. } => "Agent has a question".into(),
+            Need::ResumeFailed => "Didn't resume after the limit".into(),
+            Need::Blocked { .. } => "Blocked".into(),
+            Need::StepFailed { .. } => "A step failed".into(),
             Need::CiFailing => "CI still fails".into(),
-            Need::CiFiles { .. } => "the change edits CI files".into(),
-            Need::PrClosed => "the pull request was closed without merging".into(),
-            Need::OnlyTests { .. } => "only tests would have changed".into(),
+            Need::CiFiles { .. } => "The change edits CI files".into(),
+            Need::PrClosed => "Pull request closed without merging".into(),
+            Need::OnlyTests { .. } => "Only tests would have changed".into(),
+        }
+    }
+
+    /// The same, to follow other words: "needs you: a step failed".
+    pub fn in_a_line(&self, max_rounds: u32) -> String {
+        let title = self.title(max_rounds);
+        let mut letters = title.chars();
+        match (letters.next(), letters.next()) {
+            // "CI still fails" keeps its capitals
+            (Some(first), Some(second)) if !second.is_uppercase() => {
+                format!("{}{}", first.to_lowercase(), &title[first.len_utf8()..])
+            }
+            _ => title,
+        }
+    }
+
+    /// In a few words, for a line of the list.
+    pub fn short(&self) -> &'static str {
+        match self {
+            Need::SetupFailed { .. } => "Setup failed",
+            Need::BaselineFailing { .. } => "Checks already fail",
+            Need::NoTestsWritten => "No tests written",
+            Need::ConfirmTests { .. } => "Confirm test command",
+            Need::NewTestsPass => "New tests already pass",
+            Need::NewTestsFail => "New tests fail",
+            Need::TestDisputed { .. } => "Test disputed",
+            Need::TestsFailing => "Tests still fail",
+            Need::ReviewOpen => "Review still open",
+            Need::Question { .. } => "Has a question",
+            Need::ResumeFailed => "Didn't resume",
+            Need::Blocked { .. } => "Blocked",
+            Need::StepFailed { .. } => "A step failed",
+            Need::CiFailing => "CI still fails",
+            Need::CiFiles { .. } => "CI files changed",
+            Need::PrClosed => "Pull request closed",
+            Need::OnlyTests { .. } => "Only tests to change",
         }
     }
 

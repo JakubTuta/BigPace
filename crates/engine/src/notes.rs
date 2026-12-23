@@ -6,16 +6,16 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
-use crate::billing::{self, Pay, Ran};
+use crate::agent::AgentRunner;
+use crate::billing::{self, Pay};
+use crate::errand::{self, Errand};
 use crate::github::{Pull, plain};
 use crate::models::Role;
 use crate::projects::git;
-use crate::prompts;
 use crate::sandbox::Sandbox;
 use crate::settings::{NoteSettings, When};
 use crate::state::{Need, State};
@@ -277,7 +277,11 @@ fn task_fact(store: &Store, task: &Task, from: u64) -> Result<Option<Fact>> {
                 | Need::StepFailed { reason } => first_line(reason),
                 _ => None,
             };
-            (Section::Held, format!("needs you: {}", need.label()), why)
+            (
+                Section::Held,
+                format!("needs you: {}", need.in_a_line(task.max_rounds)),
+                why,
+            )
         }
         State::Paused { .. } => (Section::Held, "paused by you".into(), None),
         State::Waiting { .. } => (Section::Held, "waiting for the usage limit".into(), None),
@@ -542,55 +546,19 @@ fn ask(
     date: &str,
     now: u64,
 ) -> Result<Vec<Line>> {
-    if let Pay::Wait(until) = billing::pay(store, now)? {
-        bail!(
-            "the usage limit is reached: try again after {}",
-            store.clock(until)?
-        );
-    }
-    let mut request = |billing| -> Result<AgentRequest> {
-        Ok(AgentRequest {
-            task: FOLDER.into(),
-            role: Role::Notes,
-            model: Role::Notes.model(Default::default(), false),
-            effort: Role::Notes.effort(Default::default()),
-            prompt: prompt(kind, facts),
-            instructions: prompts::instructions(Role::Notes, None),
-            schema: prompts::schema(Role::Notes),
-            log: data
-                .join("logs")
-                .join(FOLDER)
-                .join(format!("{date}-{}.jsonl", kind.name())),
-            resume: None,
-            billing,
-        })
+    let errand = Errand {
+        role: Role::Notes,
+        folder: FOLDER,
+        repo: &empty_repository(data)?,
+        start: "refs/heads/main",
+        prompt: prompt(kind, facts),
+        log: data
+            .join("logs")
+            .join(FOLDER)
+            .join(format!("{date}-{}.jsonl", kind.name())),
     };
-    let repo = empty_repository(data)?;
-    outside
-        .sandbox
-        .create(FOLDER, &repo, "refs/heads/main", "notes")?;
-    let ran = billing::run(store, outside.agent, 0, now, &mut request, &mut |_| Ok(()));
-    // a failure to tidy up must not hide the answer
-    let _ = outside.sandbox.remove(FOLDER);
-    let report = match ran? {
-        Ran::Done { report, .. } => report,
-        Ran::Wait { until, why } => bail!(
-            "{}: try again after {}",
-            why.as_deref().unwrap_or("the usage limit is reached"),
-            store.clock(until)?
-        ),
-    };
-    match report.end {
-        AgentEnd::Ok(value) => {
-            let answer: Answer =
-                serde_json::from_value(value).context("the note's answer has the wrong shape")?;
-            Ok(answer.lines)
-        }
-        AgentEnd::UsageLimit { .. } => bail!("the usage limit is reached"),
-        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) | AgentEnd::Unpaid(reason) => {
-            bail!("{reason}")
-        }
-    }
+    let answer: Answer = errand::run(store, outside.sandbox, outside.agent, now, errand)?;
+    Ok(answer.lines)
 }
 
 /// Text from outside, as one line that links nowhere and holds no HTML.

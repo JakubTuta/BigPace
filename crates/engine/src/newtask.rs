@@ -536,27 +536,14 @@ fn settle(store: &Store, task: Task, held: Held) -> Result<Task> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::Checks;
 
     fn store() -> (tempfile::TempDir, Store) {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(&folder.path().join("test.db")).unwrap();
         store
             .save_project(&Project {
-                name: "local".into(),
                 repo: folder.path().into(),
-                base: "main".into(),
-                checks: Checks::default(),
-                author_name: "a".into(),
-                author_email: "a@b".into(),
-                github: None,
-                finish: None,
-                plan_first: None,
-                max_rounds: None,
-                dev_branch: None,
-                env_file: None,
-                gate: Default::default(),
-                risky_paths: Vec::new(),
+                ..Project::example("local")
             })
             .unwrap();
         (folder, store)

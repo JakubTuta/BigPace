@@ -3,20 +3,19 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
-use crate::billing::{self, Pay, Ran};
+use crate::agent::AgentRunner;
 use crate::checks::{self, Sources};
 use crate::envfile;
+use crate::errand::{self, Errand};
 use crate::git::Repo;
 use crate::github;
 use crate::models::Role;
 use crate::newtask::{self, FinishOption};
 use crate::pipeline::one_command;
 use crate::process::{self, Cancel, capture};
-use crate::prompts;
 use crate::sandbox::{Profile, Sandbox};
 use crate::settings::{self, Defaults, MOST_ROUNDS};
 use crate::state::State;
@@ -604,64 +603,16 @@ pub fn scout(
     logs: &Path,
 ) -> Result<Scouted> {
     let repo = top(repo)?;
-    if let Pay::Wait(until) = billing::pay(store, now())? {
-        bail!(
-            "the usage limit is reached: try again after {}",
-            store.clock(until)?
-        );
-    }
-    sandbox.create(SCOUT, &repo, &format!("refs/heads/{base}"), "scout")?;
-    let scouted = ask_scout(store, sandbox, agent, logs);
-    // a failure to tidy up must not hide the answer
-    let _ = sandbox.remove(SCOUT);
-    scouted
-}
-
-fn ask_scout(
-    store: &Store,
-    sandbox: &dyn Sandbox,
-    agent: &dyn AgentRunner,
-    logs: &Path,
-) -> Result<Scouted> {
-    let folder = Repo {
-        sandbox,
-        task: SCOUT.into(),
-        keep_out: Vec::new(),
+    let errand = Errand {
+        role: Role::Scout,
+        folder: SCOUT,
+        repo: &repo,
+        start: &format!("refs/heads/{base}"),
+        prompt: "Find the commands that set up, test, lint, type-check and build this project."
+            .into(),
+        log: logs.join(SCOUT).join("scout.jsonl"),
     };
-    let head = folder.head()?;
-    let project_instructions = folder.show(&head, "CLAUDE.md");
-    let mut request = |billing| -> Result<AgentRequest> {
-        Ok(AgentRequest {
-            task: SCOUT.into(),
-            role: Role::Scout,
-            model: Role::Scout.model(Default::default(), false),
-            effort: Role::Scout.effort(Default::default()),
-            prompt: "Find the commands that set up, test, lint, type-check and build this project."
-                .into(),
-            instructions: prompts::instructions(Role::Scout, project_instructions.as_deref()),
-            schema: prompts::schema(Role::Scout),
-            log: logs.join(SCOUT).join("scout.jsonl"),
-            resume: None,
-            billing,
-        })
-    };
-    let report = match billing::run(store, agent, 0, now(), &mut request, &mut |_| Ok(()))? {
-        Ran::Done { report, .. } => report,
-        Ran::Wait { until, why } => bail!(
-            "{}: try again after {}",
-            why.as_deref().unwrap_or("the usage limit is reached"),
-            store.clock(until)?
-        ),
-    };
-    let answer: ScoutAnswer = match report.end {
-        AgentEnd::Ok(value) => {
-            serde_json::from_value(value).context("the scout's answer has the wrong shape")?
-        }
-        AgentEnd::UsageLimit { .. } => bail!("the usage limit is reached"),
-        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) | AgentEnd::Unpaid(reason) => {
-            bail!("{reason}")
-        }
-    };
+    let answer: ScoutAnswer = errand::run(store, sandbox, agent, now(), errand)?;
     let others = [
         ("lint", answer.lint),
         ("typecheck", answer.typecheck),

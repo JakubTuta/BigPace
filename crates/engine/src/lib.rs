@@ -10,6 +10,7 @@ pub mod commands;
 pub mod comments;
 pub mod detail;
 pub mod envfile;
+pub mod errand;
 pub mod git;
 pub mod github;
 pub mod inbox;
