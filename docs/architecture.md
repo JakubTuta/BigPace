@@ -3,8 +3,6 @@
 **Status:** Milestones 0 to 5 done: the desktop app is built. Next: about five real tasks, tune, then daily use (M6). Work notes are parked.
 **Last updated:** 2026-12-23
 
-This replaces the first design document, `dev-agent-app.md`. That file and the UI design (`dev-agent-design/`) are kept locally and are not in the repository.
-
 ## 1. Purpose
 
 A personal Windows app that takes coding tasks from boards, puts Claude agents to work on them, and reviews and tests the result until it is good enough to merge. It runs in the background. I glance at it, deal with what needs me, add a task and leave.
@@ -40,7 +38,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 - **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
 - **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
-- **States** follow spec section 6, without the AO actions.
+- **States** are defined in `state.rs`.
 
 ### Models and effort by task size
 
@@ -84,7 +82,7 @@ crates/engine/      all logic, no UI
 crates/cli/         `bigpace`: drives the engine without screens
 scripts/sandbox/    builds and checks the WSL2 distribution
 src-tauri/          (M5) thin shell: commands, tray, notifications; package.json is at the root
-ui/                 (M5) React + TypeScript, from dev-agent-design/
+ui/                 (M5) React + TypeScript
 ```
 
 | Choice | Why |
@@ -195,22 +193,11 @@ Set as app default, per project or per task. Teammates' PR comments get a **Send
 
 GitHub's free plan has no protected branches or required reviewers on private repos.
 
-## 6. Where this differs from the design spec
+## 6. Not in version 1
 
-The design stays the UI reference. These points override it:
-
-| Spec | Now |
-|---|---|
-| AO board, "AO not running" banner, AO in setup and tools | Gone |
-| "Answer in AO" | Reply box |
-| "Open in AO" | "Open in terminal": resumes the session in its task folder. Not built: waits for my decision, as it opens a new way into task files |
-| Task, queue and status JSON files (section 8) | SQLite. Screens still get data in those shapes |
-| Billing modes, billing mismatch banner | Plan only; *Blocked* when the login check fails |
-| "Needs me" groups | Plus a **New issues** group that opens New task pre-filled |
-| Task detail | Plus live activity, check results, per-item review verdict |
-| Plan approval in app or AO | App or CLI |
-| Notes, API billing | Hidden in version 1 |
-| Removing a project, changing its branches | On the Projects page |
+- **Open in terminal** (resume an agent's session in its task folder): waits for my decision, as it opens a new way into task files.
+- **Work notes and dailies**: parked.
+- **API billing**: agents run on my plan only. *Blocked* when the login check fails.
 
 ## 7. Milestones
 

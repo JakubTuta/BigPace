@@ -2,7 +2,7 @@ import { Icon, type IconName } from './Icon';
 
 export type Page = 'tasks' | 'projects' | 'settings';
 
-// Notes is in the design but not in this version (docs/architecture.md, section 6).
+// Notes is not in this version (docs/architecture.md, section 6).
 const items: { page: Page; label: string; icon: IconName }[] = [
   { page: 'tasks', label: 'Tasks', icon: 'nav-tasks' },
   { page: 'projects', label: 'Projects', icon: 'nav-projects' },

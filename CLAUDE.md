@@ -5,10 +5,9 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 **Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Milestone 5 (desktop app, with first-run setup, queues and the project pages) built. The user runs the checkpoint in `docs/architecture.md` (about five real tasks, then tune) alongside. Work notes and dailies are parked until the user asks for them.
 
 ## Read first
-- `docs/architecture.md`: the decisions. It wins over the design spec where they differ.
+- `docs/architecture.md`: the decisions.
 - `docs/spike-results.md`: how headless Claude Code behaves. Check it before touching how agents are launched.
 - `docs/sandbox.md`: how the sandbox is built and what the engine must respect.
-- `dev-agent-design/README.md`: UI reference, needed from Milestone 5. Local only (git-ignored), so a fresh clone or worktree won't have it. Don't edit that folder.
 
 ## Rules that don't change without the user agreeing
 - Code decides task state and the next step. Models only do the work inside a step.
@@ -27,4 +26,4 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 - Record each important choice in `docs/decisions/` (short: context, choice, why, consequences).
 - The user is learning best practices: explain the why, and ask when a decision is theirs.
 - UI wording: "Needs you", "Done when", "When it's done".
-- For parts the design doesn't cover (its section 9), draft them in the same style and show the user.
+- The app itself is the UI reference. Draft new screens or parts in the same style and show the user.

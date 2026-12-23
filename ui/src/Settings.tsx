@@ -15,7 +15,7 @@ import { effortNames } from './effort';
 import { Icon } from './Icon';
 import { Switch } from './Switch';
 
-// The design's "Notes" is not in this version (docs/architecture.md, section 6).
+// "Notes" is not in this version (docs/architecture.md, section 6).
 const sections = [
   'Billing',
   'Task defaults',

@@ -10,6 +10,3 @@ src-tauri/gen/
 *.db
 *.log
 .claude/settings.local.json
-# local only, not published: UI design handoff and the first project description
-/dev-agent-design/
-/dev-agent-app.md
