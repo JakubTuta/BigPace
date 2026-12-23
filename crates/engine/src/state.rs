@@ -101,6 +101,10 @@ pub enum Need {
         commit: String,
     },
     PrClosed,
+    /// A change to a pull request came to nothing but edits of test files, which were undone.
+    OnlyTests {
+        files: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +231,7 @@ impl Need {
             Need::CiFailing => "CI still fails".into(),
             Need::CiFiles { .. } => "the change edits CI files".into(),
             Need::PrClosed => "the pull request was closed without merging".into(),
+            Need::OnlyTests { .. } => "only tests would have changed".into(),
         }
     }
 
@@ -236,7 +241,7 @@ impl Need {
             Need::SetupFailed { output } | Need::BaselineFailing { output } => Some(output),
             Need::Question { text } => Some(text),
             Need::ConfirmTests { command, .. } => Some(command),
-            Need::CiFiles { files, .. } => Some(files),
+            Need::CiFiles { files, .. } | Need::OnlyTests { files } => Some(files),
             Need::TestDisputed { reason, .. }
             | Need::Blocked { reason }
             | Need::StepFailed { reason } => Some(reason),
@@ -250,7 +255,9 @@ fn retried(need: &Need, resume: &State) -> State {
     match need {
         Need::SetupFailed { .. } | Need::BaselineFailing { .. } => State::Preparing,
         // a new set of rounds
-        Need::TestsFailing | Need::ReviewOpen | Need::CiFailing => State::Implementing { round: 1 },
+        Need::TestsFailing | Need::ReviewOpen | Need::CiFailing | Need::OnlyTests { .. } => {
+            State::Implementing { round: 1 }
+        }
         Need::PrClosed => State::Finishing { round: 1 },
         Need::TestDisputed { .. } => State::WritingTests,
         _ => resume.clone(),
@@ -308,7 +315,15 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (Checking { round }, Event::ChecksFailed) => next_round(*round, Need::CiFailing),
         // you may merge the pull request whatever the task is doing about it
         (Checking { .. } | PrOpen | NeedsYou { .. } | Stopped { .. }, Event::Merged) => Merged,
-        (Checking { .. } | PrOpen, Event::ChangesRequested) => Implementing { round: 1 },
+        (
+            Checking { .. }
+            | PrOpen
+            | NeedsYou {
+                need: Need::OnlyTests { .. },
+                ..
+            },
+            Event::ChangesRequested,
+        ) => Implementing { round: 1 },
         (state, Event::Stuck(need)) if state.is_running() || state.is_watched() => NeedsYou {
             need,
             resume: Box::new(state.clone()),

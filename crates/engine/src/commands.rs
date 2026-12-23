@@ -228,7 +228,7 @@ pub fn approve(store: &Store, id: u64) -> Result<Task> {
 /// Asks for something different: in a plan, or in an open pull request.
 pub fn request_changes(store: &Store, id: u64, comment: &str) -> Result<Task> {
     store.update_task(id, |task| {
-        let what = if task.state.is_watched() {
+        let what = if task.pr.is_some() {
             "pull request"
         } else {
             "plan"
@@ -249,7 +249,10 @@ pub fn takes_comments(task: &Task) -> bool {
             || matches!(
                 task.state,
                 State::NeedsYou {
-                    need: Need::CiFailing | Need::ReviewOpen | Need::TestsFailing,
+                    need: Need::CiFailing
+                        | Need::ReviewOpen
+                        | Need::TestsFailing
+                        | Need::OnlyTests { .. },
                     ..
                 }
             ))

@@ -6,7 +6,6 @@ use serde::Serialize;
 
 use crate::commands;
 use crate::github::{Comment, Forge};
-use crate::inbox::github_of;
 use crate::publish;
 use crate::store::Store;
 
@@ -22,7 +21,7 @@ pub fn list(store: &Store, forge: &dyn Forge, id: u64) -> Result<Vec<Shown>> {
     let task = store.task(id)?;
     let project = store.project(&task.project)?;
     let pr = task.pr.as_ref().context("there is no pull request")?;
-    let said = forge.comments(github_of(&project)?, pr.number)?;
+    let said = forge.comments(project.on_github()?, pr.number)?;
     Ok(said
         .into_iter()
         .map(|comment| Shown {

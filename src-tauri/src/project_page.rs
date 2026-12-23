@@ -19,7 +19,11 @@ use crate::{open_store, said};
 
 #[tauri::command(async)]
 pub fn project_views() -> Result<Vec<ProjectView>, String> {
-    said(open_store().and_then(|store| projects::views(&store)))
+    said((|| {
+        let store = open_store()?;
+        projects::refresh_remotes(&store, &github::login)?;
+        projects::views(&store)
+    })())
 }
 
 /// Asks for a folder and looks at it. Nothing if the person changed their mind.

@@ -525,6 +525,10 @@ fn actions(task: &Task) -> Vec<Action> {
                     list.push(action(Kind::Retry, "Open a new one"));
                     list.extend(open_pr());
                 }
+                Need::OnlyTests { .. } => {
+                    list.push(changes("pull request", "Send"));
+                    list.extend(open_pr());
+                }
             }
             list.push(stop());
         }
@@ -654,6 +658,10 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
                 "These files run on GitHub with the repository's secrets once pushed."
             }
             Need::PrClosed => "The pull request was closed without merging.",
+            Need::OnlyTests { .. } => {
+                "The implementer may not change tests, so nothing changed. Ask for the change \
+                 again, and say that the tests need to change too."
+            }
         },
     };
     Ok(text.into())
@@ -720,10 +728,14 @@ fn progress(task: &Task, working: bool) -> Vec<Section> {
     }
 }
 
-/// Whether the pull request was left to the person without any CI having run.
+/// Whether the pull request was left to the person without any CI having run for what was
+/// pushed last.
 fn no_ci(history: &[Entry]) -> bool {
+    let waiting = State::Checking { round: 1 }.label(1);
     history
         .iter()
+        .rev()
+        .take_while(|entry| entry.text != waiting)
         .any(|entry| entry.text == "no CI ran on the pull request")
 }
 
@@ -859,6 +871,10 @@ fn sections(
                 ],
             )],
             Need::StepFailed { reason } => said("What happened", reason),
+            Need::OnlyTests { files } => vec![section(
+                "Test files it tried to change",
+                files.lines().map(Into::into).collect(),
+            )],
             Need::CiFiles { files, .. } => {
                 let mut changed =
                     section("Files that change", files.lines().map(Into::into).collect());
@@ -1048,6 +1064,28 @@ mod tests {
 
     fn offered(state: State) -> Vec<Kind> {
         actions(&task(state)).iter().map(|a| a.kind).collect()
+    }
+
+    #[test]
+    fn only_the_latest_push_says_whether_ci_ran() {
+        let history = |lines: &[&str]| -> Vec<Entry> {
+            lines
+                .iter()
+                .map(|text| Entry {
+                    at: String::new(),
+                    unix: 0,
+                    text: (*text).into(),
+                })
+                .collect()
+        };
+        let none = [
+            "Waiting for CI",
+            "no CI ran on the pull request",
+            "PR ready for you",
+        ];
+        assert!(no_ci(&history(&none)));
+        let later = [&none[..], &["Waiting for CI", "PR ready for you"]].concat();
+        assert!(!no_ci(&history(&later)));
     }
 
     #[test]

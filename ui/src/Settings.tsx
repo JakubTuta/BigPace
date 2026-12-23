@@ -97,7 +97,7 @@ function Billing({ values, change, spent, replace }: BillingProps) {
         <>
           <div className="setting">
             <div>
-              <h2>Pro plan</h2>
+              <h2>claude.ai plan</h2>
               <p role="status" className={`status ${signIn ? (signIn.why ? 'bad' : 'good') : ''}`}>
                 {!signIn && 'Checking your Claude Code sign-in'}
                 {signIn && !signIn.why && (

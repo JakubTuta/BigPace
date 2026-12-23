@@ -22,7 +22,7 @@ use bigpace_engine::settings::{self, Settings};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
-use bigpace_engine::task::{Check, Effort, Finish, Model, Project, Task};
+use bigpace_engine::task::{Check, Effort, Finish, Gate, Model, Project, Task};
 use bigpace_engine::tools;
 
 #[derive(Parser)]
@@ -356,7 +356,13 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
             yes,
         } => {
             let found = projects::inspect(&path)?;
-            let mut checks = found.checks;
+            let name = match name {
+                Some(name) => name,
+                None => projects::in_folder(store, &found.repo)?.map_or(found.name, |p| p.name),
+            };
+            // added before: what was chosen then stays, unless it is said otherwise now
+            let before = projects::existing(store, &name, &found.repo)?;
+            let mut checks = before.as_ref().map_or(found.checks, |p| p.checks.clone());
             if setup.is_some() {
                 checks.setup = setup;
             }
@@ -377,32 +383,45 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                     })
                     .collect::<Result<_>>()?;
             }
+            let gate = before.as_ref().map(|p| p.gate).unwrap_or_default();
             ensure!(
-                !checks.test.is_empty(),
+                !checks.test.is_empty() || gate != Gate::Tests,
                 "no test command found: give one with --test"
             );
-            let project = projects::build(
+            let chosen = before.as_ref();
+            let mut project = projects::build(
                 NewProject {
                     repo: found.repo,
-                    name: name.unwrap_or(found.name),
-                    base: base.unwrap_or(found.base),
+                    name,
+                    base: base
+                        .or_else(|| chosen.map(|p| p.base.clone()))
+                        .unwrap_or(found.base),
                     checks,
-                    finish: when_done.map(Finish::from),
-                    dev_branch,
-                    gate: Default::default(),
+                    finish: when_done
+                        .map(Finish::from)
+                        .or_else(|| chosen.and_then(|p| p.finish)),
+                    dev_branch: dev_branch.or_else(|| chosen.and_then(|p| p.dev_branch.clone())),
+                    gate,
                 },
                 &github::login,
             )?;
+            if let Some(before) = chosen {
+                project = projects::keeping(project, before);
+            }
             print_project(&project, &store.settings()?);
             println!(
                 "These commands run inside the sandbox. Commits are authored as {} <{}>.",
                 project.author_name, project.author_email
             );
-            if !yes && !confirmed("Add this project? [y/N] ")? {
-                bail!("not added");
+            let (question, done) = match before {
+                Some(_) => ("Change this project? [y/N] ", "Changed"),
+                None => ("Add this project? [y/N] ", "Added"),
+            };
+            if !yes && !confirmed(question)? {
+                bail!("nothing was saved");
             }
             store.save_project(&project)?;
-            println!("Added {}.", project.name);
+            println!("{done} {}.", project.name);
         }
         ProjectCommand::List => {
             let settings = store.settings()?;

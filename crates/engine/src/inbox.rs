@@ -1,6 +1,6 @@
 //! Issues assigned to the person that aren't tasks yet, for the command line and the app.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 
 use crate::github::{self, Issue};
@@ -20,14 +20,6 @@ pub struct Inbox {
     pub issues: Vec<NewIssue>,
     /// One line per project whose issues couldn't be read.
     pub problems: Vec<String>,
-}
-
-/// The "owner/name" of a project on GitHub.
-pub fn github_of(project: &Project) -> Result<&str> {
-    project
-        .github
-        .as_deref()
-        .context("this project isn't on GitHub. If it has a GitHub origin now, add it again")
 }
 
 /// Refuses an issue that is already a task.
@@ -83,7 +75,7 @@ pub fn read(
     number: u64,
     ask: &dyn Fn(&str, u64) -> Result<Issue>,
 ) -> Result<Issue> {
-    let repo = github_of(project)?;
+    let repo = project.on_github()?;
     ensure_free(store, &project.name, number)?;
     let issue = ask(repo, number)?;
     ensure!(issue.state == "OPEN", "issue {number} is closed");
@@ -124,7 +116,7 @@ pub fn address(store: &Store, project: &str, number: u64) -> Result<String> {
     let project = store.project(project)?;
     Ok(format!(
         "https://github.com/{}/issues/{number}",
-        github_of(&project)?
+        project.on_github()?
     ))
 }
 

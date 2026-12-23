@@ -53,7 +53,7 @@ export function Header({ overview, onNewTask }: Props) {
       </div>
       <div className="header-end">
         <span className="plan">
-          {!credits && 'Pro plan'}
+          {!credits && 'claude.ai plan'}
           {credits?.chosen && 'API credits'}
           {credits && !credits.chosen && `API credits until ${credits.until}`}
         </span>

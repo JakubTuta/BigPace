@@ -270,6 +270,7 @@ fn label(task: &Task, store: &Store) -> Result<String> {
             Need::CiFailing => "CI still fails".into(),
             Need::CiFiles { .. } => "The change edits CI files".into(),
             Need::PrClosed => "Pull request closed without merging".into(),
+            Need::OnlyTests { .. } => "Only tests would have changed".into(),
         },
         state => state.label(rounds),
     })
@@ -331,6 +332,7 @@ fn short(need: &Need) -> &'static str {
         Need::CiFailing => "CI still fails",
         Need::CiFiles { .. } => "CI files changed",
         Need::PrClosed => "Pull request closed",
+        Need::OnlyTests { .. } => "Only tests to change",
     }
 }
 

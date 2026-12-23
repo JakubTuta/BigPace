@@ -192,23 +192,87 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
     })
 }
 
-/// Saves a new project. One that is already there is not replaced.
-pub fn add(store: &Store, project: &Project) -> Result<()> {
-    // Windows doesn't tell names of folders apart by case
-    let key = |folder: &Path| folder.to_string_lossy().replace('/', "\\").to_lowercase();
+/// Windows doesn't tell names of folders apart by case.
+fn folder_key(folder: &Path) -> String {
+    folder.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// The project in this folder, if the folder is one.
+pub fn in_folder(store: &Store, repo: &Path) -> Result<Option<Project>> {
+    let projects = store.projects()?;
+    Ok(projects
+        .into_iter()
+        .find(|project| folder_key(&project.repo) == folder_key(repo)))
+}
+
+/// The project of this name, if it is the one in this folder. The name on another folder, or
+/// the folder under another name, is refused.
+pub fn existing(store: &Store, name: &str, repo: &Path) -> Result<Option<Project>> {
+    let mut found = None;
     for other in store.projects()? {
+        let same_name = other.name.eq_ignore_ascii_case(name);
+        let same_folder = folder_key(&other.repo) == folder_key(repo);
         ensure!(
-            !other.name.eq_ignore_ascii_case(&project.name),
+            same_folder || !same_name,
             "there is already a project called {}",
             other.name
         );
         ensure!(
-            key(&other.repo) != key(&project.repo),
+            same_name || !same_folder,
             "this folder is already the project {}",
             other.name
         );
+        if same_name {
+            found = Some(other);
+        }
     }
+    Ok(found)
+}
+
+/// Saves a new project. One that is already there is not replaced.
+pub fn add(store: &Store, project: &Project) -> Result<()> {
+    ensure!(
+        existing(store, &project.name, &project.repo)?.is_none(),
+        "there is already a project called {}",
+        project.name
+    );
     store.save_project(project)
+}
+
+/// A project that is added a second time, with what was chosen for it since it was first.
+pub fn keeping(project: Project, before: &Project) -> Project {
+    Project {
+        // the name its tasks know it by
+        name: before.name.clone(),
+        env_file: before.env_file.clone(),
+        risky_paths: before.risky_paths.clone(),
+        plan_first: before.plan_first,
+        max_rounds: before.max_rounds,
+        ..project
+    }
+}
+
+/// Reads each project's origin again: one may have got its GitHub remote since it was added.
+/// `login` is asked for the GitHub user only where an integration branch needs naming.
+pub fn refresh_remotes(store: &Store, login: &dyn Fn() -> Result<String>) -> Result<()> {
+    for mut project in store.projects()? {
+        let Some(github) = github_of(&project.repo) else {
+            continue;
+        };
+        if project.github.as_ref() == Some(&github) {
+            continue;
+        }
+        if project.github.is_none() && project.dev_branch.is_none() {
+            // without a login, the branch can still be named on the project's page
+            project.dev_branch = login()
+                .ok()
+                .map(|login| format!("dev/{}", login.to_lowercase()))
+                .filter(|branch| *branch != project.base);
+        }
+        project.github = Some(github);
+        store.save_project(&project)?;
+    }
+    Ok(())
 }
 
 /// A project as its page shows it.
@@ -676,6 +740,60 @@ mod tests {
         again.name = "other".into();
         assert!(add(&store, &again).is_err());
         assert!(!views(&store).unwrap()[0].missing);
+    }
+
+    #[test]
+    fn a_github_remote_added_later_is_noticed() {
+        let (folder, repo) = repository();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        add(
+            &store,
+            &build(new(inspect(&repo).unwrap()), &no_login).unwrap(),
+        )
+        .unwrap();
+
+        let login = || Ok("Me".to_string());
+        refresh_remotes(&store, &login).unwrap();
+        assert_eq!(store.project("thing").unwrap().github, None);
+        git(
+            &repo,
+            &["remote", "add", "origin", "https://github.com/me/thing.git"],
+        )
+        .unwrap();
+        refresh_remotes(&store, &login).unwrap();
+        let project = store.project("thing").unwrap();
+        assert_eq!(project.github.as_deref(), Some("me/thing"));
+        assert_eq!(project.dev_branch.as_deref(), Some("dev/me"));
+    }
+
+    #[test]
+    fn adding_a_project_again_keeps_what_was_chosen_for_it() {
+        let (folder, repo) = repository();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        let first = build(new(inspect(&repo).unwrap()), &no_login).unwrap();
+        add(&store, &first).unwrap();
+        let chosen = Overrides {
+            max_rounds: Some(5),
+            risky_paths: vec!["src".into()],
+            ..Overrides::default()
+        };
+        change_overrides(&store, "thing", chosen).unwrap();
+
+        let found = inspect(&repo).unwrap();
+        let before = existing(&store, "Thing", &found.repo).unwrap().unwrap();
+        let again = keeping(build(new(found), &no_login).unwrap(), &before);
+        assert_eq!(
+            (again.max_rounds, again.risky_paths),
+            (Some(5), vec!["src".into()])
+        );
+        assert_eq!(
+            in_folder(&store, &first.repo).unwrap().unwrap().name,
+            "thing"
+        );
+        // the name is taken: it is not for a project in another folder
+        let (_other, elsewhere) = repository();
+        assert!(existing(&store, "thing", &elsewhere).is_err());
+        assert!(existing(&store, "another", &first.repo).is_err());
     }
 
     #[test]

@@ -638,8 +638,12 @@ impl Engine<'_> {
             problems.push_str(&format!("Your changes to test files were undone: {list}\n"));
         }
         if scripts_changed(&repo, &head) {
-            task.feedback =
-                Some("You changed \"scripts\" in package.json. They run the checks.".into());
+            task.feedback = Some(
+                "You changed a script in package.json that was there already, or added one npm \
+                 runs by itself. Put \"scripts\" back as it was. A new script of another name is \
+                 fine."
+                    .into(),
+            );
             self.record(task, round, "package.json scripts were changed")?;
             return Ok(Event::ChecksFailed);
         }
@@ -700,6 +704,14 @@ impl Engine<'_> {
             title
         };
         let committed = repo.commit(author(project), &message)?;
+        // a change asked of a pull request, and all that was done for it has been undone
+        if !committed && !undone.is_empty() && task.pr.is_some() {
+            task.feedback = Some(problems);
+            self.record(task, round, "only test files were changed")?;
+            return Ok(Event::Stuck(Need::OnlyTests {
+                files: undone.join("\n"),
+            }));
+        }
         if !committed && task.base_commit.as_deref() == Some(head.as_str()) {
             task.feedback = Some(format!("{problems}You changed nothing."));
             self.record(task, round, "nothing was changed")?;
@@ -838,16 +850,45 @@ fn literal_pattern(path: &str) -> String {
     pattern
 }
 
-/// The check commands run package.json scripts, so the implementer can't change those.
+/// npm runs these by itself while it installs.
+const INSTALL_SCRIPTS: &[&str] = &[
+    "preinstall",
+    "install",
+    "postinstall",
+    "prepublish",
+    "preprepare",
+    "prepare",
+    "postprepare",
+    "dependencies",
+];
+
+/// The check commands run package.json scripts, so the implementer can't change those, or add
+/// one that runs without being asked for. Other new scripts are part of the work.
 fn scripts_changed(repo: &Repo, commit: &str) -> bool {
     let scripts = |text: Option<String>| {
-        text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .map(|package| package["scripts"].clone())
+        let package: Value = serde_json::from_str(&text?).ok()?;
+        Some(package["scripts"].as_object().cloned().unwrap_or_default())
     };
-    match scripts(repo.show(commit, "package.json")) {
-        Some(before) => scripts(repo.show_staged("package.json")) != Some(before),
-        None => false,
-    }
+    let Some(before) = scripts(repo.show(commit, "package.json")) else {
+        return false;
+    };
+    // removed, or no longer readable
+    let Some(after) = scripts(repo.show_staged("package.json")) else {
+        return true;
+    };
+    let runs_by_itself = |name: &str| {
+        INSTALL_SCRIPTS.contains(&name)
+            || ["pre", "post"].iter().any(|when| {
+                name.strip_prefix(when)
+                    .is_some_and(|around| after.contains_key(around))
+            })
+    };
+    before
+        .iter()
+        .any(|(name, command)| after.get(name) != Some(command))
+        || after
+            .keys()
+            .any(|name| !before.contains_key(name) && runs_by_itself(name))
 }
 
 #[cfg(test)]

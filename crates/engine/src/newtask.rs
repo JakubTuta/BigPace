@@ -226,7 +226,7 @@ fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked>
     let done_when = items(&new.done_when);
     ensure!(!title.is_empty(), "add a title");
     if let Some(number) = new.issue {
-        inbox::github_of(&project)?;
+        project.on_github()?;
         match kept.filter(|task| task.issue == Some(number) && task.project == project.name) {
             // somebody else's text stays as it was read from GitHub
             Some(task) => description.clone_from(&task.description),

@@ -1,10 +1,13 @@
 //! What happens once a change has passed review: keep the branch, or push it, open a pull
 //! request and follow it until it is merged.
 
-use anyhow::{Context, Result};
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
 
 use crate::github::{Ci, NewPr, PrState, PrStatus, plain, quiet};
 use crate::pipeline::Engine;
+use crate::projects;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{Finish, Gate, Project, PullRequest, Size, Task};
@@ -21,12 +24,19 @@ const CI_FOLDER: &str = ".github/";
 impl Engine<'_> {
     pub(crate) fn finish(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let base = task.base_commit.clone().context("the task has no base")?;
+        if let Some(folder) = checked_out_in(&project.repo, &task.branch)? {
+            bail!(
+                "{} is checked out in {folder}, so it can't be written to. Switch that folder to \
+                 another branch, then try again.",
+                task.branch
+            );
+        }
         self.sandbox
             .export(&task.key(), &project.repo, &base, &task.branch)?;
         if !task.finish.opens_pr() {
             return Ok(Event::Exported);
         }
-        let github = github_of(project)?;
+        let github = project.on_github()?;
         let repo = self.repo(task);
         let head = repo.head()?;
         if let Some(pr) = &task.pr
@@ -216,7 +226,7 @@ impl Engine<'_> {
         pr: &PullRequest,
         status: PrStatus,
     ) -> Result<()> {
-        let github = github_of(project)?;
+        let github = project.on_github()?;
         let age = now().saturating_sub(pr.pushed_at);
         // GitHub may still be describing the commit before the push
         if age < SETTLE && status.head != pr.head {
@@ -302,7 +312,7 @@ pub fn disarm(store: &Store, forge: &dyn crate::github::Forge, id: u64) -> Resul
         return Ok(());
     };
     let project = store.project(&task.project)?;
-    forge.cancel_auto_merge(github_of(&project)?, pr.number)?;
+    forge.cancel_auto_merge(project.on_github()?, pr.number)?;
     store.update_task(id, |task| {
         if let Some(pr) = &mut task.pr {
             pr.auto_merge = false;
@@ -310,15 +320,6 @@ pub fn disarm(store: &Store, forge: &dyn crate::github::Forge, id: u64) -> Resul
         Ok(())
     })?;
     store.log(id, "told GitHub not to merge it by itself")
-}
-
-fn github_of(project: &Project) -> Result<&str> {
-    project.github.as_deref().with_context(|| {
-        format!(
-            "{} has no GitHub remote: add it again with bigpace project add",
-            project.name
-        )
-    })
 }
 
 impl Engine<'_> {
@@ -336,6 +337,22 @@ impl Engine<'_> {
         self.store.save_project(&project)?;
         self.note(task, "the project now has a test command")
     }
+}
+
+/// The folder of the user's repository that has `branch` checked out, if one does. Git won't
+/// update a branch under somebody's feet.
+fn checked_out_in(repo: &Path, branch: &str) -> Result<Option<String>> {
+    let list = projects::git(repo, &["worktree", "list", "--porcelain"])?;
+    let wanted = format!("branch refs/heads/{branch}");
+    let mut folder = "";
+    for line in list.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            folder = path;
+        } else if line == wanted {
+            return Ok(Some(folder.to_string()));
+        }
+    }
+    Ok(None)
 }
 
 /// Why this change should not be merged without a person looking.

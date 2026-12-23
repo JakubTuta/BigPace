@@ -721,7 +721,7 @@ function ProjectPanel(props: PanelProps) {
           <p className="caution-line">
             <Icon name="caution" size={18} />
             {project.gate === 'set_up'
-              ? 'No tests yet. The next task sets them up. Once its branch is merged, give the command here.'
+              ? 'No tests yet. The next task sets them up. Its test command becomes the project’s when its pull request is merged. If you keep the branch instead, give the command here.'
               : 'No test gate. Tasks get a warning badge. A test command turns the gate on.'}
           </p>
         )}

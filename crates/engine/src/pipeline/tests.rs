@@ -988,6 +988,123 @@ fn changed_package_scripts_fail_the_round() {
     assert!(fixture.agent.prompts.borrow()[3].contains("package.json"));
 }
 
+/// A project whose first commit has this package.json.
+fn with_package(fixture: &Fixture, package: &str) {
+    let repo = fixture.folder.path().join("project");
+    fs::write(repo.join("package.json"), package).unwrap();
+    fixture.project(&["add", "-A"]);
+    let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    fixture.project(&[&who[..], &["commit", "-qm", "package"]].concat());
+}
+
+#[test]
+fn a_new_package_script_is_part_of_a_change() {
+    let adds = r#"{"scripts":{"test":"node --test","preview":"vite preview"}}"#;
+    let fixture = Fixture::new(
+        false,
+        vec![
+            plan("docs"),
+            implementer(vec![("package.json", adds), ("feature.txt", "hello")]),
+            reviewer(true),
+        ],
+    );
+    with_package(&fixture, r#"{"scripts":{"test":"node --test"}}"#);
+    assert_eq!(fixture.run().state, State::Done);
+    assert!(fixture.all_turns_used());
+}
+
+#[test]
+fn a_script_npm_runs_by_itself_cannot_be_added() {
+    let before = r#"{"scripts":{"test":"node --test"}}"#;
+    for after in [
+        r#"{"scripts":{"test":"node --test","pretest":"rm -r tests"}}"#,
+        r#"{"scripts":{"test":"node --test","postinstall":"node x.js"}}"#,
+        r#"{"scripts":{"test":"node --test","lint":"l","postlint":"x"}}"#,
+    ] {
+        let fixture = Fixture::new(
+            false,
+            vec![
+                plan("docs"),
+                implementer(vec![("package.json", after), ("feature.txt", "hello")]),
+                implementer(vec![("package.json", before)]),
+                reviewer(true),
+            ],
+        );
+        with_package(&fixture, before);
+        assert_eq!(fixture.run().state, State::Done, "{after}");
+        assert!(fixture.all_turns_used(), "{after}");
+    }
+}
+
+#[test]
+fn a_change_you_ask_for_that_only_touches_tests_needs_you() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    fixture.run();
+    commands::request_changes(&fixture.store, fixture.task, "test Sam too").unwrap();
+    fixture.more(vec![
+        implementer(vec![("tests/expected.txt", "hello Sam")]),
+        reviewer(true),
+    ]);
+    let task = fixture.advance();
+    assert!(
+        matches!(task.state, State::NeedsYou { .. }),
+        "{:?}",
+        task.state
+    );
+    assert_eq!(fixture.forge.pushed.borrow().len(), 1);
+}
+
+#[test]
+fn a_task_branch_you_have_checked_out_is_not_written_over() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    let branch = fixture.run().branch;
+    fixture.project(&["checkout", "-q", &branch]);
+    commands::request_changes(&fixture.store, fixture.task, "add notes").unwrap();
+    fixture.more(vec![implementer(vec![("notes.txt", "x")]), reviewer(true)]);
+    let task = fixture.advance();
+    let Need::StepFailed { reason } = need(&task) else {
+        panic!("{:?}", task.state);
+    };
+    assert!(reason.contains("is checked out in"), "{reason}");
+
+    fixture.project(&["checkout", "-q", "main"]);
+    commands::start(&fixture.store, fixture.task, None).unwrap();
+    assert_eq!(fixture.advance().state, State::Checking { round: 1 });
+}
+
+#[test]
+fn a_pull_request_that_cannot_be_read_says_why_on_the_task() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    fixture.run();
+    let cautions = || {
+        let logs = fixture.folder.path().join("logs");
+        crate::detail::detail(&fixture.store, &logs, fixture.task, now())
+            .unwrap()
+            .cautions
+    };
+    fixture.forge.unreachable.set(true);
+    assert!(fixture.engine().watch(true).is_err());
+    assert!(
+        cautions()
+            .iter()
+            .any(|c| c.contains("could not reach github.com")),
+        "{:?}",
+        cautions()
+    );
+    fixture.forge.unreachable.set(false);
+    fixture.engine().watch(true).unwrap();
+    assert!(cautions().is_empty(), "{:?}", cautions());
+}
+
 #[test]
 fn a_github_task_opens_a_pull_request_and_is_followed_until_merged() {
     let fixture = Fixture::on_github(
