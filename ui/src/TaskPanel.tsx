@@ -37,11 +37,36 @@ function Stages({ stage, icon }: { stage: Detail['stage']; icon: Row['icon'] }) 
   );
 }
 
+/** What was asked for, in the words it was asked in. */
+function Task({ description, notes }: { description: string; notes: string[] }) {
+  return (
+    <>
+      {description.trim() && (
+        <section>
+          <h2>Description</h2>
+          <p>
+            <Words text={description.trim()} />
+          </p>
+        </section>
+      )}
+      {notes.length > 0 && (
+        <section>
+          <h2>You also said</h2>
+          {notes.map((note, index) => (
+            <p key={index}>
+              <Words text={note} />
+            </p>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}
+
 function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
   return (
     <>
-      <div className="columns">
-        <div className="column">
+      <div className="reading">
           {detail.sections.map((section) => (
             <section key={section.title}>
               <h2>{section.title}</h2>
@@ -57,7 +82,7 @@ function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
               )}
             </section>
           ))}
-        </div>
+        <Task description={detail.description} notes={detail.notes} />
         <section>
           <h2>Done when</h2>
           {detail.done_when.map((item, index) => (

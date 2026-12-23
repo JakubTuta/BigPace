@@ -26,6 +26,10 @@ const LOG_TAIL: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Detail {
+    /// The task's own text.
+    pub description: String,
+    /// What the person said about it when adding it, and since.
+    pub notes: Vec<String>,
     /// What the task was started with, and the models that have worked on it.
     pub settings: Vec<Fact>,
     /// The queue a held task is in, and its place there.
@@ -241,6 +245,8 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
     };
 
     Ok(Detail {
+        description: task.description.clone(),
+        notes: task.notes.clone(),
         settings: facts(store, &task, &project)?,
         spot: held.and_then(|held| held.spot),
         seen: stamp(&task),

@@ -82,6 +82,9 @@ export type Tone =
   | 'plain';
 
 export interface Detail {
+  /** The task's own text, and what you have said about it. */
+  description: string;
+  notes: string[];
   /** What the task was started with, and the models that have worked on it. */
   settings: { name: string; value: string }[];
   /** The queue a held task is in, and its place there. */

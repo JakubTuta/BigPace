@@ -584,21 +584,13 @@ code {
   background: currentColor;
 }
 
-.columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  align-items: start;
-  gap: var(--space-32);
-}
-
-.columns > * {
-  min-width: 0;
-}
-
-.column {
+/* one column as wide as the panel, but no wider than reads comfortably */
+.reading {
   display: flex;
   flex-direction: column;
   gap: var(--space-24);
+  max-width: 76ch;
+  font: var(--type-body);
 }
 
 .panel h2 {
@@ -630,7 +622,7 @@ code {
 }
 
 .output {
-  max-height: 240px;
+  max-height: min(480px, 60vh);
   margin: var(--space-8) 0 0;
   padding: var(--space-12) var(--space-16);
   overflow: auto;
