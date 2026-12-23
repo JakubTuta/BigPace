@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Spent, Usage};
+use crate::billing::Billing;
 use crate::task::Effort;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +22,9 @@ pub struct Run {
     /// When it ended (Unix seconds).
     #[serde(default)]
     pub at: u64,
+    /// What paid for it.
+    #[serde(default)]
+    pub billing: Billing,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -89,6 +93,7 @@ mod tests {
                 cost_usd: 0.25,
             }),
             at: 0,
+            billing: Default::default(),
             usage: Some(Usage {
                 five_hour_start,
                 five_hour,

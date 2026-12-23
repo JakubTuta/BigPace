@@ -3,10 +3,12 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use bigpace_engine::claude::ClaudeCli;
+use bigpace_engine::billing::Billing;
+use bigpace_engine::claude::{self, ClaudeCli};
 use bigpace_engine::models::{self, ModelRow};
 use bigpace_engine::notes;
 use bigpace_engine::settings::Settings;
+use bigpace_engine::store::Spend;
 use bigpace_engine::system::{self, Tool};
 use bigpace_engine::worker::now;
 use serde::Serialize;
@@ -24,14 +26,18 @@ pub struct Page {
     start_at_login: bool,
     /// Where notes go when no folder is chosen.
     documents_notes: PathBuf,
+    /// What API credits were spent on lately.
+    spent: Spend,
 }
 
 #[tauri::command(async)]
 pub fn read_settings(app: AppHandle) -> Result<Page, String> {
     said((|| {
         let documents = notes_page::documents(&app)?;
+        let store = open_store()?;
         Ok(Page {
-            settings: open_store()?.settings()?,
+            settings: store.settings()?,
+            spent: store.spent(now())?,
             models: models::table(),
             start_at_login: startup::enabled(),
             documents_notes: notes::folder(&Default::default(), &documents),
@@ -66,6 +72,8 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
         let store = open_store()?;
         notes::rescheduled(&store, &store.settings()?.notes, &settings.notes, now())?;
         store.save_settings(&settings)?;
+        // whatever was wrong with the credits, the person has looked since
+        store.set_credits_refused_until(0)?;
         Ok(settings)
     })())
 }
@@ -88,7 +96,38 @@ pub fn set_start_at_login(on: bool) -> Result<bool, String> {
 /// Whether Claude in the sandbox is signed in with a claude.ai plan.
 #[tauri::command(async)]
 pub fn check_sign_in() -> Result<(), String> {
-    said(ClaudeCli::check_login())
+    said(ClaudeCli::check_login(Billing::Plan))
+}
+
+#[tauri::command(async)]
+pub fn api_key_saved() -> Result<bool, String> {
+    said(claude::api_key_saved())
+}
+
+/// Keeps the key in the sandbox. `false` if Anthropic could not be reached to check it.
+#[tauri::command(async)]
+pub fn save_api_key(key: String) -> Result<bool, String> {
+    said((|| {
+        let checked = claude::save_api_key(&key)?;
+        open_store()?.set_credits_refused_until(0)?;
+        Ok(checked)
+    })())
+}
+
+/// Forgets the key, and so goes back to the plan alone. Returns the settings as they then are.
+#[tauri::command(async)]
+pub fn remove_api_key() -> Result<Settings, String> {
+    said((|| {
+        claude::remove_api_key()?;
+        let store = open_store()?;
+        let settings = Settings {
+            billing: Billing::Plan,
+            switch_at_limit: false,
+            ..store.settings()?
+        };
+        store.save_settings(&settings)?;
+        Ok(settings)
+    })())
 }
 
 #[derive(Serialize)]
@@ -99,10 +138,12 @@ pub struct Checked {
 
 #[tauri::command(async)]
 pub fn system_check() -> Result<Checked, String> {
-    let tools = system::check();
-    said(
-        open_store()
-            .and_then(|store| store.clock(now()))
-            .map(|at| Checked { at, tools }),
-    )
+    said((|| {
+        let store = open_store()?;
+        let tools = system::check(store.settings()?.billing);
+        Ok(Checked {
+            at: store.clock(now())?,
+            tools,
+        })
+    })())
 }

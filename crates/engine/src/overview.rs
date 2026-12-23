@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 use serde::Serialize;
 
+use crate::billing::{self, Billing, Pay};
 use crate::queue::{self, Advance};
 use crate::state::{Need, State};
 use crate::store::Store;
@@ -95,6 +96,18 @@ pub struct PlanUsage {
     pub as_of: Option<String>,
 }
 
+/// API credits, while they are what an agent run would be paid with.
+#[derive(Debug, Serialize)]
+pub struct Credits {
+    /// The person chose them. Otherwise they stand in until the plan's limit resets.
+    pub chosen: bool,
+    /// When the plan takes over again, as hours and minutes, if they are standing in.
+    pub until: Option<String>,
+    /// Spent, in dollars, as Claude estimates it.
+    pub today: f64,
+    pub month: f64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Overview {
     /// In the order the list shows them.
@@ -103,6 +116,7 @@ pub struct Overview {
     pub queues: Vec<QueueRow>,
     pub counts: Counts,
     pub usage: PlanUsage,
+    pub credits: Option<Credits>,
     /// Why agents are blocked, while a task is waiting for that to be fixed.
     pub blocked: Option<String>,
     /// When the first task waiting for the usage limit continues, as hours and minutes.
@@ -209,6 +223,7 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             waiting: count(Group::Waiting),
         },
         usage: usage(store, now)?,
+        credits: credits(store, now)?,
         blocked: all.iter().find_map(|task| match &task.state {
             State::NeedsYou {
                 need: Need::Blocked { reason },
@@ -339,6 +354,23 @@ fn day(seconds: u64) -> String {
         1 => "yesterday".into(),
         days => format!("{days} days ago"),
     }
+}
+
+fn credits(store: &Store, now: u64) -> Result<Option<Credits>> {
+    if billing::pay(store, now)? != Pay::With(Billing::Credits) {
+        return Ok(None);
+    }
+    let chosen = store.settings()?.billing == Billing::Credits;
+    let spent = store.spent(now)?;
+    Ok(Some(Credits {
+        chosen,
+        until: match chosen {
+            true => None,
+            false => Some(store.clock(store.limit_until()?)?),
+        },
+        today: spent.today,
+        month: spent.month,
+    }))
 }
 
 fn usage(store: &Store, now: u64) -> Result<PlanUsage> {

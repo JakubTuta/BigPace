@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bigpace_engine::actions;
+use bigpace_engine::billing::Billing;
 use bigpace_engine::claude;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
@@ -83,8 +84,13 @@ fn refresh_usage(window: tauri::Window) -> Result<(), String> {
         if !visible || window.is_minimized().unwrap_or(false) {
             return Ok(());
         }
+        let store = open_store()?;
+        // the plan's limits are of no interest while API credits pay for everything
+        if store.settings()?.billing == Billing::Credits {
+            return Ok(());
+        }
         let reading = claude::read_plan_usage()?;
-        open_store()?.save_plan_reading(&reading, now())
+        store.save_plan_reading(&reading, now())
     })())
 }
 
@@ -330,6 +336,9 @@ fn main() {
             settings_page::save_settings,
             settings_page::set_start_at_login,
             settings_page::check_sign_in,
+            settings_page::api_key_saved,
+            settings_page::save_api_key,
+            settings_page::remove_api_key,
             settings_page::system_check,
             issues::read_inbox,
             issues::read_issue,

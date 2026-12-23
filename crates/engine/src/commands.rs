@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::billing::{self, Billing, Pay};
 use crate::github::Comment;
 use crate::queue;
 use crate::sandbox::Sandbox;
@@ -328,8 +329,10 @@ pub fn apply_request(store: &Store, id: u64) -> Result<()> {
 
 /// Continues the tasks whose wait for the usage limit is over.
 pub fn wake(store: &Store, now: u64) -> Result<()> {
+    // API credits don't wait for the plan's limit to reset
+    let credits = billing::pay(store, now)? == Pay::With(Billing::Credits);
     for task in store.tasks()? {
-        if matches!(task.state, State::Waiting { until, .. } if until <= now) {
+        if matches!(task.state, State::Waiting { until, .. } if credits || until <= now) {
             store.update_task(task.id, |task| {
                 // it may have been stopped since it was read
                 if matches!(task.state, State::Waiting { .. }) {

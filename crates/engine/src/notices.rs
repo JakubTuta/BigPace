@@ -198,6 +198,7 @@ mod tests {
             projects: Vec::new(),
             queues: Vec::new(),
             usage: PlanUsage::default(),
+            credits: None,
             blocked: None,
             waiting_until: None,
         }

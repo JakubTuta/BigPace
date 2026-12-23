@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
+use crate::billing::{self, Billing, Ran};
 use crate::checks;
 use crate::envfile;
 use crate::git::{Change, Repo};
@@ -19,7 +20,6 @@ use crate::protect;
 use crate::publish;
 use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
-use crate::stats::Run;
 use crate::store::Store;
 use crate::task::{Finish, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType};
 use crate::tools;
@@ -195,11 +195,6 @@ impl Engine<'_> {
         prompt: String,
         last_round: bool,
     ) -> Result<Answer<T>> {
-        // the limit is the account's: one task hitting it holds back the others
-        let until = self.store.limit_until()?;
-        if until > now() {
-            return Ok(Answer::Stop(Event::LimitHit { until }));
-        }
         let base = task
             .base_commit
             .as_deref()
@@ -208,48 +203,61 @@ impl Engine<'_> {
         let project_instructions = self.repo(task).show(base, "CLAUDE.md");
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
-        let number = self.store.history(task.id)?.len();
         let step = format!("{:?}", task.state);
-        let resume = self.store.session(task.id, &step)?;
-        let request = AgentRequest {
-            task: task.key(),
-            role,
-            model,
-            effort,
-            prompt: match &resume {
-                Some(_) => prompts::resume(task),
-                None => prompt,
-            },
-            instructions: prompts::instructions(role, project_instructions.as_deref()),
-            schema: prompts::schema(role),
-            log: self
-                .logs
-                .join(task.key())
-                .join(format!("{number:03}-{}.jsonl", role.name())),
-            resume,
+        let mut request = |billing| -> Result<AgentRequest> {
+            let number = self.store.history(task.id)?.len();
+            let resume = self.store.session(task.id, &step)?;
+            let started = if resume.is_some() {
+                "continued"
+            } else {
+                "started"
+            };
+            let paid = match billing {
+                Billing::Plan => "",
+                Billing::Credits => ", on API credits",
+            };
+            let (who, how) = (role.name(), effort.name());
+            self.note(
+                task,
+                &format!("{who} {started} ({model}, {how} effort{paid})"),
+            )?;
+            Ok(AgentRequest {
+                task: task.key(),
+                role,
+                model,
+                effort,
+                prompt: match &resume {
+                    Some(_) => prompts::resume(task),
+                    None => prompt.clone(),
+                },
+                instructions: prompts::instructions(role, project_instructions.as_deref()),
+                schema: prompts::schema(role),
+                log: self
+                    .logs
+                    .join(task.key())
+                    .join(format!("{number:03}-{}.jsonl", role.name())),
+                resume,
+                billing,
+            })
         };
-        let started = if request.resume.is_some() {
-            "continued"
-        } else {
-            "started"
+        let ran = billing::run(
+            self.store,
+            self.agent,
+            task.id,
+            now(),
+            &mut request,
+            &mut |session| self.store.set_session(task.id, &step, session),
+        )?;
+        let (billing, report) = match ran {
+            // the limit is the account's: one task hitting it holds back the others
+            Ran::Wait { until, why } => {
+                if let Some(why) = why {
+                    self.note(task, &format!("{why}: waiting for the plan instead"))?;
+                }
+                return Ok(Answer::Stop(Event::LimitHit { until }));
+            }
+            Ran::Done { billing, report } => (billing, report),
         };
-        let (who, how) = (role.name(), effort.name());
-        self.note(task, &format!("{who} {started} ({model}, {how} effort)"))?;
-        let mut saved = Ok(());
-        let report = self.agent.run(&request, &mut |session| {
-            saved = self.store.set_session(task.id, &step, session);
-        })?;
-        saved?;
-        let run = Run {
-            role: role.name().into(),
-            model: model.into(),
-            effort: Some(effort),
-            answered: matches!(report.end, AgentEnd::Ok(_)),
-            spent: report.spent,
-            usage: report.usage,
-            at: now(),
-        };
-        self.store.save_run(task.id, &run)?;
         if let Some(usage) = report.usage {
             let text = format!(
                 "usage: 5-hour {:.0}%, week {:.0}%",
@@ -258,15 +266,17 @@ impl Engine<'_> {
             );
             self.note(task, &text)?;
         }
+        if let (Billing::Credits, Some(spent)) = (billing, report.spent) {
+            let text = format!("cost: about ${:.2} of API credits", spent.cost_usd);
+            self.note(task, &text)?;
+        }
         Ok(match report.end {
             AgentEnd::Ok(value) => {
                 task.limit_hits = 0;
                 Answer::Got(parse(role, value)?)
             }
-            AgentEnd::UsageLimit { resets_at } => {
-                // a minute's margin, and never a busy loop on a reset time that has passed
-                let until = (resets_at + 60).max(now() + 300);
-                self.store.set_limit_until(until)?;
+            AgentEnd::UsageLimit { .. } => {
+                let until = self.store.limit_until()?;
                 task.limit_hits += 1;
                 Answer::Stop(if task.limit_hits > MAX_RESUMES {
                     Event::Stuck(Need::ResumeFailed)
@@ -274,7 +284,9 @@ impl Engine<'_> {
                     Event::LimitHit { until }
                 })
             }
-            AgentEnd::Blocked(reason) => Answer::Stop(Event::Stuck(Need::Blocked { reason })),
+            AgentEnd::Blocked(reason) | AgentEnd::Unpaid(reason) => {
+                Answer::Stop(Event::Stuck(Need::Blocked { reason }))
+            }
             AgentEnd::Failed(reason) => Answer::Stop(Event::Stuck(Need::StepFailed { reason })),
         })
     }

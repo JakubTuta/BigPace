@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 
+use bigpace_engine::billing::Billing;
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
@@ -182,7 +183,7 @@ fn main() -> Result<()> {
         cancel: Cancel::default(),
     };
     match cli.command {
-        Top::Doctor => doctor(),
+        Top::Doctor => doctor(&store),
         Top::Project(command) => project(&store, command),
         Top::Task(command) => task(&store, &sandbox, &data, command),
         Top::Inbox { project } => inbox(&store, project),
@@ -321,9 +322,16 @@ fn inbox(store: &Store, only: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn doctor() -> Result<()> {
-    ClaudeCli::check_login()?;
-    println!("Claude in the sandbox is signed in with your claude.ai plan.");
+fn doctor(store: &Store) -> Result<()> {
+    let billing = store.settings()?.billing;
+    ClaudeCli::check_login(billing)?;
+    println!(
+        "Claude in the sandbox {}.",
+        match billing {
+            Billing::Plan => "is signed in with your claude.ai plan",
+            Billing::Credits => "uses your saved API key",
+        }
+    );
     let mut command = bigpace_engine::sandbox::wsl("bigpace-git");
     let output = command.output()?;
     ensure!(

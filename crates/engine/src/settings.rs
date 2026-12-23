@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::billing::Billing;
 use crate::newtask;
 use crate::notes::Kind;
 use crate::store::clock_time;
@@ -32,6 +33,10 @@ pub struct Settings {
     pub risky_areas: Vec<String>,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
     pub credits_off: bool,
+    /// What agents are paid with.
+    pub billing: Billing,
+    /// While the plan is at its limit, go on with API credits instead of waiting.
+    pub switch_at_limit: bool,
     /// Ctrl+Shift+D opens a new task from anywhere.
     pub quick_add: bool,
     pub notes: NoteSettings,
@@ -127,6 +132,8 @@ impl Default for Settings {
             .map(String::from)
             .to_vec(),
             credits_off: false,
+            billing: Billing::Plan,
+            switch_at_limit: false,
             quick_add: false,
             notes: NoteSettings::default(),
         }

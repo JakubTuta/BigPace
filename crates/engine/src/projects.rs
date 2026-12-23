@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
+use crate::billing::{self, Pay, Ran};
 use crate::checks::{self, Sources};
 use crate::envfile;
 use crate::git::Repo;
@@ -19,7 +20,6 @@ use crate::prompts;
 use crate::sandbox::{Profile, Sandbox};
 use crate::settings::{self, Defaults, MOST_ROUNDS};
 use crate::state::State;
-use crate::stats::Run;
 use crate::store::Store;
 use crate::task::{Check, Checks, Finish, Gate, Project, Task};
 use crate::tools;
@@ -540,12 +540,12 @@ pub fn scout(
     logs: &Path,
 ) -> Result<Scouted> {
     let repo = top(repo)?;
-    let until = store.limit_until()?;
-    ensure!(
-        until <= now(),
-        "the usage limit is reached: try again after {}",
-        store.clock(until)?
-    );
+    if let Pay::Wait(until) = billing::pay(store, now())? {
+        bail!(
+            "the usage limit is reached: try again after {}",
+            store.clock(until)?
+        );
+    }
     sandbox.create(SCOUT, &repo, &format!("refs/heads/{base}"), "scout")?;
     let scouted = ask_scout(store, sandbox, agent, logs);
     // a failure to tidy up must not hide the answer
@@ -565,43 +565,38 @@ fn ask_scout(
         keep_out: Vec::new(),
     };
     let head = folder.head()?;
-    let request = AgentRequest {
-        task: SCOUT.into(),
-        role: Role::Scout,
-        model: Role::Scout.model(Default::default(), false),
-        effort: Role::Scout.effort(Default::default()),
-        prompt: "Find the commands that set up, test, lint, type-check and build this project."
-            .into(),
-        instructions: prompts::instructions(
-            Role::Scout,
-            folder.show(&head, "CLAUDE.md").as_deref(),
-        ),
-        schema: prompts::schema(Role::Scout),
-        log: logs.join(SCOUT).join("scout.jsonl"),
-        resume: None,
+    let project_instructions = folder.show(&head, "CLAUDE.md");
+    let mut request = |billing| -> Result<AgentRequest> {
+        Ok(AgentRequest {
+            task: SCOUT.into(),
+            role: Role::Scout,
+            model: Role::Scout.model(Default::default(), false),
+            effort: Role::Scout.effort(Default::default()),
+            prompt: "Find the commands that set up, test, lint, type-check and build this project."
+                .into(),
+            instructions: prompts::instructions(Role::Scout, project_instructions.as_deref()),
+            schema: prompts::schema(Role::Scout),
+            log: logs.join(SCOUT).join("scout.jsonl"),
+            resume: None,
+            billing,
+        })
     };
-    let report = agent.run(&request, &mut |_| {})?;
-    store.save_run(
-        0,
-        &Run {
-            role: Role::Scout.name().into(),
-            model: request.model.into(),
-            effort: Some(request.effort),
-            answered: matches!(report.end, AgentEnd::Ok(_)),
-            spent: report.spent,
-            usage: report.usage,
-            at: now(),
-        },
-    )?;
+    let report = match billing::run(store, agent, 0, now(), &mut request, &mut |_| Ok(()))? {
+        Ran::Done { report, .. } => report,
+        Ran::Wait { until, why } => bail!(
+            "{}: try again after {}",
+            why.as_deref().unwrap_or("the usage limit is reached"),
+            store.clock(until)?
+        ),
+    };
     let answer: ScoutAnswer = match report.end {
         AgentEnd::Ok(value) => {
             serde_json::from_value(value).context("the scout's answer has the wrong shape")?
         }
-        AgentEnd::UsageLimit { resets_at } => {
-            store.set_limit_until(resets_at + 60)?;
-            anyhow::bail!("the usage limit is reached")
+        AgentEnd::UsageLimit { .. } => bail!("the usage limit is reached"),
+        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) | AgentEnd::Unpaid(reason) => {
+            bail!("{reason}")
         }
-        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) => anyhow::bail!("{reason}"),
     };
     let others = [
         ("lint", answer.lint),

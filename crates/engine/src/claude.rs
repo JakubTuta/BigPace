@@ -9,11 +9,16 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::agent::{AgentEnd, AgentReport, AgentRequest, AgentRunner, Spent, Usage};
+use crate::billing::Billing;
 use crate::models::Role;
 use crate::process::{self, Cancel};
 use crate::sandbox::{task_paths, wsl};
 
 const SETUP_LIMIT: Duration = Duration::from_secs(60);
+/// The variable a run on API credits gets its key in, and what Claude then says it uses.
+const KEY_VARIABLE: &str = "ANTHROPIC_API_KEY";
+/// How bigpace-task exits when no API key is saved.
+const NO_KEY: i32 = 10;
 
 /// The launch flags from docs/architecture.md. Don't loosen them.
 pub fn arguments(request: &AgentRequest) -> Vec<String> {
@@ -58,6 +63,7 @@ pub fn arguments(request: &AgentRequest) -> Vec<String> {
 /// Reads the event stream of one run and decides whether it may continue.
 pub struct StreamCheck {
     role: Role,
+    billing: Billing,
     started: bool,
     limit_reset: Option<u64>,
     usage: Option<Usage>,
@@ -67,9 +73,10 @@ pub struct StreamCheck {
 }
 
 impl StreamCheck {
-    pub fn new(role: Role) -> Self {
+    pub fn new(role: Role, billing: Billing) -> Self {
         Self {
             role,
+            billing,
             started: false,
             limit_reset: None,
             usage: None,
@@ -104,8 +111,15 @@ impl StreamCheck {
 
     fn start(&mut self, event: &Value) -> ControlFlow<()> {
         self.started = true;
-        if event["apiKeySource"] != "none" {
-            return self.block("Claude is using an API key, not the claude.ai plan");
+        // the run must be paid with what was chosen, and nothing else
+        match self.billing {
+            Billing::Plan if event["apiKeySource"] != "none" => {
+                return self.block("Claude is using an API key, not the claude.ai plan");
+            }
+            Billing::Credits if event["apiKeySource"] != KEY_VARIABLE => {
+                return self.block("Claude is not using the saved API key");
+            }
+            _ => {}
         }
         if event["sandbox_enabled"] != true {
             return self.block("Claude started without its sandbox");
@@ -134,6 +148,10 @@ impl StreamCheck {
     }
 
     fn rate_limit(&mut self, info: &Value) -> ControlFlow<()> {
+        // these are the plan's limits: they say nothing about a run paid with credits
+        if self.billing == Billing::Credits {
+            return ControlFlow::Continue(());
+        }
         let window = |name: &str| info["unifiedWindows"][name]["utilization"].as_f64();
         if let (Some(five_hour), Some(seven_day)) = (window("five_hour"), window("seven_day")) {
             let resets_at = info["unifiedWindows"]["five_hour"]["resetsAt"].as_u64();
@@ -164,7 +182,9 @@ impl StreamCheck {
             cost_usd: event["total_cost_usd"].as_f64().unwrap_or(0.0),
         });
         // `subtype` says "success" even when the run failed.
-        self.end = Some(if event["is_error"] != false {
+        self.end = Some(if let Some(why) = self.unpaid(event) {
+            AgentEnd::Unpaid(why)
+        } else if event["is_error"] != false {
             match self.limit_reset {
                 Some(resets_at) => AgentEnd::UsageLimit { resets_at },
                 None => AgentEnd::Failed(format!(
@@ -177,6 +197,21 @@ impl StreamCheck {
         } else {
             AgentEnd::Failed("Claude gave no structured answer".into())
         });
+    }
+
+    /// Why API credits could not pay for a run that failed, if that is what happened.
+    fn unpaid(&self, event: &Value) -> Option<String> {
+        if self.billing != Billing::Credits || event["is_error"] != true {
+            return None;
+        }
+        let said = event["result"].as_str().unwrap_or_default();
+        match event["api_error_status"].as_u64() {
+            Some(401 | 403) => Some(format!("Anthropic refused the API key: {said}")),
+            _ if said.to_lowercase().contains("credit balance is too low") => {
+                Some("The API credit balance is too low".into())
+            }
+            _ => None,
+        }
     }
 
     /// `stopped` explains why the process ended, for a run that reported nothing.
@@ -251,11 +286,53 @@ pub struct ClaudeCli {
     pub cancel: Cancel,
 }
 
+/// Runs `bigpace-task key`, with `input` on stdin. None when no key is saved.
+fn key_command(what: &str, input: &[u8]) -> Result<Option<String>> {
+    let mut command = wsl("bigpace-task");
+    command.args(["key", what]);
+    let (finished, output) = process::capture(command, input, SETUP_LIMIT, &Cancel::default())?;
+    if finished.ok() {
+        return Ok(Some(String::from_utf8_lossy(&output).trim().to_string()));
+    }
+    if finished.code == Some(NO_KEY) {
+        return Ok(None);
+    }
+    let said = finished.stderr.trim();
+    match said.strip_prefix("bigpace-task: ") {
+        // what it has to say about the key itself
+        Some(why) if why.contains("key") && !why.contains("subcommand") => anyhow::bail!("{why}"),
+        _ => anyhow::bail!(
+            "the sandbox can't keep an API key. Rebuild it with `bash \
+             scripts/sandbox/provision.sh`: {said}"
+        ),
+    }
+}
+
+pub fn api_key_saved() -> Result<bool> {
+    Ok(key_command("status", b"")?.is_some())
+}
+
+/// Keeps the key inside the sandbox, after asking Anthropic about it. `false` if Anthropic could
+/// not be reached to check it. The key is only ever sent on stdin.
+pub fn save_api_key(key: &str) -> Result<bool> {
+    let line = format!("{}\n", key.trim());
+    Ok(key_command("set", line.as_bytes())?.as_deref() == Some("checked"))
+}
+
+pub fn remove_api_key() -> Result<()> {
+    key_command("remove", b"")?;
+    Ok(())
+}
+
 impl ClaudeCli {
-    /// The login must be the claude.ai plan, with no API key anywhere.
-    pub fn check_login() -> Result<()> {
+    /// Claude in the sandbox must be able to pay the way asked: signed in with the claude.ai plan,
+    /// with no API key anywhere, or given the saved key.
+    pub fn check_login(billing: Billing) -> Result<()> {
         let mut command = wsl("bigpace-task");
-        command.arg("auth");
+        command.arg(match billing {
+            Billing::Plan => "auth",
+            Billing::Credits => "api-auth",
+        });
         let (finished, stdout) = process::capture(command, b"", SETUP_LIMIT, &Cancel::default())?;
         let status: Value = serde_json::from_slice(&stdout).with_context(|| {
             format!(
@@ -263,10 +340,16 @@ impl ClaudeCli {
                 finished.stderr.trim()
             )
         })?;
-        anyhow::ensure!(
-            status["authMethod"] == "claude.ai" && status["apiKeySource"].is_null(),
-            "Claude in the sandbox is not signed in with a claude.ai plan"
-        );
+        match billing {
+            Billing::Plan => anyhow::ensure!(
+                status["authMethod"] == "claude.ai" && status["apiKeySource"].is_null(),
+                "Claude in the sandbox is not signed in with a claude.ai plan"
+            ),
+            Billing::Credits => anyhow::ensure!(
+                status["apiKeySource"] == KEY_VARIABLE,
+                "Claude in the sandbox does not use the saved API key"
+            ),
+        }
         Ok(())
     }
 
@@ -290,7 +373,14 @@ impl ClaudeCli {
 
 impl AgentRunner for ClaudeCli {
     fn run(&self, request: &AgentRequest, started: &mut dyn FnMut(&str)) -> Result<AgentReport> {
-        Self::check_login()?;
+        if request.billing == Billing::Credits && !api_key_saved()? {
+            return Ok(AgentReport {
+                end: AgentEnd::Unpaid("No API key is saved. Add one in Settings > Billing".into()),
+                usage: None,
+                spent: None,
+            });
+        }
+        Self::check_login(request.billing)?;
         Self::write_instructions(request)?;
         if let Some(folder) = request.log.parent() {
             fs::create_dir_all(folder)?;
@@ -298,10 +388,15 @@ impl AgentRunner for ClaudeCli {
         let mut log = File::create(&request.log)?;
 
         let mut command = wsl("bigpace-task");
+        // only this way in gets the key
+        let agent = match request.billing {
+            Billing::Plan => "agent",
+            Billing::Credits => "api-agent",
+        };
         command
-            .args(["agent", &request.task])
+            .args([agent, &request.task])
             .args(arguments(request));
-        let mut check = StreamCheck::new(request.role);
+        let mut check = StreamCheck::new(request.role, request.billing);
         let mut reported = false;
         let finished = process::run(
             command,
@@ -343,6 +438,7 @@ mod tests {
             schema: json!({"type": "object"}),
             log: Default::default(),
             resume: None,
+            billing: Billing::Plan,
         }
     }
 
@@ -352,7 +448,11 @@ mod tests {
     const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"codeword":"BLUE"},"result":"x","duration_ms":7500,"num_turns":3,"total_cost_usd":0.5,"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":40}}"#;
 
     fn report(role: Role, lines: &[&str]) -> AgentReport {
-        let mut check = StreamCheck::new(role);
+        paid(Billing::Plan, role, lines)
+    }
+
+    fn paid(billing: Billing, role: Role, lines: &[&str]) -> AgentReport {
+        let mut check = StreamCheck::new(role, billing);
         for line in lines {
             if check.line(line.as_bytes()).is_break() {
                 break;
@@ -405,7 +505,7 @@ mod tests {
         ] {
             let init = INIT.replace(from, to);
             assert_ne!(init, INIT, "{name}");
-            let mut check = StreamCheck::new(Role::Planner);
+            let mut check = StreamCheck::new(Role::Planner, Billing::Plan);
             assert!(check.line(init.as_bytes()).is_break(), "{name}");
             assert!(
                 matches!(check.finish("").end, AgentEnd::Blocked(_)),
@@ -415,6 +515,56 @@ mod tests {
         let overage = LIMITS.replace(r#""isUsingOverage":false"#, r#""isUsingOverage":true"#);
         let end = report(Role::Planner, &[INIT, &overage, DONE]).end;
         assert!(matches!(end, AgentEnd::Blocked(_)));
+    }
+
+    #[test]
+    fn a_run_on_api_credits_must_use_the_saved_key_and_nothing_else() {
+        let keyed = INIT.replace(
+            r#""apiKeySource":"none""#,
+            r#""apiKeySource":"ANTHROPIC_API_KEY""#,
+        );
+        let answered = |init: &str| paid(Billing::Credits, Role::Planner, &[init, DONE]).end;
+        assert!(matches!(answered(&keyed), AgentEnd::Ok(_)));
+        // the plan's login, or a key from somewhere else
+        assert!(matches!(answered(INIT), AgentEnd::Blocked(_)));
+        let helper = keyed.replace("ANTHROPIC_API_KEY", "apiKeyHelper");
+        assert!(matches!(answered(&helper), AgentEnd::Blocked(_)));
+        // the other way round: the plan was chosen
+        let end = report(Role::Planner, &[&keyed, DONE]).end;
+        assert!(matches!(end, AgentEnd::Blocked(_)));
+        // the plan's limits say nothing about credits
+        let overage = LIMITS.replace(r#""isUsingOverage":false"#, r#""isUsingOverage":true"#);
+        let report = paid(Billing::Credits, Role::Planner, &[&keyed, &overage, DONE]);
+        assert!(matches!(report.end, AgentEnd::Ok(_)));
+        assert_eq!(report.usage, None);
+    }
+
+    #[test]
+    fn credits_that_cannot_pay_are_told_apart_from_other_failures() {
+        let keyed = INIT.replace(
+            r#""apiKeySource":"none""#,
+            r#""apiKeySource":"ANTHROPIC_API_KEY""#,
+        );
+        // as Claude Code 2.1.355 reports them
+        let failed = |status: u16, said: &str| {
+            json!({"type": "result", "subtype": "success", "is_error": true,
+                   "api_error_status": status, "result": said})
+            .to_string()
+        };
+        let end =
+            |billing, init: &str, result: &str| paid(billing, Role::Planner, &[init, result]).end;
+        for result in [
+            failed(400, "Credit balance is too low"),
+            failed(401, "Invalid API key \u{b7} Fix external API key"),
+        ] {
+            let end = end(Billing::Credits, &keyed, &result);
+            assert!(matches!(end, AgentEnd::Unpaid(_)), "{end:?}");
+        }
+        let other = end(Billing::Credits, &keyed, &failed(529, "Overloaded"));
+        assert!(matches!(other, AgentEnd::Failed(_)));
+        // on the plan a refused sign-in is an ordinary failure
+        let plan = end(Billing::Plan, INIT, &failed(401, "Please run /login"));
+        assert!(matches!(plan, AgentEnd::Failed(_)));
     }
 
     #[test]
@@ -453,7 +603,7 @@ mod tests {
         let position = args.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(args[position + 1], "abc");
 
-        let mut check = StreamCheck::new(Role::Planner);
+        let mut check = StreamCheck::new(Role::Planner, Billing::Plan);
         let init = INIT.replace("{\"type\"", "{\"session_id\":\"s-1\",\"type\"");
         let _ = check.line(init.as_bytes());
         assert_eq!(check.session(), Some("s-1"));
@@ -467,12 +617,12 @@ mod tests {
 
         let init = INIT.replace(r#""Glob","Grep","Read","#, "");
         assert!(
-            StreamCheck::new(Role::Notes)
+            StreamCheck::new(Role::Notes, Billing::Plan)
                 .line(init.as_bytes())
                 .is_continue()
         );
         assert!(
-            StreamCheck::new(Role::Notes)
+            StreamCheck::new(Role::Notes, Billing::Plan)
                 .line(INIT.as_bytes())
                 .is_break()
         );

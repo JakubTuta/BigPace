@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::billing::Billing;
 use crate::claude::ClaudeCli;
 use crate::process::{self, Cancel, capture};
 use crate::sandbox::wsl;
@@ -54,13 +55,14 @@ fn host(program: &str, arg: &str) -> Command {
     command
 }
 
-pub fn check() -> Vec<Tool> {
+/// What the app needs and how it stands. Claude is asked whether it can pay the chosen way.
+pub fn check(billing: Billing) -> Vec<Tool> {
     // the sandbox's git wrapper says how to use it when called with nothing
     let sandbox = ask(wsl("bigpace-git")).is_some_and(|(_, said)| said.contains("usage:"));
     let mut claude = wsl("/usr/local/bin/claude");
     claude.arg("--version");
     let claude = sandbox.then(|| version(claude)).flatten();
-    let signed_in = sandbox && ClaudeCli::check_login().is_ok();
+    let signed_in = sandbox && ClaudeCli::check_login(billing).is_ok();
 
     let gh = version(host("gh", "--version"));
     let mut auth = host("gh", "auth");
@@ -86,10 +88,11 @@ pub fn check() -> Vec<Tool> {
             found: claude.is_some(),
             needed: true,
             ok: signed_in,
-            status: if signed_in {
-                "Signed in"
-            } else {
-                "Not signed in with a claude.ai plan"
+            status: match (billing, signed_in) {
+                (Billing::Plan, true) => "Signed in",
+                (Billing::Plan, false) => "Not signed in with a claude.ai plan",
+                (Billing::Credits, true) => "Uses your API key",
+                (Billing::Credits, false) => "No API key that works",
             },
             // without the sandbox, building that brings Claude Code with it
             fix: (sandbox && claude.is_none()).then_some(PROVISION),

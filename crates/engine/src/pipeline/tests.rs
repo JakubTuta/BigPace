@@ -21,6 +21,7 @@ use crate::github::{Ci, Comment, Forge, NewPr, PrState, PrStatus};
 use crate::newtask;
 use crate::publish;
 use crate::sandbox::CommandResult;
+use crate::settings::Settings;
 use crate::store::Request;
 use crate::task::{Checks, Effort, Finish, Gate, Size};
 
@@ -234,6 +235,8 @@ struct FakeAgent {
     prompts: RefCell<Vec<String>>,
     /// The session each run was asked to continue.
     resumed: RefCell<Vec<Option<String>>>,
+    /// What each run was paid with.
+    paid: RefCell<Vec<Billing>>,
     /// A request a person makes while the next run is going.
     interrupt: RefCell<Option<(PathBuf, Request)>>,
 }
@@ -249,6 +252,7 @@ impl AgentRunner for FakeAgent {
         }
         self.prompts.borrow_mut().push(request.prompt.clone());
         self.resumed.borrow_mut().push(request.resume.clone());
+        self.paid.borrow_mut().push(request.billing);
         let number = self.resumed.borrow().len();
         started(&format!("session-{number}"));
         if let Some((database, what)) = self.interrupt.borrow_mut().take() {
@@ -257,7 +261,14 @@ impl AgentRunner for FakeAgent {
         Ok(AgentReport {
             end: turn.end,
             usage: None,
-            spent: None,
+            spent: Some(crate::agent::Spent {
+                seconds: 1.0,
+                turns: 1,
+                input_tokens: 1,
+                cached_tokens: 0,
+                output_tokens: 1,
+                cost_usd: 0.25,
+            }),
         })
     }
 }
@@ -374,6 +385,7 @@ impl Fixture {
             turns: RefCell::new(turns.into()),
             prompts: RefCell::default(),
             resumed: RefCell::default(),
+            paid: RefCell::default(),
             interrupt: RefCell::default(),
         };
         Self {
@@ -739,6 +751,95 @@ fn no_agent_starts_while_the_account_is_at_its_limit() {
     let task = fixture.run();
     assert!(matches!(task.state, State::Waiting { .. }));
     assert_eq!(task.limit_hits, 0, "held back, not a failed resume");
+}
+
+fn pay_by(fixture: &Fixture, billing: Billing, switch_at_limit: bool) {
+    let settings = Settings {
+        billing,
+        switch_at_limit,
+        ..Settings::default()
+    };
+    fixture.store.save_settings(&settings).unwrap();
+}
+
+fn unpaid(role: Role) -> Turn {
+    ending(role, AgentEnd::Unpaid("The balance is too low".into()))
+}
+
+#[test]
+fn with_api_credits_chosen_the_plan_limit_does_not_hold_a_task_back() {
+    let turns = vec![plan("docs"), good_implementer(), reviewer(true)];
+    let fixture = Fixture::new(false, turns);
+    pay_by(&fixture, Billing::Credits, false);
+    fixture.store.set_limit_until(now() + 3600).unwrap();
+    assert_eq!(fixture.run().state, State::Done);
+    assert_eq!(*fixture.agent.paid.borrow(), [Billing::Credits; 3]);
+    assert_eq!(fixture.store.spent(now()).unwrap().today, 0.75);
+}
+
+#[test]
+fn at_the_plan_limit_credits_take_over_only_if_asked_for() {
+    let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
+    pay_by(&fixture, Billing::Plan, true);
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(task.limit_hits, 0);
+    use Billing::{Credits, Plan};
+    assert_eq!(
+        *fixture.agent.paid.borrow(),
+        [Plan, Credits, Credits, Credits]
+    );
+    // the planner goes on in its conversation, and only credit runs cost money
+    assert_eq!(
+        fixture.agent.resumed.borrow()[1].as_deref(),
+        Some("session-1")
+    );
+    assert_eq!(fixture.store.spent(now()).unwrap().today, 0.75);
+}
+
+#[test]
+fn credits_that_cannot_pay_after_a_switch_leave_the_task_waiting_for_the_plan() {
+    let fixture = Fixture::new(false, vec![limit(Role::Planner), unpaid(Role::Planner)]);
+    pay_by(&fixture, Billing::Plan, true);
+    let task = fixture.run();
+    assert!(matches!(task.state, State::Waiting { until, .. } if until > now()));
+    // not woken to run into the same thing again
+    commands::wake(&fixture.store, now()).unwrap();
+    assert!(matches!(
+        fixture.store.task(fixture.task).unwrap().state,
+        State::Waiting { .. }
+    ));
+
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    fixture.store.set_credits_refused_until(0).unwrap();
+    pay_by(&fixture, Billing::Plan, false);
+    assert_eq!(reset_passes(&fixture).state, State::Done);
+}
+
+#[test]
+fn with_credits_chosen_running_out_needs_you() {
+    let fixture = Fixture::new(false, vec![unpaid(Role::Planner)]);
+    pay_by(&fixture, Billing::Credits, false);
+    assert_eq!(
+        *need(&fixture.run()),
+        Need::Blocked {
+            reason: "The balance is too low".into()
+        }
+    );
+}
+
+#[test]
+fn choosing_api_credits_lets_a_waiting_task_go_on() {
+    let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
+    fixture.run();
+    let state = || fixture.store.task(fixture.task).unwrap().state;
+    commands::wake(&fixture.store, now()).unwrap();
+    assert!(matches!(state(), State::Waiting { .. }));
+
+    pay_by(&fixture, Billing::Credits, false);
+    commands::wake(&fixture.store, now()).unwrap();
+    assert_eq!(state(), State::Planning);
 }
 
 #[test]

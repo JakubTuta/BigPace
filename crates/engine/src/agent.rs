@@ -6,6 +6,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::billing::Billing;
 use crate::models::Role;
 use crate::task::Effort;
 
@@ -24,6 +25,7 @@ pub struct AgentRequest {
     pub log: PathBuf,
     /// The session of an interrupted run, to continue it.
     pub resume: Option<String>,
+    pub billing: Billing,
 }
 
 /// How much of the plan's limits is used, as fractions.
@@ -46,7 +48,8 @@ pub struct Spent {
     pub input_tokens: u64,
     pub cached_tokens: u64,
     pub output_tokens: u64,
-    /// The price at API rates. A plan isn't charged this; it helps compare runs.
+    /// Claude's estimate at API rates. A run on API credits costs about this; a plan isn't
+    /// charged it, and it only helps compare runs.
     pub cost_usd: f64,
 }
 
@@ -59,6 +62,8 @@ pub enum AgentEnd {
     },
     /// A safety rule was broken: nothing more runs until the user looks.
     Blocked(String),
+    /// API credits can't pay: no key, a refused one, or nothing left to spend.
+    Unpaid(String),
     Failed(String),
 }
 

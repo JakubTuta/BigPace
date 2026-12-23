@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::agent::Usage;
+use crate::billing::Billing;
 use crate::claude::PlanReading;
 use crate::queue::Queue;
 use crate::settings::Settings;
@@ -59,6 +60,13 @@ pub fn clock_time(time: &str) -> Result<String> {
         number(hours, 24)?,
         number(minutes, 60)?
     ))
+}
+
+/// What API credits were spent on, in dollars, as Claude estimates it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub struct Spend {
+    pub today: f64,
+    pub month: f64,
 }
 
 /// A day of the local calendar.
@@ -141,7 +149,8 @@ impl Store {
                  session TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS runs (task_id INTEGER NOT NULL, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS queues (name TEXT PRIMARY KEY, data TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS queues (name TEXT PRIMARY KEY, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);",
         )?;
         Ok(Self { db })
     }
@@ -420,6 +429,47 @@ impl Store {
         Ok(())
     }
 
+    /// Until when the plan is waited for because API credits could not pay, in Unix seconds.
+    pub fn credits_refused_until(&self) -> Result<u64> {
+        let value: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'credits_refused_until'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    pub fn set_credits_refused_until(&self, until: u64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('credits_refused_until', ?1)",
+            [until.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// What runs on API credits cost today and this month, by local time. It is kept apart from
+    /// the runs, which go when their task is deleted.
+    pub fn spent(&self, now: u64) -> Result<Spend> {
+        Ok(self.db.query_row(
+            "SELECT total(usd) FILTER (WHERE date(at, 'unixepoch', 'localtime')
+                                          = date(?1, 'unixepoch', 'localtime')),
+                    total(usd)
+             FROM spend
+             WHERE strftime('%Y-%m', at, 'unixepoch', 'localtime')
+                 = strftime('%Y-%m', ?1, 'unixepoch', 'localtime')",
+            [now as i64],
+            |row| {
+                Ok(Spend {
+                    today: row.get(0)?,
+                    month: row.get(1)?,
+                })
+            },
+        )?)
+    }
+
     /// A Unix time as local hours and minutes.
     pub fn clock(&self, unix: u64) -> Result<String> {
         Ok(self.db.query_row(
@@ -547,6 +597,12 @@ impl Store {
             "INSERT INTO runs (task_id, data) VALUES (?1, ?2)",
             params![task as i64, serde_json::to_string(run)?],
         )?;
+        if let (Billing::Credits, Some(spent)) = (run.billing, run.spent) {
+            self.db.execute(
+                "INSERT INTO spend (at, usd) VALUES (?1, ?2)",
+                params![run.at as i64, spent.cost_usd],
+            )?;
+        }
         Ok(())
     }
 

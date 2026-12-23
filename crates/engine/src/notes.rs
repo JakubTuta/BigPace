@@ -6,11 +6,12 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
+use crate::billing::{self, Pay, Ran};
 use crate::github::{Pull, plain};
 use crate::models::Role;
 use crate::projects::git;
@@ -18,7 +19,6 @@ use crate::prompts;
 use crate::sandbox::Sandbox;
 use crate::settings::{NoteSettings, When};
 use crate::state::{Need, State};
-use crate::stats::Run;
 use crate::store::Store;
 use crate::task::{Project, Task};
 
@@ -542,57 +542,54 @@ fn ask(
     date: &str,
     now: u64,
 ) -> Result<Vec<Line>> {
-    let until = store.limit_until()?;
-    ensure!(
-        until <= now,
-        "the usage limit is reached: try again after {}",
-        store.clock(until)?
-    );
-    let request = AgentRequest {
-        task: FOLDER.into(),
-        role: Role::Notes,
-        model: Role::Notes.model(Default::default(), false),
-        effort: Role::Notes.effort(Default::default()),
-        prompt: prompt(kind, facts),
-        instructions: prompts::instructions(Role::Notes, None),
-        schema: prompts::schema(Role::Notes),
-        log: data
-            .join("logs")
-            .join(FOLDER)
-            .join(format!("{date}-{}.jsonl", kind.name())),
-        resume: None,
+    if let Pay::Wait(until) = billing::pay(store, now)? {
+        bail!(
+            "the usage limit is reached: try again after {}",
+            store.clock(until)?
+        );
+    }
+    let mut request = |billing| -> Result<AgentRequest> {
+        Ok(AgentRequest {
+            task: FOLDER.into(),
+            role: Role::Notes,
+            model: Role::Notes.model(Default::default(), false),
+            effort: Role::Notes.effort(Default::default()),
+            prompt: prompt(kind, facts),
+            instructions: prompts::instructions(Role::Notes, None),
+            schema: prompts::schema(Role::Notes),
+            log: data
+                .join("logs")
+                .join(FOLDER)
+                .join(format!("{date}-{}.jsonl", kind.name())),
+            resume: None,
+            billing,
+        })
     };
     let repo = empty_repository(data)?;
     outside
         .sandbox
         .create(FOLDER, &repo, "refs/heads/main", "notes")?;
-    let report = outside.agent.run(&request, &mut |_| {});
+    let ran = billing::run(store, outside.agent, 0, now, &mut request, &mut |_| Ok(()));
     // a failure to tidy up must not hide the answer
     let _ = outside.sandbox.remove(FOLDER);
-    let report = report?;
-    store.save_run(
-        0,
-        &Run {
-            role: Role::Notes.name().into(),
-            model: request.model.into(),
-            effort: Some(request.effort),
-            answered: matches!(report.end, AgentEnd::Ok(_)),
-            spent: report.spent,
-            usage: report.usage,
-            at: now,
-        },
-    )?;
+    let report = match ran? {
+        Ran::Done { report, .. } => report,
+        Ran::Wait { until, why } => bail!(
+            "{}: try again after {}",
+            why.as_deref().unwrap_or("the usage limit is reached"),
+            store.clock(until)?
+        ),
+    };
     match report.end {
         AgentEnd::Ok(value) => {
             let answer: Answer =
                 serde_json::from_value(value).context("the note's answer has the wrong shape")?;
             Ok(answer.lines)
         }
-        AgentEnd::UsageLimit { resets_at } => {
-            store.set_limit_until(resets_at + 60)?;
-            anyhow::bail!("the usage limit is reached")
+        AgentEnd::UsageLimit { .. } => bail!("the usage limit is reached"),
+        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) | AgentEnd::Unpaid(reason) => {
+            bail!("{reason}")
         }
-        AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) => anyhow::bail!("{reason}"),
     }
 }
 
@@ -871,7 +868,7 @@ impl Automatic {
         let mut told = Vec::new();
         for (kind, moment) in due(store, settings, now)? {
             // waiting out the limit is no failure
-            if store.limit_until()? > now {
+            if matches!(billing::pay(store, now)?, Pay::Wait(_)) {
                 break;
             }
             let key = (kind, moment);
@@ -886,7 +883,7 @@ impl Automatic {
                         told.push(Told::Ready(kind));
                     }
                 }
-                Err(_) if store.limit_until()? > now => break,
+                Err(_) if matches!(billing::pay(store, now)?, Pay::Wait(_)) => break,
                 Err(error) => {
                     let (tries, next) = self.failed.entry(key).or_default();
                     *tries += 1;
