@@ -17,7 +17,9 @@ use super::*;
 use crate::agent::{AgentReport, AgentRequest};
 use crate::commands;
 use crate::comments;
-use crate::github::{Ci, Comment, Decision, Forge, NewPr, PrState, PrStatus, PullText, Requested};
+use crate::github::{
+    BranchUpdate, Ci, Comment, Decision, Forge, NewPr, PrState, PrStatus, PullText, Requested,
+};
 use crate::newtask;
 use crate::publish;
 use crate::reviews;
@@ -166,6 +168,14 @@ struct FakeForge {
     theirs: RefCell<Option<String>>,
     /// What people have written on the pull request.
     said: RefCell<Vec<Comment>>,
+    /// The user's repository, which stands in for the one on GitHub.
+    repo: PathBuf,
+    /// Branch merges asked for, as the branch merged into and the one merged from.
+    branch_merges: RefCell<Vec<(String, String)>>,
+    /// GitHub finds that the two branches conflict.
+    branch_conflict: Cell<bool>,
+    /// Why GitHub refuses to merge a branch for some other reason.
+    branch_refusal: RefCell<Option<String>>,
 }
 
 impl Default for FakeForge {
@@ -187,6 +197,10 @@ impl Default for FakeForge {
             theirs: RefCell::default(),
             theirs_text: RefCell::default(),
             said: RefCell::default(),
+            repo: PathBuf::default(),
+            branch_merges: RefCell::default(),
+            branch_conflict: Cell::default(),
+            branch_refusal: RefCell::default(),
         }
     }
 }
@@ -202,8 +216,37 @@ impl Forge for FakeForge {
     }
 
     fn ensure_branch(&self, local: &Path, branch: &str, from: &str) -> Result<()> {
-        git(local, &["branch", "-f", branch, from])?;
+        let wanted = format!("refs/heads/{branch}");
+        if git(local, &["rev-parse", "-q", "--verify", &wanted]).is_err() {
+            git(local, &["branch", branch, from])?;
+        }
         Ok(())
+    }
+
+    fn merge_branch(&self, repo: &str, base: &str, head: &str) -> Result<BranchUpdate> {
+        assert_eq!(repo, "me/demo");
+        self.branch_merges
+            .borrow_mut()
+            .push((base.into(), head.into()));
+        if let Some(why) = self.branch_refusal.borrow().clone() {
+            return Err(anyhow::anyhow!(why));
+        }
+        if self.branch_conflict.get() {
+            return Ok(BranchUpdate::Conflict);
+        }
+        let local = &self.repo;
+        // GitHub has both branches already; a name it doesn't know is an error
+        git(local, &["rev-parse", "--verify", base])?;
+        git(local, &["rev-parse", "--verify", head])?;
+        if git(local, &["merge-base", "--is-ancestor", head, base]).is_err() {
+            let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+            let message = format!("Merge {head} into {base}");
+            let merge = ["merge", "-q", "--no-ff", "-m", &message, head];
+            git(local, &["checkout", "-q", base])?;
+            git(local, &[&who[..], &merge[..]].concat())?;
+            git(local, &["checkout", "-q", "main"])?;
+        }
+        Ok(BranchUpdate::Current)
     }
 
     fn push(&self, local: &Path, branch: &str) -> Result<()> {
@@ -401,6 +444,10 @@ impl Fixture {
         let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
         git(&repo, &[&who[..], &["commit", "-qm", "start"]].concat()).unwrap();
 
+        let forge = FakeForge {
+            repo: repo.clone(),
+            ..FakeForge::default()
+        };
         let store = Store::open(&folder.path().join("data/test.db")).unwrap();
         store
             .save_project(&Project {
@@ -447,7 +494,7 @@ impl Fixture {
                 removed: RefCell::default(),
             },
             agent,
-            forge: FakeForge::default(),
+            forge,
             task: task.id,
         }
     }
@@ -1750,6 +1797,115 @@ fn the_app_merges_into_your_integration_branch_once_ci_passes() {
     assert_eq!(*fixture.forge.merges.borrow(), [false]);
     fixture.forge.state.set(PrState::Merged);
     assert_eq!(fixture.follow(true), State::Merged);
+}
+
+/// The commit a branch of the user's repository is at.
+fn head_of(fixture: &Fixture, branch: &str) -> String {
+    fixture.project(&["rev-parse", branch]).trim().to_string()
+}
+
+/// A task for the integration branch, where that branch and the base branch have each moved on
+/// without the other. Returns the two heads: the integration branch's, then the base's.
+fn behind_the_base() -> (Fixture, String, String) {
+    let fixture = Fixture::on_github(Finish::DevBranch, vec![good_implementer(), reviewer(true)]);
+    let ours = commit_on(&fixture, "main", "earlier.txt", "an earlier task");
+    fixture.project(&["branch", "dev/me", &ours]);
+    let newer = commit_to_main(&fixture, "readme.txt", "a newer project");
+    (fixture, ours, newer)
+}
+
+fn merged_the_base_in(fixture: &Fixture) {
+    assert_eq!(
+        *fixture.forge.branch_merges.borrow(),
+        [("dev/me".to_string(), "main".to_string())]
+    );
+}
+
+#[test]
+fn a_task_for_the_integration_branch_starts_with_the_latest_base_in_it() {
+    let (fixture, ours, newer) = behind_the_base();
+    let task = fixture.run();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    merged_the_base_in(&fixture);
+    let base = task.base_commit.clone().unwrap();
+    assert_eq!(base, head_of(&fixture, "dev/me"), "the merged result");
+    // both fail unless the first commit is part of the second
+    fixture.project(&["merge-base", "--is-ancestor", &newer, &base]);
+    fixture.project(&["merge-base", "--is-ancestor", &ours, &base]);
+    assert_eq!(head_of(&fixture, "main"), newer, "main gets nothing");
+    assert!(task.warnings.is_empty(), "{:?}", task.warnings);
+}
+
+#[test]
+fn a_task_that_does_not_go_into_the_integration_branch_merges_nothing() {
+    for finish in [Finish::PullRequest, Finish::AutoMerge, Finish::KeepBranch] {
+        let fixture = Fixture::on_github(finish, vec![good_implementer(), reviewer(true)]);
+        let old = head_of(&fixture, "main");
+        fixture.project(&["branch", "dev/me", &old]);
+        commit_to_main(&fixture, "readme.txt", "a newer project");
+        let task = fixture.run();
+        assert!(task.base_commit.is_some(), "{finish:?}");
+        assert!(fixture.all_turns_used(), "{finish:?}");
+        assert!(
+            fixture.forge.branch_merges.borrow().is_empty(),
+            "{finish:?}"
+        );
+        assert_eq!(head_of(&fixture, "dev/me"), old, "{finish:?}");
+    }
+}
+
+#[test]
+fn nothing_to_merge_into_the_integration_branch_is_nothing_to_check() {
+    // the branch is made for this task, or is there already with all the base has
+    for already_there in [false, true] {
+        let fixture =
+            Fixture::on_github(Finish::DevBranch, vec![good_implementer(), reviewer(true)]);
+        let start = head_of(&fixture, "main");
+        if already_there {
+            fixture.project(&["branch", "dev/me", &start]);
+        }
+        let task = fixture.run();
+        assert_eq!(task.state, State::Checking { round: 1 });
+        merged_the_base_in(&fixture);
+        assert_eq!(task.base_commit.as_deref(), Some(start.as_str()));
+        assert_eq!(head_of(&fixture, "dev/me"), start);
+        assert!(task.warnings.is_empty(), "{:?}", task.warnings);
+    }
+}
+
+#[test]
+fn a_conflict_with_the_base_is_something_to_check_and_the_task_goes_on() {
+    let (fixture, ours, _) = behind_the_base();
+    fixture.forge.branch_conflict.set(true);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    merged_the_base_in(&fixture);
+    assert_eq!(task.base_commit.as_deref(), Some(ours.as_str()));
+    assert_eq!(head_of(&fixture, "dev/me"), ours, "nothing is changed");
+    assert!(
+        task.warnings
+            .iter()
+            .any(|warning| warning.contains("dev/me") && warning.contains("main")),
+        "{:?}",
+        task.warnings
+    );
+}
+
+#[test]
+fn a_refused_merge_of_the_base_gives_the_reason_and_the_task_goes_on() {
+    let (fixture, ours, _) = behind_the_base();
+    let why = "Changes must be made through a pull request (HTTP 403)";
+    *fixture.forge.branch_refusal.borrow_mut() = Some(why.into());
+    let task = fixture.run();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    merged_the_base_in(&fixture);
+    assert_eq!(task.base_commit.as_deref(), Some(ours.as_str()));
+    assert_eq!(head_of(&fixture, "dev/me"), ours, "nothing is changed");
+    assert!(
+        task.warnings.iter().any(|warning| warning.contains(why)),
+        "{:?}",
+        task.warnings
+    );
 }
 
 #[test]
