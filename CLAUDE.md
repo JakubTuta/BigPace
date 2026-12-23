@@ -2,7 +2,7 @@
 
 A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
 
-**Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Milestone 5 (desktop app, with first-run setup, queues and the project pages) built. The user runs the checkpoint in `docs/architecture.md` (about five real tasks, then tune) alongside. Work notes and dailies are parked until the user asks for them.
+**Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Milestone 5 (desktop app, with first-run setup, queues and the project pages) built. The user runs the checkpoint in `docs/architecture.md` (about five real tasks, then tune) alongside. Meeting notes (the Notes page) are built.
 
 ## Read first
 - `docs/architecture.md`: the decisions.

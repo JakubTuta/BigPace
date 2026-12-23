@@ -2,7 +2,7 @@
 
 Takes a coding task, written by you or taken from a GitHub issue, and has Claude agents plan it, write tests, implement and review it. The result is a pull request, or a branch in your repository. It runs on Windows with your claude.ai plan; the agents work inside a WSL2 sandbox.
 
-In the desktop app you can add projects and tasks in it, change the settings, follow each task, start a task from a GitHub issue, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. A new install starts with a short setup. See [the milestones](docs/architecture.md#7-milestones).
+In the desktop app you can add projects and tasks in it, change the settings, follow each task, start a task from a GitHub issue, approve, answer, retry, pause and stop, and it does the work while it is open or in the tray. A new install starts with a short setup. See [the milestones](docs/architecture.md#8-milestones).
 
 ## Set up once
 
@@ -37,6 +37,8 @@ Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On *
 **Tasks** can be edited until they start, duplicated, deleted once stopped, and searched (Ctrl+F); right-click a row for its actions. A task in a **queue** starts after the one before it has merged (drag to reorder). Queued and scheduled tasks start only while the app or `bigpace work` is running.
 
 **Settings** holds what new tasks start with (plan approval, fix rounds, what happens when done, tasks at once), the risky areas that make a plan wait for you, start at login, a Ctrl+Shift+D shortcut for a new task from anywhere, and a system check. A project can choose its own on **Projects**, and a task at its setup.
+
+**Notes** helps with meetings. **Daily**, **Weekly** and **Monthly** write what was done, what is left and what holds work up, from your tasks, your commits and your pull requests. Haiku words it, so each note uses a little of your plan. A note is a Markdown file in `Documents\dev-notes` that you can edit and copy. Under **Settings > Notes** you can have them written by themselves at times you set, and choose another folder. If Windows keeps Documents in OneDrive, the notes are synced there.
 
 **New issues**, under the tasks, holds the open GitHub issues assigned to you that aren't tasks yet. Choosing one opens New task filled in from it. The issue's text is shown but not editable; what you want to add goes in its own field. A task from an issue always shows you its plan first. Without a "Done when" list in the issue, setup suggests one. GitHub is asked every five minutes and when you come back to the window.
 

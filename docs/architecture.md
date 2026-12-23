@@ -1,17 +1,15 @@
 # Big Pace: architecture and decisions
 
-**Status:** Milestones 0 to 5 done: the desktop app is built. Next: about five real tasks, tune, then daily use (M6). Work notes are parked.
+**Status:** Milestones 0 to 5 done: the desktop app is built. Meeting notes are built too. Next: about five real tasks, tune, then daily use (M6).
 **Last updated:** 2026-12-23
 
 ## 1. Purpose
 
 A personal Windows app that takes coding tasks from boards, puts Claude agents to work on them, and reviews and tests the result until it is good enough to merge. It runs in the background. I glance at it, deal with what needs me, add a task and leave.
 
-**Version 1:** local tasks and GitHub Issues · queues and scheduled start · Node/TypeScript, Python and Rust projects · Claude Pro plan · company code allowed · WSL2 sandbox · auto-merge options.
+**Version 1:** local tasks and GitHub Issues · queues and scheduled start · meeting notes · Node/TypeScript, Python and Rust projects · Claude Pro plan · company code allowed · WSL2 sandbox · auto-merge options.
 
 **Later:** Jira or Linear, API billing, light theme.
-
-**Parked:** work notes and dailies (2026-12-23, my choice). Not planned until I ask for them.
 
 **Out:** client presentations, local app runner, secrets vault, calendar integration, local models, parallel peer agents on one task.
 
@@ -61,7 +59,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-The **scout** is no step of a task: Haiku, on request, suggests a project's check commands.
+The **scout** is no step of a task: Haiku, on request, suggests a project's check commands. Neither is the **notes** agent: Haiku words a meeting note ([section 6](#6-meeting-notes)).
 
 ## 3. Code layout
 
@@ -76,6 +74,7 @@ crates/engine/      all logic, no UI
   queue.rs          which queued or scheduled task starts next
   projects.rs       adding, changing and removing projects; the scout
   github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
+  notes.rs          meeting notes: the facts, the files and when they are due
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
   checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
@@ -94,7 +93,7 @@ ui/                 (M5) React + TypeScript
 | Ending `wsl.exe` ends the run | It hangs up the Linux side, so Claude and its commands stop ([sandbox.md](sandbox.md)). A Windows job object does the same if the app dies |
 | One worker, holding a lock | Two processes can't run the same task. Other windows queue work through the database ([0007](decisions/0007-worker-and-commands.md)) |
 
-**Data.** `bigpace.db` (projects, tasks and settings) and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows. Task repositories, one per task, live inside the sandbox.
+**Data.** `bigpace.db` (projects, tasks and settings) and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows, and meeting notes in `Documents\dev-notes\` unless another folder is chosen. Task repositories, one per task, live inside the sandbox.
 
 **Checks** (setup, build, lint, types, tests) are found from the CI workflows first, then from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project.
 
@@ -122,6 +121,7 @@ claude -p --output-format stream-json --verbose
 |---|---|
 | Setup, planner, reviewer, scout | `Read,Grep,Glob` |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
+| Notes | none |
 
 `--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself.
 
@@ -193,13 +193,23 @@ Set as app default, per project or per task. Teammates' PR comments get a **Send
 
 GitHub's free plan has no protected branches or required reviewers on private repos.
 
-## 6. Not in version 1
+## 6. Meeting notes
+
+Daily, weekly and monthly notes on what was done, what is left and what holds work up ([0029](decisions/0029-meeting-notes.md)).
+
+| | |
+|---|---|
+| Facts | Tasks, my commits, my pull requests. Code gives each a section |
+| Wording | Haiku, no tools. Code places its lines and adds anything held up that it left out |
+| Files | Markdown, one per kind and day, edited in the app. Mine are never overwritten without asking |
+| When | When I ask, or at times I set. Only the app writes them, and only while it runs |
+
+## 7. Not in version 1
 
 - **Open in terminal** (resume an agent's session in its task folder): waits for my decision, as it opens a new way into task files.
-- **Work notes and dailies**: parked.
 - **API billing**: agents run on my plan only. *Blocked* when the login check fails.
 
-## 7. Milestones
+## 8. Milestones
 
 | | Goal |
 |---|---|
@@ -213,8 +223,6 @@ GitHub's free plan has no protected branches or required reviewers on private re
 
 **Later, in order:** Jira or Linear · API billing · light theme.
 
-**Work notes (kept from the first design):** Markdown in `Documents\dev-notes\` (daily on workdays, weekly, monthly, meeting prep on demand), edited in the app, written by Sonnet from evidence (git history, PRs, task events), never overwriting my edits without asking.
-
 ### Verification
 
 | Level | Check |
@@ -227,7 +235,7 @@ GitHub's free plan has no protected branches or required reviewers on private re
 | GitHub | Issue → PR → CI fails → fixed → merged; auto-merge refused without required checks |
 | UI | Screenshots at 1200×800 and 900×600, keyboard only |
 
-## 8. Open
+## 9. Open
 
 **Not yet verified**
 - [ ] Speed and memory of real builds and tests in WSL2 with two parallel tasks (agents alone measured in [sandbox.md](sandbox.md))
