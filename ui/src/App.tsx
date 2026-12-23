@@ -370,6 +370,7 @@ export function App() {
                 onForm={(mode) => fromTask(open.id, mode)}
                 onFix={fix}
                 wanted={wanted?.id === open.id ? wanted.kind : null}
+                running={overview?.counts.running ?? 0}
                 onTaken={() => setWanted(null)}
                 onDone={(message) => {
                   toast.show(message);
@@ -401,7 +402,6 @@ export function App() {
         open={adding}
         project={project}
         seed={seed}
-        running={overview?.counts.running ?? 0}
         onClose={() => {
           setAdding(false);
           setSeed(null);

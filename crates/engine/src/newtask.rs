@@ -1,4 +1,5 @@
-//! The New task form: what a project allows, and making the task.
+//! The New task form and the setup that follows it: making a task, and confirming how it is
+//! worked on.
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -6,20 +7,18 @@ use serde::{Deserialize, Serialize};
 use crate::commands;
 use crate::github::Forge;
 use crate::inbox;
+use crate::models;
 use crate::queue::{self, Advance, LONGEST_NAME, Queue};
 use crate::settings::{self, MOST_ROUNDS};
-use crate::state::State;
+use crate::state::{Event, State, transition};
 use crate::store::Store;
-use crate::task::{Finish, Project, Size, Task};
+use crate::task::{Finish, Gate, Models, Project, Size, Task};
 use crate::worker::now;
 
 /// Everything the New task form offers.
 #[derive(Debug, Serialize)]
 pub struct Options {
-    pub projects: Vec<ProjectOptions>,
-    pub queues: Vec<QueueOption>,
-    /// When the usage limit resets, if that is known.
-    pub reset: Option<String>,
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -27,17 +26,6 @@ pub struct QueueOption {
     pub name: String,
     /// The task a new one would wait for.
     pub last: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ProjectOptions {
-    pub name: String,
-    /// The "When it's done" choices, in the order shown.
-    pub finishes: Vec<FinishOption>,
-    /// What the form starts from.
-    pub finish: Finish,
-    pub plan_first: bool,
-    pub max_rounds: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,44 +73,9 @@ fn next_reset(store: &Store, now: u64) -> Result<Option<u64>> {
         .filter(|&at| at > now))
 }
 
-/// Every project and queue, without asking GitHub anything.
 pub fn options(store: &Store) -> Result<Options> {
-    let settings = store.settings()?;
-    let tasks = store.tasks()?;
-    let queues = store
-        .queues()?
-        .into_iter()
-        .map(|queue| {
-            let last = queue::waiting(&tasks, &queue.name)
-                .last()
-                .copied()
-                .or_else(|| queue::blocker(&tasks, &queue, settings.pause_queue));
-            QueueOption {
-                last: last.map(|task| task.title.clone()),
-                name: queue.name,
-            }
-        })
-        .collect();
-    let projects = store
-        .projects()?
-        .into_iter()
-        .map(|project| {
-            let defaults = settings::defaults(&project, &settings);
-            ProjectOptions {
-                finishes: choices(&project),
-                finish: defaults.finish,
-                plan_first: defaults.plan_first,
-                max_rounds: defaults.max_rounds,
-                name: project.name,
-            }
-        })
-        .collect();
     Ok(Options {
-        projects,
-        queues,
-        reset: next_reset(store, now())?
-            .map(|at| store.when(at))
-            .transpose()?,
+        projects: store.projects()?.into_iter().map(|p| p.name).collect(),
     })
 }
 
@@ -207,18 +160,12 @@ pub struct NewTask {
     pub title: String,
     pub description: String,
     pub done_when: Vec<String>,
-    pub size: Size,
-    pub plan_first: bool,
-    pub max_rounds: u32,
-    pub finish: Finish,
     /// The GitHub issue it comes from; `description` is then the issue's text.
     #[serde(default)]
     pub issue: Option<u64>,
     /// The person's own words about an issue, kept apart from the quoted text.
     #[serde(default)]
     pub note: String,
-    #[serde(default)]
-    pub start: When,
     /// The task this is a duplicate of.
     #[serde(default)]
     pub copy_of: Option<u64>,
@@ -231,25 +178,17 @@ pub struct Form {
     pub title: String,
     pub description: String,
     pub done_when: Vec<String>,
-    pub size: Size,
-    pub plan_first: bool,
-    pub max_rounds: u32,
-    pub finish: Finish,
     pub issue: Option<u64>,
     pub note: String,
-    /// The queue it waits in.
-    pub queue: Option<String>,
-    /// When it is scheduled for, as `HH:MM`.
-    pub time: Option<String>,
-    /// It is scheduled for the reset of the usage limit.
-    pub after_reset: bool,
 }
 
 pub fn form(store: &Store, id: u64) -> Result<Form> {
     let task = store.task(id)?;
     // what was said later belongs to that run, not to the next one
-    let note = match (&task.state, task.issue) {
-        (State::New, Some(_)) => task.notes.first().cloned().unwrap_or_default(),
+    let note = match task.issue {
+        Some(_) if commands::not_started(&task.state) => {
+            task.notes.first().cloned().unwrap_or_default()
+        }
         _ => String::new(),
     };
     Ok(Form {
@@ -257,15 +196,8 @@ pub fn form(store: &Store, id: u64) -> Result<Form> {
         title: task.title,
         description: task.description,
         done_when: task.done_when,
-        size: task.size,
-        plan_first: task.plan_first,
-        max_rounds: task.max_rounds,
-        finish: task.finish,
         issue: task.issue,
         note,
-        queue: task.queue,
-        time: task.start_at.map(|at| store.clock(at)).transpose()?,
-        after_reset: task.after_reset,
     })
 }
 
@@ -277,17 +209,21 @@ struct Checked {
     done_when: Vec<String>,
 }
 
+/// The "Done when" items that say something.
+fn items(written: &[String]) -> Vec<String> {
+    written
+        .iter()
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
 /// `kept` is the task whose issue this one may share: the one being changed or duplicated.
 fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked> {
     let project = store.project(&new.project)?;
     let title = new.title.trim().to_string();
     let mut description = new.description.trim().to_string();
-    let done_when: Vec<String> = new
-        .done_when
-        .iter()
-        .map(|item| item.trim().to_string())
-        .filter(|item| !item.is_empty())
-        .collect();
+    let done_when = items(&new.done_when);
     ensure!(!title.is_empty(), "add a title");
     if let Some(number) = new.issue {
         inbox::github_of(&project)?;
@@ -298,23 +234,9 @@ fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked>
         }
     } else {
         ensure!(!description.is_empty(), "describe the task");
+        // an issue may come without a list: setup suggests one
+        ensure!(!done_when.is_empty(), "add at least one \"Done when\"");
     }
-    ensure!(!done_when.is_empty(), "add at least one \"Done when\"");
-    ensure!(
-        (1..=MOST_ROUNDS).contains(&new.max_rounds),
-        "a task has 1 to {MOST_ROUNDS} rounds"
-    );
-    if let Some(why) = choices(&project)
-        .into_iter()
-        .find(|choice| choice.value == new.finish)
-        .and_then(|choice| choice.unavailable)
-    {
-        anyhow::bail!("that can't be chosen for \"When it's done\": {why}");
-    }
-    ensure!(
-        !(new.size == Size::Critical && new.finish == Finish::AutoMerge),
-        "a critical task isn't merged without you"
-    );
     Ok(Checked {
         project,
         title,
@@ -323,28 +245,28 @@ fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked>
     })
 }
 
-/// Puts what the form says on a task that hasn't started. `source` is the task whose issue it
-/// is.
-fn fill(task: &mut Task, new: &NewTask, checked: Checked, held: &Held) {
+/// Puts what the form says on a task that hasn't started.
+fn fill(task: &mut Task, new: &NewTask, checked: Checked) {
     task.project = checked.project.name;
     task.branch = Task::branch_name(task.id, &checked.title);
     task.title = checked.title;
     task.description = checked.description;
     task.done_when = checked.done_when;
-    task.size = new.size;
-    // an issue is someone else's text: its plan is always shown first
-    task.plan_first = new.plan_first || new.size == Size::Critical || new.issue.is_some();
     task.issue = new.issue;
     task.notes.clear();
     let note = new.note.trim();
     if new.issue.is_some() && !note.is_empty() {
         task.notes.push(note.to_string());
     }
-    task.max_rounds = new.max_rounds;
-    task.finish = new.finish;
-    task.queue = held.queue.as_ref().map(|queue| queue.name.clone());
-    task.start_at = held.at;
-    task.after_reset = held.after_reset;
+}
+
+/// What a task in a project starts from, before setup and the person have their say.
+pub fn start_from(task: &mut Task, project: &Project, settings: &settings::Settings) {
+    let defaults = settings::defaults(project, settings);
+    // an issue is someone else's text: its plan is always shown first
+    task.plan_first = defaults.plan_first || task.issue.is_some();
+    task.max_rounds = defaults.max_rounds;
+    task.finish = defaults.finish;
 }
 
 /// The place behind everything that is queued.
@@ -358,6 +280,225 @@ fn last_place(store: &Store) -> Result<u64> {
         + 1)
 }
 
+/// Adds the task. Nothing happens to it until its setup is run.
+pub fn create(store: &Store, new: NewTask) -> Result<Task> {
+    let source = new.copy_of.map(|id| store.task(id)).transpose()?;
+    let checked = checked(store, &new, source.as_ref())?;
+    let settings = store.settings()?;
+    let project = checked.project.clone();
+
+    store.add_task(|id| {
+        let mut task = Task::new(id, String::new(), String::new(), Vec::new(), Size::Normal);
+        fill(&mut task, &new, checked);
+        start_from(&mut task, &project, &settings);
+        task.place = id;
+        task
+    })
+}
+
+/// Changes a task that hasn't started. In another project it has to be set up again.
+pub fn change(store: &Store, id: u64, new: NewTask) -> Result<Task> {
+    let before = store.task(id)?;
+    let checked = checked(store, &new, Some(&before))?;
+    let settings = store.settings()?;
+    let project = checked.project.clone();
+
+    let task = store.update_task(id, |task| {
+        // the worker may have started it while the form was open
+        ensure!(
+            commands::not_started(&task.state),
+            "the task has started: it can't be changed now"
+        );
+        ensure!(
+            task.state != State::Ready || !checked.done_when.is_empty(),
+            "add at least one \"Done when\""
+        );
+        let moved = task.project != project.name;
+        fill(task, &new, checked);
+        if moved {
+            task.state = State::New;
+            task.size = Size::Normal;
+            task.plan_step = true;
+            task.tests_first = true;
+            task.models = None;
+            task.setup = None;
+            task.queue = None;
+            task.start_at = None;
+            task.after_reset = false;
+            start_from(task, &project, &settings);
+        }
+        Ok(())
+    })?;
+    store.log(id, "you changed it")?;
+    Ok(task)
+}
+
+/// The usual models for each size.
+#[derive(Debug, Serialize)]
+pub struct Usual {
+    pub small: Models,
+    pub normal: Models,
+    pub critical: Models,
+}
+
+/// What the person confirms or changes before a task starts.
+#[derive(Debug, Serialize)]
+pub struct SetupForm {
+    pub done_when: Vec<String>,
+    pub size: Size,
+    pub plan: bool,
+    pub approve_plan: bool,
+    pub tests_first: bool,
+    pub models: Models,
+    pub max_rounds: u32,
+    pub finish: Finish,
+    /// Why the plan and its approval stay on whatever size is chosen.
+    pub locked: Option<String>,
+    /// The project has tests, so whether to write them first is a choice.
+    pub has_tests: bool,
+    pub usual: Usual,
+    pub finishes: Vec<FinishOption>,
+    pub queues: Vec<QueueOption>,
+    /// When the usage limit resets, if that is known.
+    pub reset: Option<String>,
+    /// The queue it was put in, the time it was given, as `HH:MM`, or the reset.
+    pub queue: Option<String>,
+    pub time: Option<String>,
+    pub after_reset: bool,
+}
+
+pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
+    let task = store.task(id)?;
+    let project = store.project(&task.project)?;
+    let settings = store.settings()?;
+    let tasks = store.tasks()?;
+    let queues = store
+        .queues()?
+        .into_iter()
+        .map(|queue| {
+            let last = queue::waiting(&tasks, &queue.name)
+                .last()
+                .copied()
+                .or_else(|| queue::blocker(&tasks, &queue, settings.pause_queue));
+            QueueOption {
+                last: last.map(|task| task.title.clone()),
+                name: queue.name,
+            }
+        })
+        .collect();
+    // what stays locked at any size
+    let locked = Task {
+        size: Size::Normal,
+        ..task.clone()
+    }
+    .plan_locked();
+    Ok(SetupForm {
+        size: task.size,
+        plan: task.plan_step,
+        approve_plan: task.plan_first,
+        tests_first: task.tests_first,
+        models: task.models.unwrap_or_else(|| models::for_size(task.size)),
+        max_rounds: task.max_rounds,
+        finish: task.finish,
+        locked: locked.map(String::from),
+        has_tests: project.gate == Gate::Tests,
+        usual: Usual {
+            small: models::for_size(Size::Small),
+            normal: models::for_size(Size::Normal),
+            critical: models::for_size(Size::Critical),
+        },
+        finishes: choices(&project),
+        queues,
+        reset: next_reset(store, now())?
+            .map(|at| store.when(at))
+            .transpose()?,
+        queue: task.queue.clone(),
+        time: task.start_at.map(|at| store.clock(at)).transpose()?,
+        after_reset: task.after_reset,
+        done_when: task.done_when,
+    })
+}
+
+/// The person's answer to a suggestion.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Confirm {
+    pub done_when: Vec<String>,
+    pub size: Size,
+    pub plan: bool,
+    pub approve_plan: bool,
+    pub tests_first: bool,
+    pub models: Models,
+    pub max_rounds: u32,
+    pub finish: Finish,
+    #[serde(default)]
+    pub start: When,
+}
+
+/// The suggestion as it stands, for where there is no form to change it in.
+pub fn as_suggested(store: &Store, id: u64) -> Result<Confirm> {
+    let form = setup_form(store, id)?;
+    Ok(Confirm {
+        done_when: form.done_when,
+        size: form.size,
+        plan: form.plan,
+        approve_plan: form.approve_plan,
+        tests_first: form.tests_first,
+        models: form.models,
+        max_rounds: form.max_rounds,
+        finish: form.finish,
+        start: When::Now,
+    })
+}
+
+/// Takes the settings the person confirmed, and starts the task or holds it as asked.
+pub fn confirm(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
+    let task = store.task(id)?;
+    let project = store.project(&task.project)?;
+    let done_when = items(&chosen.done_when);
+    ensure!(!done_when.is_empty(), "add at least one \"Done when\"");
+    ensure!(
+        (1..=MOST_ROUNDS).contains(&chosen.max_rounds),
+        "a task has 1 to {MOST_ROUNDS} rounds"
+    );
+    if let Some(why) = choices(&project)
+        .into_iter()
+        .find(|choice| choice.value == chosen.finish)
+        .and_then(|choice| choice.unavailable)
+    {
+        anyhow::bail!("that can't be chosen for \"When it's done\": {why}");
+    }
+    ensure!(
+        !(chosen.size == Size::Critical && chosen.finish == Finish::AutoMerge),
+        "a critical task isn't merged without you"
+    );
+    let held = held(store, &chosen.start, now())?;
+    let place = last_place(store)?;
+
+    let task = store.update_task(id, |task| {
+        task.state = transition(&task.state, Event::Confirmed, task.max_rounds)?;
+        task.done_when = done_when;
+        task.size = chosen.size;
+        let locked = task.plan_locked().is_some();
+        task.plan_step = chosen.plan || locked;
+        task.plan_first = locked || (chosen.plan && chosen.approve_plan);
+        task.tests_first = chosen.tests_first;
+        task.models = Some(chosen.models);
+        task.max_rounds = chosen.max_rounds;
+        task.finish = chosen.finish;
+        let queue = held.queue.as_ref().map(|queue| queue.name.clone());
+        // it keeps its place while it stays in its queue
+        if task.queue != queue {
+            task.place = place;
+        }
+        task.queue = queue;
+        task.start_at = held.at;
+        task.after_reset = held.after_reset;
+        Ok(())
+    })?;
+    store.log(id, "you confirmed the setup")?;
+    settle(store, task, held)
+}
+
 /// Starts the task, or records what it waits for.
 fn settle(store: &Store, task: Task, held: Held) -> Result<Task> {
     if let Some(queue) = held.queue {
@@ -369,47 +510,6 @@ fn settle(store: &Store, task: Task, held: Held) -> Result<Task> {
         return commands::start(store, task.id, None);
     }
     Ok(task)
-}
-
-/// Adds the task, and starts it now or holds it as asked.
-pub fn create(store: &Store, new: NewTask) -> Result<Task> {
-    let source = new.copy_of.map(|id| store.task(id)).transpose()?;
-    let checked = checked(store, &new, source.as_ref())?;
-    let held = held(store, &new.start, now())?;
-    let place = last_place(store)?;
-
-    let task = store.add_task(|id| {
-        let mut task = Task::new(id, String::new(), String::new(), Vec::new(), new.size);
-        fill(&mut task, &new, checked, &held);
-        task.place = place.max(id);
-        task
-    })?;
-    settle(store, task, held)
-}
-
-/// Changes a task that hasn't started.
-pub fn change(store: &Store, id: u64, new: NewTask) -> Result<Task> {
-    let before = store.task(id)?;
-    let checked = checked(store, &new, Some(&before))?;
-    let held = held(store, &new.start, now())?;
-    let place = last_place(store)?;
-
-    let task = store.update_task(id, |task| {
-        // the worker may have started it while the form was open
-        ensure!(
-            task.state == State::New,
-            "the task has started: it can't be changed now"
-        );
-        let queue = task.queue.clone();
-        fill(task, &new, checked, &held);
-        // it keeps its place while it stays in its queue
-        if task.queue != queue {
-            task.place = place;
-        }
-        Ok(())
-    })?;
-    store.log(id, "you changed it")?;
-    settle(store, task, held)
 }
 
 #[cfg(test)]
@@ -447,135 +547,177 @@ mod tests {
             title: " Say hello ".into(),
             description: "In a file.".into(),
             done_when: vec!["it says hello".into(), "  ".into()],
-            size: Size::Critical,
-            plan_first: false,
-            max_rounds: 1,
-            finish: Finish::KeepBranch,
             issue: None,
             note: String::new(),
-            start: When::Now,
             copy_of: None,
         }
     }
 
-    #[test]
-    fn a_new_task_is_queued_and_a_critical_one_always_plans_first() {
-        let (_folder, store) = store();
-        let task = create(&store, filled()).unwrap();
-        assert_eq!(task.state, State::Preparing);
-        assert_eq!(task.title, "Say hello");
-        assert_eq!(task.done_when, ["it says hello"]);
-        assert!(task.plan_first);
-    }
-
-    #[test]
-    fn a_task_from_an_issue_keeps_your_words_apart_and_plans_first() {
-        let (_folder, store) = store();
+    fn on_github(store: &Store) {
         let mut project = store.project("local").unwrap();
         project.github = Some("me/local".into());
         store.save_project(&project).unwrap();
+    }
+
+    /// Stands in for the setup step: the suggestion is on the task, waiting to be confirmed.
+    fn suggested(store: &Store, id: u64) -> Confirm {
+        store
+            .update_task(id, |task| {
+                task.state = State::SetupReady;
+                Ok(())
+            })
+            .unwrap();
+        as_suggested(store, id).unwrap()
+    }
+
+    fn set_up(store: &Store, start: When) -> Task {
+        let task = create(store, filled()).unwrap();
+        let chosen = Confirm {
+            start,
+            ..suggested(store, task.id)
+        };
+        confirm(store, task.id, chosen).unwrap()
+    }
+
+    #[test]
+    fn a_new_task_waits_to_be_set_up_and_starts_once_confirmed() {
+        let (_folder, store) = store();
+        let task = create(&store, filled()).unwrap();
+        assert_eq!(task.state, State::New);
+        assert_eq!(task.title, "Say hello");
+        assert_eq!(task.done_when, ["it says hello"]);
+        let chosen = suggested(&store, task.id);
+        assert_eq!(
+            confirm(&store, task.id, chosen.clone()).unwrap().state,
+            State::Preparing
+        );
+        assert!(confirm(&store, task.id, chosen).is_err(), "only once");
+    }
+
+    #[test]
+    fn a_critical_task_and_one_from_an_issue_keep_their_plan() {
+        let (_folder, store) = store();
+        let task = create(&store, filled()).unwrap();
+        let chosen = Confirm {
+            size: Size::Critical,
+            plan: false,
+            approve_plan: false,
+            ..suggested(&store, task.id)
+        };
+        let task = confirm(&store, task.id, chosen).unwrap();
+        assert!(task.plan_step && task.plan_first);
+
+        let task = create(&store, filled()).unwrap();
+        let chosen = Confirm {
+            plan: false,
+            approve_plan: false,
+            ..suggested(&store, task.id)
+        };
+        let task = confirm(&store, task.id, chosen).unwrap();
+        assert!(!task.plan_step && !task.plan_first);
+
+        on_github(&store);
         let from_issue = || NewTask {
             description: String::new(),
-            size: Size::Small,
+            done_when: vec![],
             issue: Some(7),
             note: " keep the old name ".into(),
             ..filled()
         };
         let task = create(&store, from_issue()).unwrap();
-        assert_eq!((task.issue, task.plan_first), (Some(7), true));
         assert_eq!(task.notes, ["keep the old name"]);
         assert!(create(&store, from_issue()).is_err());
+        let chosen = Confirm {
+            plan: false,
+            approve_plan: false,
+            ..suggested(&store, task.id)
+        };
+        assert!(
+            confirm(&store, task.id, chosen.clone()).is_err(),
+            "no list yet"
+        );
+        let chosen = Confirm {
+            done_when: vec!["it works".into()],
+            ..chosen
+        };
+        let task = confirm(&store, task.id, chosen).unwrap();
+        assert!(task.plan_step && task.plan_first);
     }
 
     #[test]
-    fn a_task_can_be_queued_or_given_a_time() {
+    fn a_confirmed_task_can_be_queued_or_given_a_time() {
         let (_folder, store) = store();
-        let queued = |name: &str| NewTask {
-            start: When::Queue {
-                name: name.into(),
-                advance: Some(Advance::AfterPr),
-            },
-            ..filled()
+        let queued = |name: &str| When::Queue {
+            name: name.into(),
+            advance: Some(Advance::AfterPr),
         };
-        let task = create(&store, queued(" ui ")).unwrap();
+        let task = set_up(&store, queued(" ui "));
         assert_eq!(
             (task.state, task.queue.as_deref()),
-            (State::New, Some("ui"))
+            (State::Ready, Some("ui"))
         );
         assert_eq!(
             store.queue("ui").unwrap().unwrap().advance,
             Advance::AfterPr
         );
-        assert!(create(&store, queued("  ")).is_err());
-        assert_eq!(
-            options(&store).unwrap().queues[0].last.as_deref(),
-            Some("Say hello")
-        );
+        let form = setup_form(&store, create(&store, filled()).unwrap().id).unwrap();
+        assert_eq!(form.queues[0].last.as_deref(), Some("Say hello"));
 
-        let at = |time: &str| NewTask {
-            start: When::At { time: time.into() },
-            ..filled()
-        };
-        let task = create(&store, at("18:00")).unwrap();
+        let at = |time: &str| When::At { time: time.into() };
+        let task = set_up(&store, at("18:00"));
         let start = task.start_at.unwrap();
         assert!(start > now() && start <= now() + 25 * 60 * 60);
         assert!(store.when(start).unwrap().ends_with("18:00"));
-        for wrong in ["", "25:00", "1:5", "noon"] {
-            assert!(create(&store, at(wrong)).is_err(), "{wrong}");
-        }
-        // no agent has run, so no reset time is known
-        let after = NewTask {
-            start: When::AfterReset,
-            ..filled()
+        let refused = |start: When| {
+            let task = create(&store, filled()).unwrap();
+            let chosen = Confirm {
+                start,
+                ..suggested(&store, task.id)
+            };
+            confirm(&store, task.id, chosen).is_err()
         };
-        assert!(create(&store, after).is_err());
+        for wrong in ["", "25:00", "1:5", "noon"] {
+            assert!(refused(at(wrong)), "{wrong}");
+        }
+        assert!(refused(queued("  ")));
+        // no agent has run, so no reset time is known
+        assert!(refused(When::AfterReset));
     }
 
     #[test]
     fn a_task_can_be_changed_until_it_starts_and_then_duplicated() {
         let (_folder, store) = store();
-        let mut project = store.project("local").unwrap();
-        project.github = Some("me/local".into());
-        store.save_project(&project).unwrap();
-        let queued = || NewTask {
-            size: Size::Small,
+        on_github(&store);
+        let from_issue = || NewTask {
             description: "The issue's text".into(),
             issue: Some(7),
-            start: When::Queue {
-                name: "ui".into(),
-                advance: None,
-            },
             ..filled()
         };
-        let task = create(&store, queued()).unwrap();
+        let task = create(&store, from_issue()).unwrap();
 
         let changed = NewTask {
             title: "Say goodbye".into(),
             description: "not the issue's text".into(),
-            ..queued()
+            ..from_issue()
         };
         let after = change(&store, task.id, changed).unwrap();
         assert_eq!(after.title, "Say goodbye");
         assert_eq!(after.description, "The issue's text");
-        assert_eq!(after.place, task.place);
         assert!(after.branch.ends_with("say-goodbye"));
 
-        commands::start(&store, task.id, None).unwrap();
-        assert!(change(&store, task.id, queued()).is_err());
+        let chosen = suggested(&store, task.id);
+        confirm(&store, task.id, chosen).unwrap();
+        assert!(change(&store, task.id, from_issue()).is_err());
 
         // the issue is taken, except for a duplicate of the task that has it
-        let again = || NewTask {
-            start: When::Now,
-            ..queued()
-        };
-        assert!(create(&store, again()).is_err());
+        assert!(create(&store, from_issue()).is_err());
         let copy = NewTask {
             copy_of: Some(task.id),
             description: "made up".into(),
-            ..again()
+            ..from_issue()
         };
         let copy = create(&store, copy).unwrap();
-        assert_eq!((copy.issue, copy.plan_first), (Some(7), true));
+        assert_eq!((copy.state, copy.issue), (State::New, Some(7)));
         assert_eq!(copy.description, "The issue's text");
         assert_eq!(form(&store, copy.id).unwrap().title, "Say hello");
     }
@@ -591,8 +733,16 @@ mod tests {
         refused(|new| new.title = "  ".into());
         refused(|new| new.description.clear());
         refused(|new| new.done_when.clear());
-        refused(|new| new.max_rounds = 9);
-        refused(|new| new.finish = Finish::PullRequest);
         assert!(store.tasks().unwrap().is_empty());
+
+        let task = create(&store, filled()).unwrap();
+        let refused = |change: fn(&mut Confirm)| {
+            let mut chosen = suggested(&store, task.id);
+            change(&mut chosen);
+            assert!(confirm(&store, task.id, chosen).is_err());
+        };
+        refused(|chosen| chosen.max_rounds = 9);
+        refused(|chosen| chosen.finish = Finish::PullRequest);
+        refused(|chosen| chosen.done_when.clear());
     }
 }

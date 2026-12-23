@@ -6,6 +6,8 @@ interface Props {
   id: number;
   detail: Detail;
   icon: TaskIcon;
+  /** No button stands out: the panel has a more important one. */
+  quiet: boolean;
   onDone: (message: string) => void;
   /** Opens the form on the task. */
   onForm: (mode: 'edit' | 'copy') => void;
@@ -17,7 +19,7 @@ interface Props {
 }
 
 /** The task's buttons, or the question that takes their place. */
-export function Actions({ id, detail, icon, onDone, onForm, onFix, wanted, onTaken }: Props) {
+export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted, onTaken }: Props) {
   // the question keeps the state it was asked about, so a late answer can't hit another one
   const [asked, setAsked] = useState<{ kind: Action['kind']; seen: string } | null>(null);
   const [text, setText] = useState('');
@@ -121,7 +123,7 @@ export function Actions({ id, detail, icon, onDone, onForm, onFix, wanted, onTak
             <button
               key={action.kind}
               type="button"
-              className={index === 0 ? `button ${main}` : 'button quiet layered'}
+              className={index === 0 && !quiet ? `button ${main}` : 'button quiet layered'}
               disabled={busy}
               ref={(button) => {
                 if (!button || back.current !== action.kind) return;

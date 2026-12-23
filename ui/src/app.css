@@ -533,7 +533,7 @@ code {
 
 .stages {
   display: grid;
-  grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  grid-template-columns: repeat(6, minmax(max-content, 1fr));
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -591,6 +591,41 @@ code {
   gap: var(--space-24);
   max-width: 76ch;
   font: var(--type-body);
+}
+
+/* what setup suggests, to be confirmed */
+.task-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+.setup-pairs,
+.setup-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  align-items: start;
+  gap: var(--space-20);
+}
+
+.setup-models {
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--space-12);
+}
+
+.setup-models label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.setup-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-16);
 }
 
 .panel h2 {
@@ -753,7 +788,7 @@ code {
 
 /* the title and the footer stay; the middle scrolls */
 .new-task {
-  width: 1000px;
+  width: 620px;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 48px);
 }
@@ -812,9 +847,9 @@ code {
   margin-bottom: var(--space-8);
 }
 
-.new-task input,
-.new-task select,
-.new-task textarea {
+.form input,
+.form select,
+.form textarea {
   width: 100%;
   height: var(--control-height);
   padding: 0 14px;
@@ -825,28 +860,28 @@ code {
   font: var(--type-control);
 }
 
-.new-task select {
+.form select {
   padding: 0 10px;
 }
 
-.new-task textarea {
+.form textarea {
   height: 108px;
   min-height: 108px;
   padding: var(--space-12) 14px;
   resize: vertical;
 }
 
-.new-task [aria-invalid] {
+.form [aria-invalid] {
   border-color: var(--signal-error);
 }
 
-.new-task :is(input, select, textarea):focus-visible,
+.form :is(input, select, textarea):focus-visible,
 .switch-row:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
-.new-task select:disabled {
+.form select:disabled {
   opacity: 0.55;
 }
 
@@ -962,7 +997,7 @@ code {
   font: var(--type-meta);
 }
 
-.new-task .stop-after select {
+.form .stop-after select {
   width: auto;
 }
 

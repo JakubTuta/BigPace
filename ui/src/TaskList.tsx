@@ -3,8 +3,10 @@ import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
 import type { Group, NewIssue, QueueRow, Row } from './api';
 import { Icon } from './Icon';
 
-const groups: { group: Group; heading: string; empty: string }[] = [
+/** A group without words for being empty is only shown when it has tasks. */
+const groups: { group: Group; heading: string; empty: string | null }[] = [
   { group: 'needs', heading: 'Needs you', empty: 'All clear. Nothing needs you.' },
+  { group: 'new', heading: 'To set up', empty: null },
   { group: 'running', heading: 'Running', empty: 'Nothing is running.' },
   { group: 'waiting', heading: 'Waiting', empty: 'Nothing is waiting.' },
   { group: 'queued', heading: 'Queued and scheduled', empty: 'The queue is empty.' },
@@ -139,7 +141,7 @@ export function TaskList(props: Props) {
     <div className="task-list" ref={list} onKeyDown={moveFocus}>
       {groups.map(({ group, heading, empty }) => {
         const list = tasks.filter((task) => task.group === group);
-        if ((filtered || searching) && !list.length) return null;
+        if ((filtered || searching || !empty) && !list.length) return null;
         return (
           <section key={group} className="group">
             <h2 className={group === 'needs' ? 'group-heading state-needs' : 'group-heading'}>

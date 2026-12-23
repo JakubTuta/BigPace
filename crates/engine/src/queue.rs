@@ -32,7 +32,9 @@ pub struct Queue {
 /// Whether a started member still holds its queue back.
 fn holds(task: &Task, advance: Advance, pause_on_stop: bool) -> bool {
     match task.state {
-        State::New | State::Done | State::Merged => false,
+        // not started, or not yet let into the queue
+        State::New | State::SettingUp | State::SetupReady | State::Ready => false,
+        State::Done | State::Merged => false,
         State::Stopped { .. } => pause_on_stop,
         _ => !(advance == Advance::AfterPr && task.pr.is_some()),
     }
@@ -42,7 +44,7 @@ fn holds(task: &Task, advance: Advance, pause_on_stop: bool) -> bool {
 pub fn waiting<'a>(tasks: &'a [Task], queue: &str) -> Vec<&'a Task> {
     let mut list: Vec<&Task> = tasks
         .iter()
-        .filter(|task| task.state == State::New && task.queue.as_deref() == Some(queue))
+        .filter(|task| task.state == State::Ready && task.queue.as_deref() == Some(queue))
         .collect();
     list.sort_by_key(|task| (task.place, task.id));
     list
@@ -64,7 +66,7 @@ pub fn due(store: &Store, now: u64) -> Result<Vec<u64>> {
     let pause_on_stop = store.settings()?.pause_queue;
     let mut due: Vec<u64> = tasks
         .iter()
-        .filter(|task| task.state == State::New && task.queue.is_none())
+        .filter(|task| task.state == State::Ready && task.queue.is_none())
         .filter(|task| task.start_at.is_some_and(|at| at <= now))
         .map(|task| task.id)
         .collect();
@@ -108,7 +110,7 @@ fn ordinal(number: usize) -> String {
 
 /// What `task` is waiting for, or none if it isn't held.
 pub fn held(store: &Store, tasks: &[Task], task: &Task) -> Result<Option<Held>> {
-    if task.state != State::New {
+    if task.state != State::Ready {
         return Ok(None);
     }
     let Some(name) = &task.queue else {
@@ -220,6 +222,7 @@ mod tests {
                 task.queue = queue.map(Into::into);
                 task.place = id;
                 task.finish = Finish::PullRequest;
+                task.state = State::Ready;
                 task
             })
             .unwrap()
@@ -245,7 +248,7 @@ mod tests {
     }
 
     fn started(store: &Store, id: u64) -> bool {
-        store.task(id).unwrap().state != State::New
+        store.task(id).unwrap().state != State::Ready
     }
 
     fn pr() -> PullRequest {

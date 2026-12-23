@@ -20,7 +20,7 @@ use bigpace_engine::claude;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
-use bigpace_engine::newtask::{self, Form, NewTask, Options};
+use bigpace_engine::newtask::{self, Confirm, Form, NewTask, Options, SetupForm};
 use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
@@ -138,6 +138,25 @@ fn change_task(id: u64, new: NewTask) -> Result<Created, String> {
                 title: task.title,
             }),
     )
+}
+
+/// What setup suggests for a task, and what can be chosen instead.
+#[tauri::command(async)]
+fn setup_form(id: u64) -> Result<SetupForm, String> {
+    said(open_store().and_then(|store| newtask::setup_form(&store, id)))
+}
+
+/// The person's answer to the suggestion. `seen` is the state they were looking at.
+#[tauri::command(async)]
+fn confirm_setup(id: u64, chosen: Confirm, seen: String) -> Result<(), String> {
+    said((|| {
+        let store = open_store()?;
+        ensure!(
+            detail::stamp(&store.task(id)?) == seen,
+            "The task changed while you were looking at it. Check it and try again."
+        );
+        newtask::confirm(&store, id, chosen).map(drop)
+    })())
 }
 
 /// Puts the tasks waiting in a queue in the order they were dragged into.
@@ -289,6 +308,8 @@ fn main() {
             continue_queue,
             task_form,
             change_task,
+            setup_form,
+            confirm_setup,
             reorder_queue,
             quit,
             project_page::project_views,

@@ -26,6 +26,8 @@ const LOG_TAIL: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Detail {
+    /// Setup has a suggestion for the person to confirm: the panel shows its form.
+    pub confirm_setup: bool,
     /// The task's own text.
     pub description: String,
     /// What the person said about it when adding it, and since.
@@ -55,6 +57,10 @@ pub struct Detail {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    /// Has an agent size the task and suggest how to work on it.
+    SetUp,
+    /// Opens the confirmed setup of a task that hasn't started.
+    ChangeSetup,
     Start,
     Approve,
     RequestChanges,
@@ -102,7 +108,8 @@ pub enum Input {
     Required,
 }
 
-/// Of Plan, Tests, Implement, Review and Merge: how many are behind, and which is in hand.
+/// Of Setup, Plan, Tests, Implement, Review and Merge: how many are behind, and which is in
+/// hand.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Stage {
     pub finished: usize,
@@ -245,6 +252,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
     };
 
     Ok(Detail {
+        confirm_setup: task.state == State::SetupReady,
         description: task.description.clone(),
         notes: task.notes.clone(),
         settings: facts(store, &task, &project)?,
@@ -268,11 +276,23 @@ fn facts(store: &Store, task: &Task, project: &Project) -> Result<Vec<Fact>> {
         .into_iter()
         .find(|choice| choice.value == task.finish)
         .map(|choice| choice.label);
+    // before setup there is nothing chosen to speak of, and at setup the form says it
+    if matches!(
+        task.state,
+        State::New | State::SettingUp | State::SetupReady
+    ) {
+        return Ok(Vec::new());
+    }
     let mut list = vec![
         fact("Size", format!("{:?}", task.size)),
         fact(
-            "Plan first",
-            if task.plan_first { "On" } else { "Off" }.into(),
+            "Plan",
+            match (task.plan_step, task.plan_first) {
+                (false, _) => "No plan step",
+                (true, true) => "Written, and you approve it",
+                (true, false) => "Written, no approval",
+            }
+            .into(),
         ),
         fact(
             "Fix rounds",
@@ -320,7 +340,7 @@ fn asking(kind: Kind, label: &str, question: &str, confirm: &str, input: Input) 
 /// What a person can do with the task as it stands, with what its queue allows.
 pub fn offered(store: &Store, task: &Task) -> Result<Vec<Action>> {
     let mut list = actions(task);
-    if task.state != State::New {
+    if task.state != State::Ready {
         return Ok(list);
     }
     let Some(name) = &task.queue else {
@@ -364,22 +384,37 @@ fn actions(task: &Task) -> Vec<Action> {
             Input::Required,
         )
     };
+    // for a task that nothing has been written for
+    let remove = || {
+        let mut remove = asking(
+            Kind::Remove,
+            "Remove",
+            "Remove this task? Nothing has been written for it.",
+            "Remove task",
+            Input::None,
+        );
+        if let Some(ask) = &mut remove.ask {
+            ask.cancel = "Keep it".into();
+        }
+        remove
+    };
     let mut list = Vec::new();
     match &task.state {
         State::New => {
-            list.push(action(Kind::Start, "Start now"));
+            list.push(action(Kind::SetUp, "Run setup"));
             list.push(action(Kind::Edit, "Edit"));
-            let mut remove = asking(
-                Kind::Remove,
-                "Remove",
-                "Remove this task? Nothing has been written for it.",
-                "Remove task",
-                Input::None,
-            );
-            if let Some(ask) = &mut remove.ask {
-                ask.cancel = "Keep it".into();
-            }
-            list.push(remove);
+            list.push(remove());
+        }
+        State::SetupReady => {
+            list.push(action(Kind::SetUp, "Run setup again"));
+            list.push(action(Kind::Edit, "Edit"));
+            list.push(remove());
+        }
+        State::Ready => {
+            list.push(action(Kind::Start, "Start now"));
+            list.push(action(Kind::ChangeSetup, "Change setup"));
+            list.push(action(Kind::Edit, "Edit"));
+            list.push(remove());
         }
         State::PlanReady => {
             list.push(action(Kind::Approve, "Approve plan"));
@@ -485,7 +520,8 @@ fn actions(task: &Task) -> Vec<Action> {
             }
             list.push(stop());
         }
-        State::Preparing
+        State::SettingUp
+        | State::Preparing
         | State::Planning
         | State::WritingTests
         | State::Implementing { .. }
@@ -501,19 +537,20 @@ fn actions(task: &Task) -> Vec<Action> {
 /// The stage a task is at, or was at when it stopped going.
 fn step_of(state: &State) -> Option<usize> {
     match state {
-        State::New | State::Done | State::Merged => None,
-        State::Preparing | State::Planning | State::PlanReady => Some(0),
-        State::WritingTests => Some(1),
-        State::Implementing { .. } => Some(2),
-        State::Reviewing { .. } => Some(3),
-        State::Finishing { .. } | State::Checking { .. } | State::PrOpen => Some(4),
+        State::New | State::Ready | State::Done | State::Merged => None,
+        State::SettingUp | State::SetupReady => Some(0),
+        State::Preparing | State::Planning | State::PlanReady => Some(1),
+        State::WritingTests => Some(2),
+        State::Implementing { .. } => Some(3),
+        State::Reviewing { .. } => Some(4),
+        State::Finishing { .. } | State::Checking { .. } | State::PrOpen => Some(5),
         State::NeedsYou { need, resume } => match need {
             Need::NoTestsWritten
             | Need::NewTestsPass
             | Need::NewTestsFail
             | Need::TestDisputed { .. }
-            | Need::ConfirmTests { .. } => Some(1),
-            Need::CiFiles { .. } => Some(4),
+            | Need::ConfirmTests { .. } => Some(2),
+            Need::CiFiles { .. } => Some(5),
             _ => step_of(resume),
         },
         State::Waiting { resume, .. } | State::Paused { resume } | State::Stopped { resume } => {
@@ -524,7 +561,8 @@ fn step_of(state: &State) -> Option<usize> {
 
 fn stage(state: &State) -> Stage {
     let (finished, current) = match state {
-        State::Done | State::Merged => (5, None),
+        State::Done | State::Merged => (6, None),
+        State::Ready => (1, None),
         State::Stopped { .. } => (step_of(state).unwrap_or(0), None),
         _ => {
             let current = step_of(state);
@@ -537,9 +575,12 @@ fn stage(state: &State) -> Stage {
 fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Result<String> {
     let rounds = task.max_rounds;
     let text = match &task.state {
-        State::New => "Starts when you say so.",
+        State::New => "Run setup to size it and choose how it's worked on.",
+        State::SetupReady => "Check what setup suggests, change what you like, then start.",
+        State::Ready => "Starts when you say so.",
         State::PlanReady => "Nothing is written until you approve the plan.",
-        State::Preparing
+        State::SettingUp
+        | State::Preparing
         | State::Planning
         | State::WritingTests
         | State::Implementing { .. }
@@ -660,8 +701,11 @@ fn progress(task: &Task, working: bool) -> Vec<Section> {
         return vec![section("Latest result", lines)];
     }
     match &task.plan {
-        Some(plan) => plan_sections(plan),
-        None => vec![section(
+        Some(plan) if task.plan_step => plan_sections(plan),
+        Some(plan) if !plan.summary.is_empty() => {
+            vec![section("Setup notes", vec![plan.summary.clone()])]
+        }
+        _ => vec![section(
             "Latest result",
             vec!["Nothing to report yet.".into()],
         )],
@@ -724,7 +768,21 @@ fn sections(
     let feedback = task.feedback.as_deref().unwrap_or_default();
     let said = |title: &str, text: &str| vec![section(title, vec![text.into()])];
     Ok(match &task.state {
-        State::New => {
+        State::New => said(
+            "Setup comes first",
+            "A short read-only look at the project suggests how to work on this. You confirm \
+             it before anything is written.",
+        ),
+        State::SetupReady => {
+            let setup = task.setup.clone().unwrap_or_default();
+            let mut lines = vec![setup.reason];
+            if !setup.risky_areas.is_empty() {
+                lines.push(format!("Risky area: {}", setup.risky_areas.join(", ")));
+            }
+            lines.retain(|line| !line.is_empty());
+            vec![section("Why setup suggests this", lines)]
+        }
+        State::Ready => {
             let base = if task.finish.opens_pr() {
                 format!("GitHub's copy of `{}`", task.pr_base(project))
             } else {
@@ -883,6 +941,7 @@ fn timeline(history: &[Entry], working: bool, now: u64) -> Vec<Moment> {
 /// The agent that works in this state.
 fn role_of(state: &State) -> Option<&'static str> {
     match state {
+        State::SettingUp => Some("setup"),
         State::Planning => Some("planner"),
         State::WritingTests => Some("tester"),
         State::Implementing { .. } => Some("implementer"),
@@ -985,9 +1044,15 @@ mod tests {
 
     #[test]
     fn each_state_offers_what_can_be_done_in_it() {
-        use Kind::{Approve, Duplicate, Edit, Pause, Remove, RequestChanges, Retry, Start, Stop};
+        use Kind::{
+            Approve, ChangeSetup, Duplicate, Edit, Pause, Remove, RequestChanges, Retry, SetUp,
+            Start, Stop,
+        };
 
-        assert_eq!(offered(State::New), [Start, Edit, Remove]);
+        assert_eq!(offered(State::New), [SetUp, Edit, Remove]);
+        assert_eq!(offered(State::SettingUp), [Pause, Stop]);
+        assert_eq!(offered(State::SetupReady), [SetUp, Edit, Remove]);
+        assert_eq!(offered(State::Ready), [Start, ChangeSetup, Edit, Remove]);
         assert_eq!(offered(State::PlanReady), [Approve, RequestChanges, Stop]);
         assert_eq!(offered(State::Planning), [Pause, Stop]);
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });
@@ -998,19 +1063,21 @@ mod tests {
     #[test]
     fn the_stage_is_the_one_the_task_reached() {
         let at = |finished, current| Stage { finished, current };
-        assert_eq!(stage(&State::PlanReady), at(0, Some(0)));
+        assert_eq!(stage(&State::SetupReady), at(0, Some(0)));
+        assert_eq!(stage(&State::Ready), at(1, None));
+        assert_eq!(stage(&State::PlanReady), at(1, Some(1)));
         let implementing = State::Implementing { round: 2 };
-        assert_eq!(stage(&implementing), at(2, Some(2)));
+        assert_eq!(stage(&implementing), at(3, Some(3)));
         let stopped = State::Stopped {
             resume: Box::new(implementing.clone()),
         };
-        assert_eq!(stage(&stopped), at(2, None));
+        assert_eq!(stage(&stopped), at(3, None));
         let disputed = Need::TestDisputed {
             file: "a".into(),
             reason: "b".into(),
         };
-        assert_eq!(stage(&stuck(disputed, implementing)), at(1, Some(1)));
-        assert_eq!(stage(&State::Merged), at(5, None));
+        assert_eq!(stage(&stuck(disputed, implementing)), at(2, Some(2)));
+        assert_eq!(stage(&State::Merged), at(6, None));
     }
 
     #[test]

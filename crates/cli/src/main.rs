@@ -11,6 +11,7 @@ use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
 use bigpace_engine::inbox;
+use bigpace_engine::newtask::{self, NewTask};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
@@ -20,7 +21,7 @@ use bigpace_engine::settings::{self, Settings};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
-use bigpace_engine::task::{Check, Finish, Project, Size, Task};
+use bigpace_engine::task::{Check, Finish, Project, Task};
 use bigpace_engine::tools;
 
 #[derive(Parser)]
@@ -112,13 +113,6 @@ impl From<FinishArg> for Finish {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum SizeArg {
-    Small,
-    Normal,
-    Critical,
-}
-
 #[derive(Subcommand)]
 enum TaskCommand {
     Add {
@@ -138,17 +132,12 @@ enum TaskCommand {
         /// Overrides the project's choice
         #[arg(long, value_enum)]
         when_done: Option<FinishArg>,
-        #[arg(long, value_enum, default_value_t = SizeArg::Normal)]
-        size: SizeArg,
-        /// Start on the tests without waiting for you to approve the plan
-        #[arg(long)]
-        no_plan_first: bool,
     },
     List,
     Show {
         id: u64,
     },
-    /// Start a task, or try a stuck, paused or stopped one again
+    /// Set up a new task, start a confirmed one, or try a stuck, paused or stopped one again
     #[command(visible_aliases = ["resume", "retry"])]
     Run {
         id: u64,
@@ -156,7 +145,7 @@ enum TaskCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Approve the plan and continue
+    /// Confirm a setup as suggested, or approve a plan, and continue
     Approve {
         id: u64,
     },
@@ -465,59 +454,48 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             description,
             mut done_when,
             when_done,
-            size,
-            no_plan_first,
         } => {
-            let settings = store.project(&project)?;
-            let defaults = settings::defaults(&settings, &store.settings()?);
-            let finish = when_done.map(Finish::from).unwrap_or(defaults.finish);
+            let found = store.project(&project)?;
+            let finish = when_done.map(Finish::from);
             ensure!(
-                settings.github.is_some() || !finish.opens_pr(),
+                found.github.is_some() || !finish.is_some_and(Finish::opens_pr),
                 "pull requests need an origin on GitHub: add the project again once it has one"
             );
             let issue = match issue {
-                Some(number) => Some(inbox::read(store, &settings, number, &github::issue)?),
+                Some(number) => Some(inbox::read(store, &found, number, &github::issue)?),
                 None => None,
             };
-            ensure!(
-                issue.is_none() || !no_plan_first,
-                "a task from an issue always waits for you to approve the plan"
-            );
             if let Some(issue) = &issue
                 && done_when.is_empty()
             {
                 done_when = github::done_when(&issue.body);
-                ensure!(
-                    !done_when.is_empty(),
-                    "the issue has no \"Done when\" list: give one with --done-when"
-                );
             }
             let title = title
                 .or_else(|| issue.as_ref().map(|i| i.title.clone()))
                 .context("give the task a --title")?;
-            let size = match size {
-                SizeArg::Small => Size::Small,
-                SizeArg::Normal => Size::Normal,
-                SizeArg::Critical => Size::Critical,
+            // your own words stay outside the quoted issue
+            let (description, note) = match &issue {
+                Some(issue) => (issue.body.clone(), description),
+                None => (description, String::new()),
             };
-            let task = store.add_task(|id| {
-                let mut task = Task::new(id, project, title, done_when, size);
-                task.plan_first = !no_plan_first && defaults.plan_first;
-                task.max_rounds = defaults.max_rounds;
-                task.finish = finish;
-                match issue {
-                    Some(issue) => {
-                        task.issue = Some(issue.number);
-                        task.description = issue.body;
-                        // your own words stay outside the quoted issue
-                        if !description.is_empty() {
-                            task.notes.push(description);
-                        }
-                    }
-                    None => task.description = description,
-                }
-                task
-            })?;
+            let mut task = newtask::create(
+                store,
+                NewTask {
+                    project,
+                    title,
+                    description,
+                    done_when,
+                    issue: issue.map(|issue| issue.number),
+                    note,
+                    copy_of: None,
+                },
+            )?;
+            if let Some(finish) = finish {
+                task = store.update_task(task.id, |task| {
+                    task.finish = finish;
+                    Ok(())
+                })?;
+            }
             if task.issue.is_some() {
                 println!("{}", task.title);
                 for item in &task.done_when {
@@ -525,7 +503,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 }
             }
             println!(
-                "Added task {0}. Start it with: bigpace task run {0}",
+                "Added task {0}. Set it up with: bigpace task run {0}",
                 task.id
             );
         }
@@ -551,7 +529,11 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 let task = store.task(id)?;
                 if matches!(
                     task.state,
-                    State::PlanReady | State::PrOpen | State::Done | State::Merged
+                    State::SetupReady
+                        | State::PlanReady
+                        | State::PrOpen
+                        | State::Done
+                        | State::Merged
                 ) {
                     return report(store, &task);
                 }
@@ -560,7 +542,12 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             follow(store, data, id)?;
         }
         TaskCommand::Approve { id } => {
-            commands::approve(store, id)?;
+            if store.task(id)?.state == State::SetupReady {
+                // as suggested; the app is where the suggestion is changed
+                newtask::confirm(store, id, newtask::as_suggested(store, id)?)?;
+            } else {
+                commands::approve(store, id)?;
+            }
             follow(store, data, id)?;
         }
         TaskCommand::Changes { id, comment } => {
@@ -598,6 +585,33 @@ fn report(store: &Store, task: &Task) -> Result<()> {
     let id = task.id;
     println!("\nTask {id}: {}", label(store, task)?);
     match &task.state {
+        State::SetupReady => {
+            let form = newtask::setup_form(store, id)?;
+            if let Some(setup) = &task.setup {
+                println!("\n{}", setup.reason);
+            }
+            println!("\nSize: {:?}", form.size);
+            let plan = match (form.plan, form.approve_plan) {
+                (false, _) => "no plan step",
+                (true, true) => "written, and you approve it",
+                (true, false) => "written, no approval",
+            };
+            println!("Plan: {plan}");
+            println!("Rounds: up to {}", form.max_rounds);
+            let models = form.models;
+            println!(
+                "Models: planner {}, tester {}, implementer {} (last round {}), reviewer {}",
+                models.planner.name(),
+                models.tester.name(),
+                models.implementer.name(),
+                models.last_round.name(),
+                models.reviewer.name()
+            );
+            for item in &form.done_when {
+                println!("Done when: {item}");
+            }
+            println!("\nStart it:  bigpace task approve {id}");
+        }
         State::PlanReady => {
             let plan = task.plan.as_ref().context("there is no plan")?;
             println!("\n{}\n", plan.summary);

@@ -18,7 +18,8 @@ The app walks a new install through the same checks: it shows what is missing wi
 ```powershell
 bigpace project add C:\path\to\repository      # shows the checks it found, asks you to confirm
 bigpace task add --project repository --title "Add a length limit" --done-when "A slug is at most 40 characters"
-bigpace task run 1                             # stops when the plan is ready
+bigpace task run 1                             # setup: suggests how to work on it, then waits
+bigpace task approve 1                         # confirms that; stops again when the plan is ready
 bigpace task approve 1                         # or: bigpace task changes 1 "keep the old signature"
 bigpace task show 1                            # history and result
 bigpace task remove 1                          # deletes its sandbox folder; the branch stays
@@ -27,15 +28,17 @@ bigpace stats                                  # rounds, time and plan usage, pe
 
 ### The app
 
-Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On **Projects**, **Add project** takes a folder, shows the check commands it found for you to confirm, and lets you run each one once in the sandbox. **New task** (Ctrl+N) adds a task.
+Build it (see [Develop](#develop)) and start `target\release\Big Pace.exe`. On **Projects**, **Add project** takes a folder, shows the check commands it found for you to confirm, and lets you run each one once in the sandbox. **New task** (Ctrl+N) adds a task: project, title, description and "Done when".
+
+**Run setup** on the task has an agent look at the project and suggest how to work on it: size, whether to write a plan, and a model for each phase. You change what you like, choose the fix rounds, what happens when it's done and when it starts (now, in a queue, at a time or after your usage limit resets), and confirm. Nothing is written before that.
 
 **A project** can also be added without a test command: either its first task sets tests up, and asks you to allow the command before using it, or its tasks run with no test gate, carry a warning and are never merged by the app on its own. **Ask scout** has an agent read the project and suggest the commands; you still confirm them. A project's page holds its branches, the paths where a change is risky, and **Remove project**, which leaves the folder and its branches alone.
 
-**Tasks** can be edited until they start, duplicated, deleted once stopped, and searched (Ctrl+F); right-click a row for its actions. New task can also put one in a **queue**, where it starts after the one before it has merged (drag to reorder), or schedule it for a time or for when your usage limit resets. These start only while the app or `bigpace work` is running.
+**Tasks** can be edited until they start, duplicated, deleted once stopped, and searched (Ctrl+F); right-click a row for its actions. A task in a **queue** starts after the one before it has merged (drag to reorder). Queued and scheduled tasks start only while the app or `bigpace work` is running.
 
-**Settings** holds what new tasks start with (plan first, fix rounds, what happens when done, tasks at once), the risky areas that make a plan wait for you, start at login, a Ctrl+Shift+D shortcut for a new task from anywhere, and a system check. A project can choose its own on **Projects**, and a task on New task.
+**Settings** holds what new tasks start with (plan approval, fix rounds, what happens when done, tasks at once), the risky areas that make a plan wait for you, start at login, a Ctrl+Shift+D shortcut for a new task from anywhere, and a system check. A project can choose its own on **Projects**, and a task at its setup.
 
-**New issues**, under the tasks, holds the open GitHub issues assigned to you that aren't tasks yet. Choosing one opens New task filled in from it. The issue's text is shown but not editable; what you want to add goes in its own field. A task from an issue always shows you its plan first. GitHub is asked every five minutes and when you come back to the window.
+**New issues**, under the tasks, holds the open GitHub issues assigned to you that aren't tasks yet. Choosing one opens New task filled in from it. The issue's text is shown but not editable; what you want to add goes in its own field. A task from an issue always shows you its plan first. Without a "Done when" list in the issue, setup suggests one. GitHub is asked every five minutes and when you come back to the window.
 
 Closing the window hides it and the work goes on. The tray icon shows whether a task needs you, waits for the usage limit or is running, and Windows notifications tell you when that changes. Quit from the tray icon's menu. Starting the app again brings the open one forward.
 
@@ -46,12 +49,13 @@ A project whose `origin` is on GitHub gets pull requests.
 ```powershell
 bigpace inbox                                  # open issues assigned to you that aren't tasks yet
 bigpace task add --project repository --issue 12
-bigpace task run 2                             # a task from an issue always shows you its plan first
+bigpace task run 2                             # setup
+bigpace task approve 2                         # confirms it; a task from an issue then shows you its plan
 bigpace task approve 2                         # implements, opens the pull request, waits for CI
 bigpace task changes 2 "..."                   # after reading the pull request, ask for changes
 ```
 
-"Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, write it on New task, or give `--done-when`. Only the issue's title and description are read, not its comments.
+"Done when" is read from a list under a `Done when` or `Acceptance criteria` heading in the issue. Without one, write it on New task, give `--done-when`, or let setup suggest it. Only the issue's title and description are read, not its comments.
 
 Comments people leave on the pull request show on the task in the app. Tick the ones to act on and choose **Send to agent**; agents get them as quotes, and nothing is sent by itself.
 

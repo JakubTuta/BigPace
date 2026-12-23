@@ -50,6 +50,14 @@ pub fn perform(
     ensure!(!needs_text || !text.is_empty(), "write something first");
 
     Ok(match kind {
+        Kind::SetUp => {
+            commands::set_up(store, id)?;
+            "Setting up.".into()
+        }
+        Kind::ChangeSetup => {
+            commands::change_setup(store, id)?;
+            String::new()
+        }
         Kind::Start => {
             commands::start(store, id, None)?;
             "Started.".into()
@@ -157,8 +165,8 @@ mod tests {
 
         let seen = detail::stamp(&store.task(1).unwrap());
         assert!(act(Kind::Approve, &seen).is_err(), "not offered");
-        assert_eq!(act(Kind::Start, &seen).unwrap(), "Started.");
-        assert!(act(Kind::Start, &seen).is_err(), "seen before it started");
+        assert_eq!(act(Kind::SetUp, &seen).unwrap(), "Setting up.");
+        assert!(act(Kind::SetUp, &seen).is_err(), "seen before it started");
         let seen = detail::stamp(&store.task(1).unwrap());
         assert_eq!(
             act(Kind::Stop, &seen).unwrap(),

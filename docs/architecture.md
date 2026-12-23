@@ -23,25 +23,28 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 
 | # | Step | Who | What the app enforces |
 |---|---|---|---|
-| 0 | Intake | Me | Local form or GitHub issue. At least one "Done when" item before Start. Issues wait in an inbox until I start them |
-| 1 | Prepare | App | New repository from the latest base branch, the toolchains the project pins, setup command, baseline check run. Already failing: ask me |
-| 2 | Plan | Planner | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
-| 3 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
-| 4 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
-| 5 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
-| 6 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
-| 7 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round, with the log. A change to `.github/` is pushed only after I allow it |
-| 8 | Finish | Me or GitHub | Section 5. Task folder removed after merge |
+| 0 | Intake | Me | Local form or GitHub issue: project, title, description and "Done when". Issues wait in an inbox until I add them. Nothing runs by itself |
+| 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
+| 2 | Prepare | App | New repository from the latest base branch, the toolchains the project pins, setup command, baseline check run. Already failing: ask me |
+| 3 | Plan | Planner, unless setup said none | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
+| 4 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
+| 5 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
+| 6 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
+| 7 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
+| 8 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round, with the log. A change to `.github/` is pushed only after I allow it |
+| 9 | Finish | Me or GitHub | Section 5. Task folder removed after merge |
 
 - **Projects without tests** run either with no test gate (a warning on every task, so nothing merges by itself) or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
 - **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
-- **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates step 4 is skipped, unless the planner says tests are asked for. Existing tests must keep passing. The implementer never writes tests.
+- **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates step 5 is skipped, unless the planner says tests are asked for. Existing tests must keep passing. The implementer never writes tests.
 - **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
 - **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
 - **States** follow spec section 6, without the AO actions.
 
 ### Models by task size
+
+The usual choice. Setup suggests a model for each phase, going by this, and I can change them per task. Setup itself runs on Sonnet.
 
 | Role | Small | Normal | Critical |
 |---|---|---|---|
@@ -103,13 +106,13 @@ claude -p --output-format stream-json --verbose
   --append-system-prompt-file <role prompt + project instructions>
   --settings <opens this task's folders>   tester, implementer
   --permission-mode auto                   tester, implementer
-  --json-schema <schema>                   planner, reviewer, scout
+  --json-schema <schema>                   every role
   --resume <session-id>                    when continuing
 ```
 
 | Role | Tools |
 |---|---|
-| Planner, reviewer, scout | `Read,Grep,Glob` |
+| Setup, planner, reviewer, scout | `Read,Grep,Glob` |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 
 `--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself.
@@ -128,7 +131,7 @@ claude -p --output-format stream-json --verbose
 - `claude -p` draws on plan limits today. Anthropic announced a change and paused it in June 2026, so the launch method stays replaceable behind `AgentRunner`.
 
 ### Usage limit
-- Every run reports 5-hour and weekly utilization with reset times; the header shows the latest.
+- The header shows 5-hour and weekly use of the whole account, read from claude.ai without a model call ([0027](decisions/0027-live-plan-usage.md)). Every run reports them too.
 - On a limit hit: task *Waiting until HH:MM*, hold all new steps (the limit is account-wide), then `--resume`. After 3 automatic resumes in a row: *Didn't resume*.
 
 ### Interrupting and resuming
@@ -143,7 +146,7 @@ claude -p --output-format stream-json --verbose
 - Also: plan approval, review of the diff, no production credentials, `.env` files never copied into task folders (a project can name a safe test env file).
 - Issue text is passed to agents as quoted material, never as instructions.
 
-Parallel tasks are capped at 2 by default. A normal task takes 4 to 8 agent runs. The engine also sets a time limit per run.
+Parallel tasks are capped at 2 by default. A normal task takes 5 to 9 agent runs. The engine also sets a time limit per run.
 
 ### Sandbox
 

@@ -2,7 +2,7 @@
 // detail.rs.
 import { invoke } from '@tauri-apps/api/core';
 
-export type Group = 'needs' | 'running' | 'waiting' | 'queued' | 'done';
+export type Group = 'needs' | 'new' | 'running' | 'waiting' | 'queued' | 'done';
 export type TaskIcon = 'needs' | 'running' | 'waiting' | 'paused' | 'queued' | 'done' | 'stopped';
 
 export interface Row {
@@ -43,6 +43,8 @@ export interface Overview {
 }
 
 export type ActionKind =
+  | 'set_up'
+  | 'change_setup'
   | 'start'
   | 'approve'
   | 'request_changes'
@@ -82,6 +84,8 @@ export type Tone =
   | 'plain';
 
 export interface Detail {
+  /** Setup has a suggestion to confirm: the panel shows its form. */
+  confirm_setup: boolean;
   /** The task's own text, and what you have said about it. */
   description: string;
   notes: string[];
@@ -125,12 +129,10 @@ export function act(id: number, kind: ActionKind, text: string, seen: string): P
 export type Size = 'small' | 'normal' | 'critical';
 export type Finish = 'pull_request' | 'auto_merge' | 'dev_branch' | 'keep_branch';
 
-export interface ProjectOptions {
-  name: string;
-  finishes: { value: Finish; label: string; unavailable: string | null }[];
-  finish: Finish;
-  plan_first: boolean;
-  max_rounds: number;
+export interface FinishOption {
+  value: Finish;
+  label: string;
+  unavailable: string | null;
 }
 
 export interface NewTask {
@@ -138,17 +140,66 @@ export interface NewTask {
   title: string;
   description: string;
   done_when: string[];
-  size: Size;
-  plan_first: boolean;
-  max_rounds: number;
-  finish: Finish;
   /** The GitHub issue it comes from; `description` is then the issue's text. */
   issue: number | null;
   /** Your own words about the issue. */
   note: string;
-  start: When;
   /** The task this is a duplicate of. */
   copy_of: number | null;
+}
+
+export type Model = 'haiku' | 'sonnet' | 'opus';
+
+/** Who does each phase of a task. */
+export interface Models {
+  planner: Model;
+  tester: Model;
+  implementer: Model;
+  last_round: Model;
+  reviewer: Model;
+}
+
+/** What is confirmed before a task starts. */
+export interface Confirm {
+  done_when: string[];
+  size: Size;
+  plan: boolean;
+  approve_plan: boolean;
+  tests_first: boolean;
+  models: Models;
+  max_rounds: number;
+  finish: Finish;
+  start: When;
+}
+
+export interface SetupForm {
+  done_when: string[];
+  size: Size;
+  plan: boolean;
+  approve_plan: boolean;
+  tests_first: boolean;
+  models: Models;
+  max_rounds: number;
+  finish: Finish;
+  /** Why the plan and its approval stay on whatever size is chosen. */
+  locked: string | null;
+  has_tests: boolean;
+  usual: Record<Size, Models>;
+  finishes: FinishOption[];
+  queues: { name: string; last: string | null }[];
+  /** When the usage limit resets, if that is known. */
+  reset: string | null;
+  queue: string | null;
+  time: string | null;
+  after_reset: boolean;
+}
+
+export function readSetupForm(id: number): Promise<SetupForm> {
+  return invoke<SetupForm>('setup_form', { id });
+}
+
+export function confirmSetup(id: number, chosen: Confirm, seen: string): Promise<void> {
+  return invoke('confirm_setup', { id, chosen, seen });
 }
 
 /** A task as the form shows it, matching crates/engine/src/newtask.rs. */
@@ -157,15 +208,8 @@ export interface TaskForm {
   title: string;
   description: string;
   done_when: string[];
-  size: Size;
-  plan_first: boolean;
-  max_rounds: number;
-  finish: Finish;
   issue: number | null;
   note: string;
-  queue: string | null;
-  time: string | null;
-  after_reset: boolean;
 }
 
 export function readTaskForm(id: number): Promise<TaskForm> {
@@ -190,10 +234,7 @@ export type When =
   | { kind: 'at'; time: string };
 
 export interface TaskOptions {
-  projects: ProjectOptions[];
-  queues: { name: string; last: string | null }[];
-  /** When the usage limit resets, if that is known. */
-  reset: string | null;
+  projects: string[];
 }
 
 export function readTaskOptions(): Promise<TaskOptions> {
@@ -237,10 +278,10 @@ export interface Project {
   detected: Checks;
   /** The file each command was found in, by name. */
   sources: Record<string, string>;
-  finishes: ProjectOptions['finishes'];
+  finishes: FinishOption[];
   overrides: Overrides;
   /** What the app's settings give a project that chooses nothing itself. */
-  app: Pick<ProjectOptions, 'finish' | 'plan_first' | 'max_rounds'>;
+  app: { finish: Finish; plan_first: boolean; max_rounds: number };
   missing: boolean;
   /** A file of test values that each task gets a copy of. */
   env_file: string | null;

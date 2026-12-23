@@ -5,8 +5,9 @@ import { openIssue } from './api';
 import type { ActionKind, Detail, Row } from './api';
 import { Comments } from './Comments';
 import { Icon } from './Icon';
+import { TaskSetup } from './TaskSetup';
 
-const stages = ['Plan', 'Tests', 'Implement', 'Review', 'Merge'];
+const stages = ['Setup', 'Plan', 'Tests', 'Implement', 'Review', 'Merge'];
 
 /** Text from agents and tasks, shown as text. Backticks mark code. */
 function Words({ text }: { text: string }) {
@@ -19,8 +20,8 @@ function Stages({ stage, icon }: { stage: Detail['stage']; icon: Row['icon'] }) 
   const { finished, current } = stage;
   const said =
     current !== null
-      ? `Stage ${current + 1} of 5: ${stages[current]}`
-      : `${finished} of 5 stages finished`;
+      ? `Stage ${current + 1} of ${stages.length}: ${stages[current]}`
+      : `${finished} of ${stages.length} stages finished`;
   return (
     <ol className="stages" aria-label={said}>
       {stages.map((name, index) => {
@@ -63,7 +64,14 @@ function Task({ description, notes }: { description: string; notes: string[] }) 
   );
 }
 
-function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
+interface BodyProps {
+  detail: Detail;
+  comments: ReactNode;
+  /** The setup form, which has the "Done when" list in it. */
+  setup: ReactNode;
+}
+
+function Body({ detail, comments, setup }: BodyProps) {
   return (
     <>
       <div className="reading">
@@ -83,40 +91,44 @@ function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
             </section>
           ))}
         <Task description={detail.description} notes={detail.notes} />
-        <section>
-          <h2>Done when</h2>
-          {detail.done_when.map((item, index) => (
-            <div key={index} className="criterion">
-              <p>
-                <Words text={item.text} />
-              </p>
-              {item.met !== null && (
-                <p className="verdict">
-                  <span className={item.met ? 'state-done' : 'verdict-unmet'}>
-                    <Icon name={item.met ? 'done' : 'close'} size={16} />
-                  </span>
-                  <span>
-                    <strong>{item.met ? 'Met' : 'Not met'}.</strong>{' '}
-                    <Words text={item.evidence ?? ''} />
-                  </span>
+        {setup || (
+          <section>
+            <h2>Done when</h2>
+            {detail.done_when.map((item, index) => (
+              <div key={index} className="criterion">
+                <p>
+                  <Words text={item.text} />
                 </p>
-              )}
-            </div>
-          ))}
-        </section>
+                {item.met !== null && (
+                  <p className="verdict">
+                    <span className={item.met ? 'state-done' : 'verdict-unmet'}>
+                      <Icon name={item.met ? 'done' : 'close'} size={16} />
+                    </span>
+                    <span>
+                      <strong>{item.met ? 'Met' : 'Not met'}.</strong>{' '}
+                      <Words text={item.evidence ?? ''} />
+                    </span>
+                  </p>
+                )}
+              </div>
+            ))}
+          </section>
+        )}
       </div>
       {comments}
-      <section>
-        <h2>Task settings</h2>
-        <dl className="task-settings">
-          {detail.settings.map((fact) => (
-            <Fragment key={fact.name}>
-              <dt>{fact.name}</dt>
-              <dd>{fact.value}</dd>
-            </Fragment>
-          ))}
-        </dl>
-      </section>
+      {detail.settings.length > 0 && (
+        <section>
+          <h2>Task settings</h2>
+          <dl className="task-settings">
+            {detail.settings.map((fact) => (
+              <Fragment key={fact.name}>
+                <dt>{fact.name}</dt>
+                <dd>{fact.value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </section>
+      )}
       {detail.timeline.length > 0 && (
         <section>
           <h2>Timeline</h2>
@@ -143,9 +155,12 @@ interface Props {
   onFix: () => void;
   wanted: ActionKind | null;
   onTaken: () => void;
+  /** Tasks being worked on now. */
+  running: number;
 }
 
-export function TaskPanel({ task, detail, onDone, onForm, onFix, wanted, onTaken }: Props) {
+export function TaskPanel(props: Props) {
+  const { task, detail, onDone, onForm, onFix, wanted, onTaken, running } = props;
   return (
     <main className="panel">
       <div className="panel-head">
@@ -182,6 +197,8 @@ export function TaskPanel({ task, detail, onDone, onForm, onFix, wanted, onTaken
             id={task.id}
             detail={detail}
             icon={task.icon}
+            // the form's own button is the one to press
+            quiet={detail.confirm_setup}
             onDone={onDone}
             onForm={onForm}
             onFix={onFix}
@@ -192,6 +209,18 @@ export function TaskPanel({ task, detail, onDone, onForm, onFix, wanted, onTaken
           <Body
             detail={detail}
             comments={detail.comments && <Comments id={task.id} onDone={onDone} />}
+            setup={
+              detail.confirm_setup && (
+                <TaskSetup
+                  key={detail.seen}
+                  id={task.id}
+                  project={task.project}
+                  seen={detail.seen}
+                  running={running}
+                  onDone={onDone}
+                />
+              )
+            }
           />
         </>
       )}

@@ -15,6 +15,50 @@ pub enum Size {
     Critical,
 }
 
+/// A model the person's plan offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Model {
+    Haiku,
+    Sonnet,
+    Opus,
+}
+
+impl Model {
+    pub fn name(self) -> &'static str {
+        match self {
+            Model::Haiku => "haiku",
+            Model::Sonnet => "sonnet",
+            Model::Opus => "opus",
+        }
+    }
+}
+
+/// Who does each phase of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Models {
+    pub planner: Model,
+    pub tester: Model,
+    pub implementer: Model,
+    /// The implementer in the last round it has.
+    pub last_round: Model,
+    pub reviewer: Model,
+}
+
+/// What setup found out about a task, beyond the settings it suggested.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SetupNotes {
+    /// For the person: why it suggests this.
+    pub reason: String,
+    /// For the agents, where there is no plan: where the change goes.
+    pub brief: String,
+    pub risky_areas: Vec<String>,
+}
+
+fn on() -> bool {
+    true
+}
+
 /// "When it's done".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -119,7 +163,19 @@ pub struct Task {
     /// "Done when" items. At least one.
     pub done_when: Vec<String>,
     pub size: Size,
+    /// The plan waits for the person's approval.
     pub plan_first: bool,
+    /// A planner runs at all.
+    #[serde(default = "on")]
+    pub plan_step: bool,
+    /// Without a planner: whether the tester writes failing tests first.
+    #[serde(default = "on")]
+    pub tests_first: bool,
+    /// None to go by the size.
+    #[serde(default)]
+    pub models: Option<Models>,
+    #[serde(default)]
+    pub setup: Option<SetupNotes>,
     pub max_rounds: u32,
     pub state: State,
     /// When it came into this state (Unix seconds). The store keeps it.
@@ -193,6 +249,23 @@ impl Task {
         }
     }
 
+    /// Why this task's plan is written and approved whatever was chosen, if it is.
+    pub fn plan_locked(&self) -> Option<&'static str> {
+        if self.issue.is_some() {
+            Some("Always on for a task from an issue")
+        } else if self.size == Size::Critical {
+            Some("Always on for critical tasks")
+        } else if self
+            .setup
+            .as_ref()
+            .is_some_and(|s| !s.risky_areas.is_empty())
+        {
+            Some("Always on where a risky area is touched")
+        } else {
+            None
+        }
+    }
+
     /// The task's folder name inside the sandbox.
     pub fn key(&self) -> String {
         format!("t-{}", self.id)
@@ -215,6 +288,10 @@ impl Task {
             done_when,
             size,
             plan_first: true,
+            plan_step: true,
+            tests_first: true,
+            models: None,
+            setup: None,
             max_rounds: 3,
             state: State::New,
             since: 0,

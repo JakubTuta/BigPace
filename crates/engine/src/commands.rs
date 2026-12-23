@@ -13,6 +13,12 @@ use crate::task::Task;
 /// Moves a task that nobody is working on, and records it in its history.
 fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
     let keeps = matches!(event, Event::Retried | Event::LimitReset | Event::Started);
+    // setup starts over: what the task was waiting for belongs to the last one
+    if event == Event::SetUp {
+        task.queue = None;
+        task.start_at = None;
+        task.after_reset = false;
+    }
     task.state = transition(&task.state, event, task.max_rounds)?;
     if !keeps && !task.state.keeps_session() {
         store.clear_session(task.id)?;
@@ -25,7 +31,7 @@ pub fn release(store: &Store, now: u64) -> Result<()> {
     for id in queue::due(store, now)? {
         store.update_task(id, |task| {
             // it may have been started or removed since it was read
-            if task.state == State::New {
+            if task.state == State::Ready {
                 task.start_at = None;
                 move_task(store, task, Event::Started)?;
             }
@@ -86,10 +92,25 @@ pub fn reorder(store: &Store, name: &str, order: &[u64]) -> Result<()> {
     Ok(())
 }
 
+/// Whether nothing has been written for a task: it hasn't been started.
+pub fn not_started(state: &State) -> bool {
+    matches!(state, State::New | State::SetupReady | State::Ready)
+}
+
+/// Sends a task to setup, for the first time or again.
+pub fn set_up(store: &Store, id: u64) -> Result<Task> {
+    store.update_task(id, |task| move_task(store, task, Event::SetUp))
+}
+
+/// Puts a confirmed task that hasn't started back in front of the person.
+pub fn change_setup(store: &Store, id: u64) -> Result<Task> {
+    store.update_task(id, |task| move_task(store, task, Event::ChangeSetup))
+}
+
 /// Forgets a task that was never started.
 pub fn remove(store: &Store, id: u64) -> Result<()> {
     ensure!(
-        store.task(id)?.state == State::New,
+        not_started(&store.task(id)?.state),
         "the task has started: stop it first"
     );
     store.delete_task(id)
@@ -107,7 +128,8 @@ pub fn delete(store: &Store, sandbox: &dyn Sandbox, id: u64) -> Result<()> {
     store.delete_task(id)
 }
 
-/// Queues a task: starts a new one, or tries a stuck, paused, stopped or waiting one again.
+/// Queues a task: sets up a new one, starts a confirmed one, or tries a stuck, paused, stopped
+/// or waiting one again.
 pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
     let waited = matches!(
         store.task(id)?.state,
@@ -119,8 +141,10 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
     );
     let task = store.update_task(id, |task| {
         match &task.state {
+            State::New => move_task(store, task, Event::SetUp)?,
+            State::SetupReady => bail!("check its setup first: bigpace task approve {id}"),
             // out of turn: it leaves its queue, so that it doesn't hold the others back
-            State::New => {
+            State::Ready => {
                 task.queue = None;
                 task.start_at = None;
                 move_task(store, task, Event::Started)?

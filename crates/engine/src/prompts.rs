@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 
-use crate::models::Role;
-use crate::task::{Plan, Project, Task};
+use crate::models::{self, Role};
+use crate::task::{Plan, Project, Size, Task};
 
 /// Diff text put into the reviewer's prompt. A longer diff is cut; the files can still be read.
 const DIFF_LIMIT: usize = 60_000;
@@ -16,6 +16,20 @@ pub fn instructions(role: Role, project_instructions: Option<&str>) -> String {
         ""
     };
     let role_text = match role {
+        Role::Setup => {
+            "You size one change to the code in this folder before anyone works on it, and \
+             suggest how to work on it. You can only read. Look only as far as you need to judge; \
+             don't plan the change in detail. size: small (a few lines or one file, no design \
+             decisions), normal, or critical (serious harm if it is wrong: access, payments, \
+             stored data, security, or very wide reach). plan: false only where what to do is \
+             obvious from the task. tests_first: true for new behaviour and fixes. models: the \
+             cheapest of haiku, sonnet and opus that will do each phase well, starting from the \
+             usual choice for the size. risky_areas: of the areas named after the task, those the \
+             change really touches. brief: a few sentences on where the change goes, for whoever \
+             implements it. reason: one or two sentences for the person on why you suggest this. \
+             done_when: only if the task has no \"Done when\" list, up to five short statements \
+             that can be checked."
+        }
         Role::Planner => {
             "You plan one change to the code in this folder. You can only read. Read what you \
              need, then answer with a short, concrete plan. Choose task_type honestly: new \
@@ -77,7 +91,9 @@ fn task_text(task: &Task) -> String {
             None => text.push_str(&format!("\n{}\n", task.description)),
         }
     }
-    text.push_str("\nDone when:\n");
+    if !task.done_when.is_empty() {
+        text.push_str("\nDone when:\n");
+    }
     for (number, item) in task.done_when.iter().enumerate() {
         text.push_str(&format!("{}. {item}\n", number + 1));
     }
@@ -137,14 +153,47 @@ pub fn resume(task: &Task) -> String {
     )
 }
 
-pub fn planner(task: &Task, project: &Project, risky_areas: &[String]) -> String {
-    let previous = task.plan.as_ref().map(plan_text).unwrap_or_default();
+fn areas_text(risky_areas: &[String]) -> String {
     let areas: String = risky_areas.iter().map(|a| format!("- {a}\n")).collect();
-    let areas = if areas.is_empty() {
+    if areas.is_empty() {
         areas
     } else {
         format!("\nRisky areas:\n{areas}")
+    }
+}
+
+pub fn setup(task: &Task, project: &Project, risky_areas: &[String]) -> String {
+    let usual: String = [Size::Small, Size::Normal, Size::Critical]
+        .into_iter()
+        .map(|size| {
+            let models = models::for_size(size);
+            format!(
+                "- {size:?}: planner {}, tester {}, implementer {}, last round {}, reviewer {}\n",
+                models.planner.name(),
+                models.tester.name(),
+                models.implementer.name(),
+                models.last_round.name(),
+                models.reviewer.name(),
+            )
+        })
+        .collect();
+    format!(
+        "{}{}{}\nUsual models:\n{usual}",
+        task_text(task),
+        areas_text(risky_areas),
+        checks_text(project),
+    )
+}
+
+pub fn planner(task: &Task, project: &Project, risky_areas: &[String]) -> String {
+    let previous = match (&task.plan, &task.setup) {
+        (Some(plan), _) => plan_text(plan),
+        (None, Some(setup)) if !setup.brief.is_empty() => {
+            format!("\nFrom a first look:\n{}\n", setup.brief)
+        }
+        _ => String::new(),
     };
+    let areas = areas_text(risky_areas);
     format!(
         "{}{areas}{}{previous}{}",
         task_text(task),
@@ -211,7 +260,29 @@ pub fn schema(role: Role) -> Value {
         json!({"type": "object", "properties": properties, "required": required,
                "additionalProperties": false})
     };
+    let model = json!({"type": "string", "enum": ["haiku", "sonnet", "opus"]});
     match role {
+        Role::Setup => object(
+            json!({
+                "size": {"type": "string", "enum": ["small", "normal", "critical"]},
+                "plan": {"type": "boolean"}, "tests_first": {"type": "boolean"},
+                "models": object(
+                    json!({"planner": model, "tester": model, "implementer": model,
+                           "last_round": model, "reviewer": model}),
+                    json!(["planner", "tester", "implementer", "last_round", "reviewer"]),
+                ),
+                "done_when": list, "risky_areas": list, "reason": text, "brief": text,
+            }),
+            json!([
+                "size",
+                "plan",
+                "tests_first",
+                "models",
+                "risky_areas",
+                "reason",
+                "brief"
+            ]),
+        ),
         Role::Planner => object(
             json!({
                 "summary": text,
@@ -263,7 +334,7 @@ pub fn schema(role: Role) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::{Checks, Size};
+    use crate::task::Checks;
 
     #[test]
     fn the_planner_is_told_the_risky_areas() {

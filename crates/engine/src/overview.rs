@@ -20,6 +20,8 @@ const WORKER_SILENT: u64 = 30;
 #[serde(rename_all = "snake_case")]
 pub enum Group {
     Needs,
+    /// Added, and waiting for the person to run its setup.
+    New,
     Running,
     Waiting,
     Queued,
@@ -138,11 +140,11 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             if held.paused {
                 paused.extend(task.queue.clone());
             }
-        } else if task.state == State::New {
+        } else if task.state == State::Ready {
             order.0 = 3;
         }
         let row = Row {
-            queue: task.queue.filter(|_| task.state == State::New),
+            queue: task.queue.filter(|_| task.state == State::Ready),
             id: task.id,
             title: task.title,
             project: task.project,
@@ -152,7 +154,7 @@ pub fn overview(store: &Store, now: u64) -> Result<Overview> {
             label,
             time: match group {
                 // a queued task has nothing to time yet
-                Group::Queued => String::new(),
+                Group::New | Group::Queued => String::new(),
                 Group::Done => day(now.saturating_sub(since)),
                 _ => duration(now.saturating_sub(since)),
             },
@@ -230,7 +232,7 @@ pub(crate) fn working_on(store: &Store, task: &Task, now: u64) -> Result<bool> {
 fn label(task: &Task, store: &Store) -> Result<String> {
     let rounds = task.max_rounds;
     Ok(match &task.state {
-        State::New => "Not started".into(),
+        State::Ready => "Ready to start".into(),
         State::PrOpen => "Ready to merge".into(),
         State::Checking { .. } => "PR open: CI running".into(),
         State::Waiting { until, .. } => {
@@ -270,7 +272,10 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
     }
     let running = |text: &str| (Running, Icon::Running, text.to_string());
     Ok(match &task.state {
-        State::New => (Queued, Icon::Queued, "Not started".into()),
+        State::New => (Group::New, Icon::Queued, "Not set up".into()),
+        State::Ready => (Queued, Icon::Queued, "Ready to start".into()),
+        State::SettingUp => running("Setting up"),
+        State::SetupReady => (Needs, Icon::Needs, "Setup ready".into()),
         State::Preparing => running("Preparing"),
         State::Planning => running("Planning"),
         State::WritingTests => running("Writing tests"),

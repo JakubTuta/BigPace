@@ -790,7 +790,7 @@ function ProjectPanel(props: PanelProps) {
         </div>
         <div className="overrides">
           <div className="field">
-            <label htmlFor="project-plan">Plan first</label>
+            <label htmlFor="project-plan">Approve the plan</label>
             <select
               id="project-plan"
               value={String(project.overrides.plan_first)}

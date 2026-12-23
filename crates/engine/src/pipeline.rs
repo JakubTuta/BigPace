@@ -13,7 +13,7 @@ use crate::checks;
 use crate::envfile;
 use crate::git::{Change, Repo};
 use crate::github::{Forge, plain};
-use crate::models::Role;
+use crate::models::{self, Role};
 use crate::prompts;
 use crate::protect;
 use crate::publish;
@@ -21,7 +21,7 @@ use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::stats::Run;
 use crate::store::Store;
-use crate::task::{Gate, Plan, Project, Review, Size, Task};
+use crate::task::{Finish, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType};
 use crate::tools;
 use crate::worker::now;
 
@@ -63,6 +63,24 @@ struct Dispute {
     file: String,
     reason: String,
 }
+
+/// What the setup agent suggests.
+#[derive(Deserialize)]
+struct SetupAnswer {
+    size: Size,
+    plan: bool,
+    tests_first: bool,
+    models: Models,
+    #[serde(default)]
+    done_when: Vec<String>,
+    #[serde(default)]
+    risky_areas: Vec<String>,
+    reason: String,
+    brief: String,
+}
+
+/// The most "Done when" items a suggestion adds.
+const MOST_SUGGESTED: usize = 5;
 
 /// An agent's answer, or the event that ends the step because there is none.
 enum Answer<T> {
@@ -130,6 +148,7 @@ impl Engine<'_> {
         }
         let project = &effective(project, task);
         match task.state {
+            State::SettingUp => self.set_up(task, project),
             State::Preparing => self.prepare(task, project),
             State::Planning => self.plan(task, project),
             State::WritingTests => self.write_tests(task, project),
@@ -187,7 +206,7 @@ impl Engine<'_> {
             .context("the task has no base")?;
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = self.repo(task).show(base, "CLAUDE.md");
-        let model = role.model(task.size, last_round);
+        let model = models::of_task(task, role, last_round);
         let number = self.store.history(task.id)?.len();
         let step = format!("{:?}", task.state);
         let resume = self.store.session(task.id, &step)?;
@@ -256,6 +275,44 @@ impl Engine<'_> {
         })
     }
 
+    /// Has an agent read the project and suggest how to work on the task. It changes settings
+    /// only: the person confirms them before anything else happens.
+    fn set_up(&self, task: &mut Task, project: &Project) -> Result<Event> {
+        let key = task.key();
+        let start = format!("refs/heads/{}", project.base);
+        self.sandbox
+            .create(&key, &project.repo, &start, &task.branch)?;
+        // the folder is new: there is no conversation to go on with
+        self.store.clear_session(task.id)?;
+        task.base_commit = Some(self.repo(task).head()?);
+        let prompt = prompts::setup(task, project, &self.risky_areas(project)?);
+        let answer = self.ask(task, Role::Setup, prompt, false);
+        task.base_commit = None;
+        // the folder was only there to be read
+        let removed = self.sandbox.remove(&key);
+        let answer: SetupAnswer = match answer? {
+            Answer::Got(answer) => answer,
+            Answer::Stop(event) => return Ok(event),
+        };
+        if let Err(error) = removed {
+            self.note(task, &format!("could not delete its folder: {error:#}"))?;
+        }
+        suggest(task, answer);
+        Ok(Event::SetUpDone)
+    }
+
+    /// The areas where a change is looked at more closely: the app's, and the project's paths.
+    fn risky_areas(&self, project: &Project) -> Result<Vec<String>> {
+        let mut areas = self.store.settings()?.risky_areas;
+        areas.extend(
+            project
+                .risky_paths
+                .iter()
+                .map(|path| format!("Changes under `{path}`")),
+        );
+        Ok(areas)
+    }
+
     fn prepare(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let key = task.key();
         // A pull request starts from what GitHub has, not from how old the local branch is.
@@ -321,24 +378,38 @@ impl Engine<'_> {
         // Whatever setup and the checks leave behind on untouched code is not part of the task.
         self.exclude_leftovers(task, &repo, |_| false)?;
         self.sandbox.git(&key, &["checkout", "-q", "--", "."])?;
-        Ok(if outcome.passed {
-            Event::Prepared
-        } else {
-            Event::Stuck(Need::BaselineFailing {
+        if !outcome.passed {
+            return Ok(Event::Stuck(Need::BaselineFailing {
                 output: outcome.report,
-            })
-        })
+            }));
+        }
+        if task.plan_step {
+            return Ok(Event::Prepared);
+        }
+        // What setup saw stands where the plan would, for the agents and the screens.
+        let brief = task.setup.as_ref().map(|setup| setup.brief.clone());
+        let mut plan = Plan {
+            summary: brief.unwrap_or_default(),
+            task_type: match task.tests_first {
+                true => TaskType::Feature,
+                false => TaskType::Refactor,
+            },
+            steps: Vec::new(),
+            interfaces: Vec::new(),
+            risky_areas: Vec::new(),
+            questions: Vec::new(),
+            test_approach: String::new(),
+            add_tests: false,
+            no_tests: false,
+        };
+        allow_for_gate(&mut plan, project);
+        let write_tests = plan.writes_tests();
+        task.plan = Some(plan);
+        Ok(Event::PreparedUnplanned { write_tests })
     }
 
     fn plan(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        let mut areas = self.store.settings()?.risky_areas;
-        areas.extend(
-            project
-                .risky_paths
-                .iter()
-                .map(|path| format!("Changes under `{path}`")),
-        );
-        let prompt = prompts::planner(task, project, &areas);
+        let prompt = prompts::planner(task, project, &self.risky_areas(project)?);
         let mut plan: Plan = match self.ask(task, Role::Planner, prompt, false)? {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
@@ -349,9 +420,7 @@ impl Engine<'_> {
             || task.size == Size::Critical
             || !plan.risky_areas.is_empty()
             || !plan.questions.is_empty();
-        // what the project has decides over what the planner says about tests
-        plan.no_tests = project.gate == Gate::Open;
-        plan.add_tests |= project.gate == Gate::SetUp;
+        allow_for_gate(&mut plan, project);
         let write_tests = plan.writes_tests();
         task.plan = Some(plan);
         task.feedback = None;
@@ -663,6 +732,40 @@ impl Engine<'_> {
         } else {
             Event::ReviewFailed
         })
+    }
+}
+
+/// What the project has decides over what anyone says about tests.
+fn allow_for_gate(plan: &mut Plan, project: &Project) {
+    plan.no_tests = project.gate == Gate::Open;
+    plan.add_tests |= project.gate == Gate::SetUp;
+}
+
+/// Puts a suggestion on the task, within what the rules allow. "When it's done" and the number
+/// of rounds stay the person's: a task's text may be anyone's.
+fn suggest(task: &mut Task, answer: SetupAnswer) {
+    task.size = answer.size;
+    task.models = Some(answer.models);
+    task.tests_first = answer.tests_first;
+    if task.done_when.is_empty() {
+        task.done_when = answer
+            .done_when
+            .iter()
+            .map(|item| item.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|item| !item.is_empty())
+            .take(MOST_SUGGESTED)
+            .collect();
+    }
+    task.setup = Some(SetupNotes {
+        reason: answer.reason.trim().into(),
+        brief: answer.brief.trim().into(),
+        risky_areas: answer.risky_areas,
+    });
+    let locked = task.plan_locked().is_some();
+    task.plan_step = answer.plan || locked;
+    task.plan_first |= locked;
+    if task.size == Size::Critical && task.finish == Finish::AutoMerge {
+        task.finish = Finish::PullRequest;
     }
 }
 

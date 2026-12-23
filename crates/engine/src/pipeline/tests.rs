@@ -18,6 +18,7 @@ use crate::agent::{AgentReport, AgentRequest};
 use crate::commands;
 use crate::comments;
 use crate::github::{Ci, Comment, Forge, NewPr, PrState, PrStatus};
+use crate::newtask;
 use crate::publish;
 use crate::sandbox::CommandResult;
 use crate::store::Request;
@@ -363,6 +364,8 @@ impl Fixture {
                     Size::Normal,
                 );
                 task.plan_first = plan_first;
+                // as if set up and confirmed already
+                task.state = State::Ready;
                 task
             })
             .unwrap();
@@ -1348,4 +1351,69 @@ fn the_scout_suggests_commands_from_a_copy_of_the_base_branch() {
     assert_eq!(others, ["build"], "a command of two lines is left out");
     assert_eq!(fixture.sandbox.removed(), ["scout"]);
     assert_eq!(fixture.store.runs(0).unwrap()[0].role, "scout");
+}
+
+fn setup_turn(size: &str, plan: bool, risky: &[&str]) -> Turn {
+    Turn {
+        role: Role::Setup,
+        files: vec![],
+        end: AgentEnd::Ok(json!({"size": size, "plan": plan, "tests_first": false,
+            "models": {"planner": "sonnet", "tester": "sonnet", "implementer": "haiku",
+                       "last_round": "sonnet", "reviewer": "haiku"},
+            "done_when": ["  it says\n hello ", ""], "risky_areas": risky,
+            "reason": "One small file.", "brief": "Add feature.txt at the top."})),
+    }
+}
+
+/// A task as it is when it has just been added.
+fn not_set_up(fixture: Fixture) -> Fixture {
+    fixture.change(|task| {
+        task.state = State::New;
+        task.done_when.clear();
+    });
+    fixture
+}
+
+#[test]
+fn setup_suggests_and_waits_then_a_task_without_a_plan_goes_straight_to_the_change() {
+    let turns = vec![setup_turn("small", false, &[])];
+    let fixture = not_set_up(Fixture::new(false, turns));
+
+    let task = fixture.run();
+    assert_eq!(task.state, State::SetupReady);
+    assert_eq!((task.size, task.plan_step), (Size::Small, false));
+    assert_eq!(task.done_when, ["it says hello"]);
+    assert_eq!(task.setup.unwrap().reason, "One small file.");
+    assert_eq!(task.base_commit, None);
+    assert_eq!(fixture.sandbox.removed(), ["t-1"]);
+
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    let chosen = newtask::as_suggested(&fixture.store, fixture.task).unwrap();
+    newtask::confirm(&fixture.store, fixture.task, chosen).unwrap();
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    // the implementer is told what setup saw, and runs on the model it was given
+    assert!(fixture.agent.prompts.borrow()[1].contains("Add feature.txt at the top."));
+    let history = fixture.store.history(fixture.task).unwrap();
+    let said = |line: &str| history.iter().any(|entry| entry.text == line);
+    assert!(said("implementer started (haiku)"));
+    assert!(said("Round 1: checks passed"));
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.text.starts_with("planner"))
+    );
+}
+
+#[test]
+fn setup_cannot_drop_the_plan_where_it_is_locked_or_choose_how_a_task_ends() {
+    let turns = vec![setup_turn("critical", false, &["Payments"])];
+    let fixture = not_set_up(Fixture::new(false, turns));
+    fixture.change(|task| task.finish = Finish::AutoMerge);
+
+    let task = fixture.run();
+    assert!(task.plan_step && task.plan_first);
+    assert_eq!(task.finish, Finish::PullRequest);
+    assert_eq!(task.max_rounds, 3);
 }

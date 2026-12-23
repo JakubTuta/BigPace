@@ -161,7 +161,7 @@ impl Worker<'_> {
                     .iter()
                     .filter_map(|task| match task.state {
                         State::Waiting { until, .. } => Some((until, "the usage limit")),
-                        State::New if task.queue.is_none() => {
+                        State::Ready if task.queue.is_none() => {
                             task.start_at.map(|at| (at, "a scheduled task"))
                         }
                         _ => None,

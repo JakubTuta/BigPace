@@ -115,8 +115,8 @@ function TaskDefaults({ values, change }: Change) {
         <p className="panel-note">Projects and single tasks can override these.</p>
       </div>
       <Switch
-        name="Plan first"
-        hint="You approve the plan before any code is written"
+        name="Approve the plan"
+        hint="Nothing is written until you do"
         on={values.plan_first}
         onChange={(plan_first) => change({ plan_first })}
       />
@@ -173,7 +173,7 @@ function Models({ models }: { models: SettingsPage['models'] }) {
     <>
       <div className="panel-head">
         <h1>Models</h1>
-        <p className="panel-note">The task size decides which model does what.</p>
+        <p className="panel-note">Setup suggests a model for each phase from this. You can change it per task.</p>
       </div>
       <table>
         <thead>
@@ -211,7 +211,7 @@ function RiskyAreas({ values, change }: Change) {
     <>
       <div className="panel-head">
         <h1>Risky areas</h1>
-        <p className="panel-note">Tasks that touch one of these always plan first.</p>
+        <p className="panel-note">A task that touches one of these always waits for you to approve its plan.</p>
       </div>
       <ul className="areas">
         {values.risky_areas.map((name) => (

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::task::Size;
+use crate::task::{Model, Models, Size, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -12,6 +12,8 @@ pub enum Role {
     Tester,
     Implementer,
     Reviewer,
+    /// Sizes a task before anything is done about it, and suggests how to work on it.
+    Setup,
     /// Reads a project to find its check commands. No step of a task.
     Scout,
 }
@@ -23,6 +25,7 @@ impl Role {
             Role::Tester => "tester",
             Role::Implementer => "implementer",
             Role::Reviewer => "reviewer",
+            Role::Setup => "setup",
             Role::Scout => "scout",
         }
     }
@@ -43,6 +46,7 @@ impl Role {
     pub fn time_limit(self) -> Duration {
         let minutes = match self {
             Role::Scout => 5,
+            Role::Setup => 10,
             _ if self.writes() => 30,
             _ => 15,
         };
@@ -50,8 +54,11 @@ impl Role {
     }
 
     pub fn model(self, size: Size, last_round: bool) -> &'static str {
-        if self == Role::Scout {
-            return "haiku";
+        match self {
+            Role::Scout => return "haiku",
+            // not by size: it is what decides the size
+            Role::Setup => return "sonnet",
+            _ => {}
         }
         let opus = match (self, size) {
             (Role::Tester, _) | (_, Size::Small) => false,
@@ -59,6 +66,38 @@ impl Role {
             _ => true,
         };
         if opus { "opus" } else { "sonnet" }
+    }
+}
+
+/// The usual choice for a size.
+pub fn for_size(size: Size) -> Models {
+    let usual = |role: Role, last_round| match role.model(size, last_round) {
+        "opus" => Model::Opus,
+        "haiku" => Model::Haiku,
+        _ => Model::Sonnet,
+    };
+    Models {
+        planner: usual(Role::Planner, false),
+        tester: usual(Role::Tester, false),
+        implementer: usual(Role::Implementer, false),
+        last_round: usual(Role::Implementer, true),
+        reviewer: usual(Role::Reviewer, false),
+    }
+}
+
+/// The model this task's `role` runs on: what was chosen for it, or else by its size.
+pub fn of_task(task: &Task, role: Role, last_round: bool) -> &'static str {
+    let chosen = task.models.and_then(|models| match role {
+        Role::Planner => Some(models.planner),
+        Role::Tester => Some(models.tester),
+        Role::Implementer if last_round => Some(models.last_round),
+        Role::Implementer => Some(models.implementer),
+        Role::Reviewer => Some(models.reviewer),
+        Role::Setup | Role::Scout => None,
+    });
+    match chosen {
+        Some(model) => model.name(),
+        None => role.model(task.size, last_round),
     }
 }
 
@@ -73,6 +112,7 @@ pub struct ModelRow {
 
 pub fn table() -> Vec<ModelRow> {
     [
+        ("Setup", Role::Setup, false),
         ("Planner", Role::Planner, false),
         ("Tester", Role::Tester, false),
         ("Implementer", Role::Implementer, false),

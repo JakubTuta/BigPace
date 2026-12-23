@@ -154,7 +154,7 @@ pub fn quit_question(store: &Store) -> Result<Option<String>> {
             task.state.is_running()
                 || matches!(task.state, State::Waiting { .. } | State::Checking { .. })
                 // queued and scheduled ones start only while the app is open
-                || (task.state == State::New
+                || (task.state == State::Ready
                     && (task.queue.is_some() || task.start_at.is_some()))
         })
         .count();

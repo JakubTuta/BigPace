@@ -7,7 +7,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", rename_all = "snake_case")]
 pub enum State {
+    /// Added, and not set up.
     New,
+    /// An agent is sizing it and suggesting how to work on it.
+    SettingUp,
+    /// The suggestion waits for the person to confirm or change it.
+    SetupReady,
+    /// Confirmed, and not started: queued, scheduled, or waiting to be told.
+    Ready,
     Preparing,
     Planning,
     PlanReady,
@@ -98,8 +105,16 @@ pub enum Need {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    SetUp,
+    SetUpDone,
+    Confirmed,
+    ChangeSetup,
     Started,
     Prepared,
+    /// Prepared, for a task that has no plan step.
+    PreparedUnplanned {
+        write_tests: bool,
+    },
     Planned {
         needs_approval: bool,
         write_tests: bool,
@@ -134,6 +149,8 @@ impl State {
         !matches!(
             self,
             State::New
+                | State::SetupReady
+                | State::Ready
                 | State::PlanReady
                 | State::Done
                 | State::Checking { .. }
@@ -166,7 +183,10 @@ impl State {
 
     pub fn label(&self, max_rounds: u32) -> String {
         match self {
-            State::New => "New".into(),
+            State::New => "Not set up".into(),
+            State::SettingUp => "Setting up".into(),
+            State::SetupReady => "Setup ready for you".into(),
+            State::Ready => "Ready".into(),
             State::Preparing => "Preparing".into(),
             State::Planning => "Planning".into(),
             State::PlanReady => "Plan ready for you".into(),
@@ -260,7 +280,12 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
     };
 
     Ok(match (state, event) {
-        (New, Event::Started) => Preparing,
+        (New | SetupReady, Event::SetUp) => SettingUp,
+        (SettingUp, Event::SetUpDone) => SetupReady,
+        (SetupReady, Event::Confirmed) => Ready,
+        (Ready, Event::ChangeSetup) => SetupReady,
+        (Ready, Event::Started) => Preparing,
+        (Preparing, Event::PreparedUnplanned { write_tests }) => after_plan(write_tests),
         (Preparing, Event::Prepared) => Planning,
         (
             Planning,
@@ -366,6 +391,9 @@ mod tests {
     fn the_happy_path_ends_done() {
         let mut state = State::New;
         for event in [
+            Event::SetUp,
+            Event::SetUpDone,
+            Event::Confirmed,
             Event::Started,
             Event::Prepared,
             Event::Planned {
@@ -489,6 +517,26 @@ mod tests {
         let stopped = step(open.clone(), Event::Stop);
         assert_eq!(step(stopped, Event::Retried), open);
         assert!(transition(&State::Merged, Event::Stop, 3).is_err());
+    }
+
+    #[test]
+    fn nothing_starts_before_it_is_set_up_and_confirmed() {
+        assert!(transition(&State::New, Event::Started, 3).is_err());
+        assert!(transition(&State::SetupReady, Event::Started, 3).is_err());
+        let again = step(State::Ready, Event::ChangeSetup);
+        assert_eq!(step(again, Event::SetUp), State::SettingUp);
+        assert!(!State::SetupReady.is_running() && !State::Ready.is_running());
+    }
+
+    #[test]
+    fn a_task_without_a_plan_step_goes_straight_on() {
+        for (write_tests, next) in [
+            (true, State::WritingTests),
+            (false, State::Implementing { round: 1 }),
+        ] {
+            let event = Event::PreparedUnplanned { write_tests };
+            assert_eq!(step(State::Preparing, event), next);
+        }
     }
 
     #[test]
