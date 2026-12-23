@@ -188,13 +188,13 @@ Agents **and** the app's check runs happen only inside a dedicated WSL2 distribu
 | Option | Rule |
 |---|---|
 | **Open PR, I merge** (default) | Always available |
-| Merge when checks pass | `gh pr merge --auto`. Only if the repo allows it and has required checks. Never for Critical or risky tasks. Waits for any required human approval |
+| Merge when checks pass | `gh pr merge --auto` where the repo allows it and has required checks; otherwise the app merges once CI passes. Never for Critical or risky tasks ([0036](decisions/0036-the-app-merges-where-github-will-not.md)) |
 | Merge into `dev/<me>` | PR targets that branch; the app merges once checks pass |
 | Keep branch, no PR | Always available |
 
 - The app pushes from Windows with my `git` and `gh` logins. It never forces a push.
 - Auto-merge is also withheld when the change edits how checks run.
-- The app merges into `dev/<me>` only the commit it pushed, and only if the PR still targets that branch.
+- When the app merges, into the base or into `dev/<me>`, it merges only the commit it pushed after review, only if the PR still targets that branch, and never over a reviewer's request for changes. It has to be running.
 - Text that agents or issues wrote can't mention anyone or close an issue: such references are shown as code.
 - A PR task starts from GitHub's copy of the base branch, not the local one.
 
@@ -266,5 +266,6 @@ Built in order: a sandbox, one task from the command line, waiting and resume, G
 - [ ] Minimum Claude Code version with these flags (tested only on 2.1.355)
 - [ ] Tauri notification clicks and buttons on Windows
 - [ ] A successful GitHub auto-merge with required checks (only the refusal has run for real)
+- [ ] The app merging into `main` by itself, on a real repository
 - [ ] A real agent resolving a merge conflict, and a real review draft (tested with stand-ins only)
 - [ ] Review requests, review decisions and others' pushes against real GitHub (the parsing is tested on made-up answers)

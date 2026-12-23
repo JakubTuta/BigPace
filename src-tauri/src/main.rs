@@ -106,11 +106,6 @@ fn new_task_options() -> Result<Options, String> {
 }
 
 /// Why GitHub won't merge by itself in a project, if it won't.
-#[tauri::command(async)]
-fn auto_merge_refusal(project: String) -> Result<Option<String>, String> {
-    said(open_store().and_then(|store| newtask::auto_merge_refusal(&store, &Gh, &project)))
-}
-
 #[derive(Serialize)]
 struct Created {
     id: u64,
@@ -315,7 +310,6 @@ fn main() {
             detail,
             act,
             new_task_options,
-            auto_merge_refusal,
             create_task,
             continue_queue,
             task_form,

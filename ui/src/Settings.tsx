@@ -18,7 +18,7 @@ import {
 import { ErrorLine } from './ErrorLine';
 import { ApiKey } from './ApiKey';
 import { effortNames } from './effort';
-import { finishes } from './finish';
+import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
 import { Switch } from './Switch';
 
@@ -197,6 +197,12 @@ function TaskDefaults({ values, change }: Change) {
           <span className="switch-name">When a task is done</span>
           <br />
           <span className="hint">Projects can override this</span>
+          {values.finish === 'auto_merge' && (
+            <>
+              <br />
+              <span className="hint">{autoMergeHint}</span>
+            </>
+          )}
         </span>
         <select
           value={values.finish}

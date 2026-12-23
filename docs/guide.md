@@ -33,7 +33,7 @@ A task can be edited until it starts, paused, stopped, duplicated, and deleted o
 | Choice | What happens |
 |---|---|
 | Open a pull request (the usual one on GitHub) | You merge |
-| Merge when checks pass | GitHub merges once required checks pass. Needs auto-merge allowed and required checks on the branch. Never for critical or risky tasks |
+| Merge when checks pass | Merged into the base branch once CI passes. GitHub does it where auto-merge is allowed and the branch has required checks; otherwise Big Pace does, while it is running. Never for critical or risky tasks |
 | Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. You bring that branch to `main` when you like |
 | Keep the branch, no PR | The branch is in your repository |
 

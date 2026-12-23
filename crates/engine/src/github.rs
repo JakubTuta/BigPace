@@ -109,8 +109,17 @@ pub trait Forge {
     fn comments(&self, repo: &str, number: u64) -> Result<Vec<Comment>>;
     /// Why GitHub can't be left to merge into `base`, or nothing if it can.
     fn auto_merge_refusal(&self, repo: &str, base: &str) -> Result<Option<String>>;
-    /// Merges now, or with `auto` once GitHub's rules are met.
-    fn merge(&self, repo: &str, number: u64, auto: bool, subject: &str, body: &str) -> Result<()>;
+    /// Merges now, or with `auto` once GitHub's rules are met. GitHub refuses if `head` is
+    /// no longer what the pull request is at.
+    fn merge(
+        &self,
+        repo: &str,
+        number: u64,
+        head: &str,
+        auto: bool,
+        subject: &str,
+        body: &str,
+    ) -> Result<()>;
     fn cancel_auto_merge(&self, repo: &str, number: u64) -> Result<()>;
     /// What a pull request says about itself.
     fn pull_text(&self, repo: &str, number: u64) -> Result<PullText>;
@@ -511,7 +520,15 @@ impl Forge for Gh {
         Ok((!ruled && !protected).then(|| format!("{base} has no required checks")))
     }
 
-    fn merge(&self, repo: &str, number: u64, auto: bool, subject: &str, body: &str) -> Result<()> {
+    fn merge(
+        &self,
+        repo: &str,
+        number: u64,
+        head: &str,
+        auto: bool,
+        subject: &str,
+        body: &str,
+    ) -> Result<()> {
         let settings = gh_json(&["api", &format!("repos/{repo}")])?;
         let method = if settings["allow_squash_merge"] != false {
             "--squash"
@@ -522,6 +539,7 @@ impl Forge for Gh {
         };
         let number = number.to_string();
         let mut args = vec!["pr", "merge", &number, "-R", repo, method];
+        args.extend(["--match-head-commit", head]);
         if auto {
             args.push("--auto");
         }

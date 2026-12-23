@@ -120,6 +120,9 @@ pub struct PullRequest {
     /// GitHub has been told to merge it once it may.
     #[serde(default)]
     pub auto_merge: bool,
+    /// The commit the app pushed after its review: the only one it merges by itself.
+    #[serde(default)]
+    pub reviewed: String,
     /// The commit CI last failed on.
     #[serde(default)]
     pub failed_head: Option<String>,

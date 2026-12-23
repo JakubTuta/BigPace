@@ -5,7 +5,6 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::commands;
-use crate::github::Forge;
 use crate::inbox;
 use crate::models;
 use crate::queue::{self, Advance, LONGEST_NAME, Queue};
@@ -77,20 +76,6 @@ pub fn options(store: &Store) -> Result<Options> {
     Ok(Options {
         projects: store.projects()?.into_iter().map(|p| p.name).collect(),
     })
-}
-
-/// Why GitHub won't merge by itself in this project, if it won't. This asks GitHub.
-pub fn auto_merge_refusal(
-    store: &Store,
-    forge: &dyn Forge,
-    project: &str,
-) -> Result<Option<String>> {
-    let project = store.project(project)?;
-    let github = project
-        .github
-        .as_deref()
-        .context("the project isn't on GitHub")?;
-    forge.auto_merge_refusal(github, &project.base)
 }
 
 /// When a new task starts.

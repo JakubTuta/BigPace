@@ -6,7 +6,6 @@ import {
   changeChecks,
   changeEnvFile,
   changeOverrides,
-  readAutoMergeRefusal,
   readProjects,
   removeProject,
   scoutProject,
@@ -28,7 +27,7 @@ import {
   type Scout,
 } from './CommandFields';
 import { ErrorLine } from './ErrorLine';
-import { finishes } from './finish';
+import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
 import { moveFocus } from './TaskList';
 
@@ -261,22 +260,8 @@ function ProjectPanel(props: PanelProps) {
   const { project, draft, runs, trying, onDraft, onRun, onConfirm, onUndo, onOverrides } =
     props;
   const [error, setError] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
   const changed = tidy(draft) !== tidy(project.checks);
   const gated = project.gate === 'tests';
-
-  // GitHub is asked whether it would merge by itself
-  useEffect(() => {
-    if (!project.github) return;
-    let stale = false;
-    readAutoMergeRefusal(project.name).then(
-      (why) => !stale && setRefusal(why),
-      () => !stale && setRefusal('GitHub could not be asked'),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [project.name, project.github]);
 
   const attempt = (action: Promise<void>) => {
     setError(null);
@@ -423,15 +408,19 @@ function ProjectPanel(props: PanelProps) {
               }
             >
               <option value="">App default ({finishes.find((f) => f.value === project.app.finish)?.short})</option>
-              {project.finishes.map((finish) => {
-                const why = finish.unavailable ?? (finish.value === 'auto_merge' ? refusal : null);
-                return (
-                  <option key={finish.value} value={finish.value} disabled={why !== null}>
-                    {why ? `${finish.label} (${why})` : finish.label}
-                  </option>
-                );
-              })}
+              {project.finishes.map((finish) => (
+                <option
+                  key={finish.value}
+                  value={finish.value}
+                  disabled={finish.unavailable !== null}
+                >
+                  {finish.unavailable ? `${finish.label} (${finish.unavailable})` : finish.label}
+                </option>
+              ))}
             </select>
+            {(project.overrides.finish ?? project.app.finish) === 'auto_merge' && (
+              <p className="hint">{autoMergeHint}</p>
+            )}
           </div>
           <RiskyPaths
             paths={project.overrides.risky_paths}

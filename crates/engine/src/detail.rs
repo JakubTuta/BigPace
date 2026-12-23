@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::commands;
 use crate::newtask;
 use crate::overview;
+use crate::publish;
 use crate::queue;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
@@ -634,6 +635,9 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
             if task.pr.as_ref().is_some_and(|pr| pr.auto_merge) =>
         {
             "GitHub merges it once the repository's rules are met."
+        }
+        State::Checking { .. } if publish::merges_itself(task) => {
+            "CI is running. The app merges the pull request when it passes, while it is open."
         }
         State::Checking { .. } => "CI is running on the pull request.",
         State::PrOpen if alert_of(task).is_some() => match alert_of(task) {

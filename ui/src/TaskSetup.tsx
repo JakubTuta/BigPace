@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 
 import {
   confirmSetup,
-  readAutoMergeRefusal,
   readSetupForm,
   type Advance,
   type Effort,
@@ -16,6 +15,7 @@ import {
 } from './api';
 import { Criteria } from './Criteria';
 import { effortNames } from './effort';
+import { autoMergeHint } from './finish';
 import { Switch } from './Switch';
 
 const sizes: { value: Size; label: string }[] = [
@@ -61,7 +61,6 @@ const NEW_QUEUE = '';
 
 interface Props {
   id: number;
-  project: string;
   /** The state of the task the form was opened on. */
   seen: string;
   /** Tasks being worked on now. */
@@ -106,32 +105,17 @@ function initial(form: SetupForm): Values {
   };
 }
 
-function Fields({ id, project, seen, running, onDone, form }: Props & { form: SetupForm }) {
+function Fields({ id, seen, running, onDone, form }: Props & { form: SetupForm }) {
   const [values, setValues] = useState(() => initial(form));
-  const [refusal, setRefusal] = useState<{ why: string | null } | null>(null);
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const change = (part: Partial<Values>) => setValues((now) => ({ ...now, ...part }));
 
   const critical = values.size === 'critical';
-  const onGitHub = form.finishes.some((f) => f.value === 'auto_merge' && !f.unavailable);
-  useEffect(() => {
-    if (!onGitHub) return;
-    let stale = false;
-    readAutoMergeRefusal(project).then(
-      (why) => !stale && setRefusal({ why }),
-      () => !stale && setRefusal({ why: 'GitHub could not be asked' }),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [onGitHub, project]);
-
   const finishes = form.finishes.map((finish) => {
     if (finish.value !== 'auto_merge' || finish.unavailable) return finish;
-    const why = critical ? 'not for critical tasks' : refusal ? refusal.why : 'asking GitHub';
-    return { ...finish, unavailable: why };
+    return { ...finish, unavailable: critical ? 'not for critical tasks' : null };
   });
   // a choice that no longer fits gives way to the first that does
   const finish =
@@ -369,6 +353,7 @@ function Fields({ id, project, seen, running, onDone, form }: Props & { form: Se
               </option>
             ))}
           </select>
+          {finish?.value === 'auto_merge' && <p className="hint">{autoMergeHint}</p>}
         </div>
       </div>
       <div className="field">

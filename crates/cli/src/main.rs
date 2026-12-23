@@ -107,7 +107,7 @@ enum ProjectCommand {
 enum FinishArg {
     /// Open a pull request that you merge
     Pr,
-    /// GitHub merges once the required checks pass
+    /// Merged once the checks pass, by GitHub or else by the app
     AutoMerge,
     /// Merge into your integration branch once CI passes
     DevBranch,
@@ -538,7 +538,7 @@ fn print_project(project: &Project, app: &Settings) {
     }
     let finish = match settings::defaults(project, app).finish {
         Finish::PullRequest => "open a pull request, you merge".to_string(),
-        Finish::AutoMerge => "merge when the required checks pass".to_string(),
+        Finish::AutoMerge => "merge when checks pass".to_string(),
         Finish::DevBranch => format!(
             "merge into {} once CI passes",
             project.dev_branch.as_deref().unwrap_or_default()

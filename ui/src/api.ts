@@ -262,10 +262,6 @@ export function readTaskOptions(): Promise<TaskOptions> {
   return invoke<TaskOptions>('new_task_options');
 }
 
-export function readAutoMergeRefusal(project: string): Promise<string | null> {
-  return invoke<string | null>('auto_merge_refusal', { project });
-}
-
 export function createTask(task: NewTask): Promise<{ id: number; title: string }> {
   return invoke('create_task', { new: task });
 }

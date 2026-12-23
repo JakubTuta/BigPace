@@ -154,6 +154,8 @@ struct FakeForge {
     refusal: RefCell<Option<String>>,
     /// Merges asked for, with whether they were left to GitHub.
     merges: RefCell<Vec<bool>>,
+    /// The commit each of those was asked for.
+    matched: RefCell<Vec<String>>,
     cancelled: Cell<u32>,
     /// GitHub can't be asked about the pull request.
     unreachable: Cell<bool>,
@@ -177,6 +179,7 @@ impl Default for FakeForge {
             opened: RefCell::default(),
             refusal: RefCell::default(),
             merges: RefCell::default(),
+            matched: RefCell::default(),
             cancelled: Cell::default(),
             unreachable: Cell::default(),
             unsure: Cell::default(),
@@ -262,8 +265,9 @@ impl Forge for FakeForge {
         Ok(self.refusal.borrow().clone())
     }
 
-    fn merge(&self, _: &str, _: u64, auto: bool, _: &str, _: &str) -> Result<()> {
+    fn merge(&self, _: &str, _: u64, head: &str, auto: bool, _: &str, _: &str) -> Result<()> {
         self.merges.borrow_mut().push(auto);
+        self.matched.borrow_mut().push(head.into());
         Ok(())
     }
 
@@ -1663,6 +1667,77 @@ fn auto_merge_is_left_to_github_only_when_it_can_be() {
     fixture.change(|task| task.size = Size::Critical);
     fixture.run();
     assert!(fixture.forge.merges.borrow().is_empty());
+}
+
+/// A task to be merged when checks pass, where GitHub won't do that by itself.
+fn refused_auto_merge() -> Fixture {
+    let fixture = Fixture::on_github(Finish::AutoMerge, vec![good_implementer(), reviewer(true)]);
+    *fixture.forge.refusal.borrow_mut() = Some("the repository doesn't allow auto-merge".into());
+    fixture
+}
+
+#[test]
+fn where_github_wont_merge_by_itself_the_app_does_once_ci_passes() {
+    let fixture = refused_auto_merge();
+    fixture.run();
+    assert!(fixture.forge.merges.borrow().is_empty(), "not before CI");
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+    assert_eq!(fixture.follow(true), State::Checking { round: 1 });
+    assert_eq!(*fixture.forge.merges.borrow(), [false]);
+    assert_eq!(fixture.forge.opened.borrow()[0].0, "main");
+    // what was reviewed and pushed, and nothing that came since
+    assert_eq!(
+        *fixture.forge.matched.borrow(),
+        *fixture.forge.pushed.borrow()
+    );
+    fixture.forge.state.set(PrState::Merged);
+    assert_eq!(fixture.follow(true), State::Merged);
+}
+
+#[test]
+fn the_app_leaves_to_you_what_it_should_not_merge() {
+    let left_alone = |fixture: Fixture, why: &str| {
+        assert_eq!(fixture.follow(true), State::PrOpen, "{why}");
+        assert!(fixture.forge.merges.borrow().is_empty(), "{why}");
+    };
+
+    let fixture = refused_auto_merge();
+    fixture.change(|task| task.size = Size::Critical);
+    fixture.run();
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+    left_alone(fixture, "a critical task");
+
+    let fixture = refused_auto_merge();
+    fixture.run();
+    *fixture.forge.ci.borrow_mut() = Ci::None;
+    left_alone(fixture, "nothing tested it");
+
+    let fixture = refused_auto_merge();
+    fixture.run();
+    *fixture.forge.into.borrow_mut() = "release".into();
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+    left_alone(fixture, "it now goes into another branch");
+
+    let fixture = refused_auto_merge();
+    fixture.run();
+    fixture.forge.review.set(Some(Decision::ChangesRequested));
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+    left_alone(fixture, "a reviewer asked for changes");
+}
+
+#[test]
+fn commits_nobody_reviewed_are_never_merged_by_the_app() {
+    for finish in [Finish::DevBranch, Finish::AutoMerge] {
+        let fixture = Fixture::on_github(finish, vec![good_implementer(), reviewer(true)]);
+        *fixture.forge.refusal.borrow_mut() = Some("not allowed".into());
+        fixture.run();
+        push_as_sam(&fixture, "extra.txt", "from Sam");
+        commands::update(&fixture.store, fixture.task).unwrap();
+        assert_eq!(fixture.advance().state, State::Checking { round: 1 });
+        *fixture.forge.ci.borrow_mut() = Ci::Passed;
+        assert_eq!(fixture.follow(true), State::PrOpen, "{finish:?}");
+        assert!(fixture.forge.merges.borrow().is_empty(), "{finish:?}");
+    }
 }
 
 #[test]

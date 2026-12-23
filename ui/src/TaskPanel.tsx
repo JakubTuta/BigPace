@@ -218,7 +218,6 @@ export function TaskPanel(props: Props) {
                 <TaskSetup
                   key={detail.seen}
                   id={task.id}
-                  project={task.project}
                   seen={detail.seen}
                   running={running}
                   onDone={onDone}

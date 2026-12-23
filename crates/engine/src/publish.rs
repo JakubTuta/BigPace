@@ -124,6 +124,7 @@ impl Engine<'_> {
                     head: String::new(),
                     pushed_at: 0,
                     auto_merge: false,
+                    reviewed: String::new(),
                     failed_head: None,
                     problem: None,
                     alert: None,
@@ -131,7 +132,8 @@ impl Engine<'_> {
                 }
             }
         };
-        pr.head = head;
+        pr.head = head.clone();
+        pr.reviewed = head;
         pr.pushed_at = now();
         pr.problem = None;
         pr.alert = None;
@@ -143,13 +145,21 @@ impl Engine<'_> {
                 Some(risk) => Some(risk.to_string()),
                 None => self.forge.auto_merge_refusal(github, into)?,
             };
-            if let Some(why) = refusal {
-                self.note(task, &format!("not merging by itself: {why}"))?;
-            } else {
-                let (subject, merge_body) = merge_message(task, pr.number);
-                self.forge
-                    .merge(github, pr.number, true, &subject, &merge_body)?;
-                pr.auto_merge = true;
+            match refusal {
+                Some(why) if risk(task).is_some() => {
+                    self.note(task, &format!("not merging by itself: {why}"))?;
+                }
+                Some(why) => {
+                    let note = format!("the app merges it once CI passes, as {why}");
+                    self.note(task, &note)?;
+                }
+                None => {
+                    let (subject, merge_body) = merge_message(task, pr.number);
+                    let head = &pr.reviewed;
+                    self.forge
+                        .merge(github, pr.number, head, true, &subject, &merge_body)?;
+                    pr.auto_merge = true;
+                }
             }
             self.save_pr(task, pr)?;
         }
@@ -299,16 +309,28 @@ impl Engine<'_> {
                 self.note(task, "no CI ran on the pull request")?;
                 passed()
             }
-            Ci::Passed if task.finish == Finish::DevBranch => {
-                // Only what was reviewed, and only into the integration branch: the pull
-                // request may have been changed on GitHub since.
-                if status.head != pr.head || project.dev_branch.as_ref() != Some(&status.base) {
+            Ci::Passed if merges_itself(task) => {
+                // Only what was reviewed, and only into the branch it was meant for: the
+                // pull request may have been changed on GitHub since.
+                let into = match task.finish {
+                    Finish::DevBranch => project.dev_branch.as_deref(),
+                    _ => Some(project.base.as_str()),
+                };
+                if status.head != pr.reviewed || into != Some(status.base.as_str()) {
                     let note = "the pull request was changed on GitHub: it is yours to merge";
                     self.note(task, note)?;
                     return passed();
                 }
+                if status.review == Some(Decision::ChangesRequested) {
+                    let note = "a reviewer asked for changes: it is yours to merge";
+                    self.note(task, note)?;
+                    return passed();
+                }
                 let (subject, body) = merge_message(task, pr.number);
-                match self.forge.merge(github, pr.number, false, &subject, &body) {
+                let merged =
+                    self.forge
+                        .merge(github, pr.number, &pr.reviewed, false, &subject, &body);
+                match merged {
                     // the next look finds it merged
                     Ok(()) => Ok(()),
                     Err(error) => stuck(format!("{error:#}")),
@@ -448,6 +470,18 @@ fn checked_out_in(repo: &Path, branch: &str) -> Result<Option<String>> {
         }
     }
     Ok(None)
+}
+
+/// Whether the app is the one to merge the task's pull request once CI passes: into the
+/// integration branch, or into the base branch where GitHub won't do it by itself.
+pub(crate) fn merges_itself(task: &Task) -> bool {
+    match task.finish {
+        Finish::DevBranch => true,
+        Finish::AutoMerge => {
+            task.pr.as_ref().is_some_and(|pr| !pr.auto_merge) && risk(task).is_none()
+        }
+        Finish::PullRequest | Finish::KeepBranch => false,
+    }
 }
 
 /// Why this change should not be merged without a person looking.

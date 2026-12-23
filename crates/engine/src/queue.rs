@@ -258,6 +258,7 @@ mod tests {
             head: String::new(),
             pushed_at: 0,
             auto_merge: false,
+            reviewed: String::new(),
             failed_head: None,
             problem: None,
             alert: None,
