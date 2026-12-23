@@ -22,7 +22,7 @@ use crate::publish;
 use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
-use crate::task::{Finish, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType};
+use crate::task::{Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType};
 use crate::tools;
 use crate::worker::now;
 
@@ -93,6 +93,14 @@ struct SetupAnswer {
 
 /// What a task that is to set up a project's tests is marked with.
 pub(crate) const SETS_UP_TESTS: &str = "this task sets up the tests: read them before merging";
+
+/// Stands between a changed file and the risky path it is in, in a warning.
+const IN_A_RISKY_PATH: &str = " is in a risky path (";
+
+/// Whether a warning only says where the change is, not that its checks can't be relied on.
+pub(crate) fn about_a_risky_path(warning: &str) -> bool {
+    warning.contains(IN_A_RISKY_PATH) && warning.ends_with(')')
+}
 
 /// The most "Done when" items a suggestion adds.
 const MOST_SUGGESTED: usize = 5;
@@ -465,16 +473,8 @@ impl Engine<'_> {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
-        // risk you weren't told of when you chose to skip the approval
-        let known = task.setup.as_ref().map(|setup| &setup.risky_areas);
-        let more_risk = plan
-            .risky_areas
-            .iter()
-            .any(|area| !known.is_some_and(|known| known.contains(area)));
-        let needs_approval = task.plan_first
-            || task.size == Size::Critical
-            || more_risk
-            || !plan.questions.is_empty();
+        // a question needs its answer; whether to read the plan was the person's to say
+        let needs_approval = task.plan_first || !plan.questions.is_empty();
         allow_for_gate(&mut plan, project);
         let write_tests = plan.writes_tests();
         task.plan = Some(plan);
@@ -808,7 +808,7 @@ impl Engine<'_> {
                 .iter()
                 .find(|path| protect::is_under(&change.path, path))
             {
-                let warning = format!("{} is in a risky path ({path})", change.path);
+                let warning = format!("{}{IN_A_RISKY_PATH}{path})", change.path);
                 if !task.warnings.contains(&warning) {
                     task.warnings.push(warning);
                 }
@@ -939,9 +939,6 @@ fn suggest(task: &mut Task, answer: SetupAnswer) {
     let advised = task.plan_advised();
     task.plan_step = answer.plan || advised;
     task.plan_first |= advised;
-    if task.size == Size::Critical && task.finish == Finish::AutoMerge {
-        task.finish = Finish::PullRequest;
-    }
 }
 
 /// The project as this task sees it: where it has no tests of its own, the task's commands.

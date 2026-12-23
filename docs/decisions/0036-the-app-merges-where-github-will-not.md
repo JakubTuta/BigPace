@@ -1,5 +1,8 @@
 # 0036: The app merges where GitHub won't
 
+The rule about critical and risky tasks was removed by
+[0040](0040-what-you-chose-is-what-happens.md).
+
 ## Context
 
 "Merge when checks pass" was left to GitHub's auto-merge, which a private repository on the free

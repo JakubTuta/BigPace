@@ -112,8 +112,6 @@ function initial(form: SetupForm): Values {
   };
 }
 
-type RowId = 'criteria' | 'size' | 'plan' | 'models' | 'rounds' | 'finish' | 'start';
-
 const modelName = (model: Model) => models.find((m) => m.value === model)?.label ?? model;
 
 /** Who does what, in a few words, where the choice is that simple. */
@@ -122,12 +120,6 @@ function split(chosen: Models, plan: boolean) {
   const reviews = chosen.reviewer;
   if (chosen.tester !== writes || (plan && chosen.planner !== reviews)) return null;
   return { writes: modelName(writes), reviews: modelName(reviews) };
-}
-
-function modelsSaid(chosen: Models, plan: boolean) {
-  const simple = split(chosen, plan);
-  if (!simple) return 'Your own mix';
-  return `${simple.reviews} ${plan ? 'plans and reviews' : 'reviews'}, ${simple.writes} writes`;
 }
 
 function sizeHint(chosen: Models, plan: boolean) {
@@ -139,38 +131,25 @@ function sizeHint(chosen: Models, plan: boolean) {
   return `${simple.reviews} ${reviews}. ${simple.writes} writes${later}.`;
 }
 
-interface LineProps {
-  name: string;
-  value: string;
-  changed: boolean;
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}
-
-/** A choice in one line, with its fields under it while it is being changed. */
-function Line({ name, value, changed, open, onToggle, children }: LineProps) {
+/** One choice: its name, and everything there is to set for it. */
+function Choice({ name, changed, wide, children }: ChoiceProps) {
   return (
-    <div className="setup-row">
-      <div className="setup-line">
-        <span className="setup-name">{name}</span>
-        <span className="setup-value">
-          <strong>{value}</strong>
-          {changed && <span>Changed by you</span>}
-        </span>
-        <button
-          type="button"
-          className="text-button layered"
-          aria-expanded={open}
-          aria-label={`${open ? 'Close' : 'Change'} ${name}`}
-          onClick={onToggle}
-        >
-          {open ? 'Close' : 'Change'}
-        </button>
+    <div className={wide ? 'setup-row wide' : 'setup-row'}>
+      <div className="setup-name">
+        <h3>{name}</h3>
+        {changed && <span>Changed by you</span>}
       </div>
-      {open && <div className="setup-fields">{children}</div>}
+      <div className="setup-fields">{children}</div>
     </div>
   );
+}
+
+interface ChoiceProps {
+  name: string;
+  changed: boolean;
+  /** Its fields need the whole width: the name goes above them. */
+  wide?: boolean;
+  children: ReactNode;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -182,32 +161,20 @@ function Fields(props: Props & { form: SetupForm }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const change = (part: Partial<Values>) => setValues((now) => ({ ...now, ...part }));
-  // one row is open at a time
-  const [row, setRow] = useState<RowId | null>(null);
   const [first] = useState(() => initial(form));
   /** Counts the presses that something missing has stopped. */
   const [stopped, setStopped] = useState(0);
   useLayoutEffect(() => {
     if (stopped) slot?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'center' });
   }, [stopped]);
-  const line = (name: RowId) => ({
-    open: row === name,
-    onToggle: () => setRow(row === name ? null : name),
-  });
 
-  const critical = values.size === 'critical';
-  const finishes = form.finishes.map((finish) => {
-    if (finish.value !== 'auto_merge' || finish.unavailable) return finish;
-    return { ...finish, unavailable: critical ? 'not for critical tasks' : null };
-  });
   // a choice that no longer fits gives way to the first that does
   const finish =
-    finishes.find((f) => f.value === values.finish && !f.unavailable) ??
-    finishes.find((f) => !f.unavailable);
+    form.finishes.find((f) => f.value === values.finish && !f.unavailable) ??
+    form.finishes.find((f) => !f.unavailable);
 
-  const locked = critical ? 'Always on for critical tasks' : null;
-  const plan = !!locked || values.plan;
-  const approve = !!locked || (values.plan && values.approve);
+  const plan = values.plan;
+  const approve = plan && values.approve;
   const keepFixing = values.rounds > 1;
   const criteria = values.criteria.map((item) => item.trim()).filter(Boolean);
   const existing = form.queues.find((q) => q.name === values.queue);
@@ -240,8 +207,6 @@ function Fields(props: Props & { form: SetupForm }) {
   const send = async () => {
     setTried(true);
     setError(null);
-    if (missing.criteria) setRow('criteria');
-    else if (missing.queue || missing.time) setRow('start');
     if (!finish || Object.values(missing).some(Boolean)) {
       onShow();
       setStopped((count) => count + 1);
@@ -297,14 +262,6 @@ function Fields(props: Props & { form: SetupForm }) {
 
   // each size has its usual models and effort; the suggested one keeps what the form opened with
   const usual = (size: Size) => (size === form.size ? form : form.usual[size]);
-  const startsAs = byTime
-    ? `At ${values.time}`
-    : values.start === 'reset'
-      ? `After the reset at ${form.reset}`
-      : values.start !== 'queue'
-        ? 'Now'
-        : `In queue “${existing?.name ?? (values.queueName.trim() || 'new queue')}”`;
-  const planSaid = !plan ? 'No plan' : approve ? 'You approve the plan' : 'Planned, no approval';
 
   return (
     <>
@@ -339,11 +296,9 @@ function Fields(props: Props & { form: SetupForm }) {
             void send();
           }}
         >
-          <Line
+          <Choice
             name="Done when"
-            value={criteria.length === 1 ? '1 check' : `${criteria.length} checks`}
             changed={!same(criteria, first.criteria.map((item) => item.trim()).filter(Boolean))}
-            {...line('criteria')}
           >
             <Criteria
               bare
@@ -351,13 +306,8 @@ function Fields(props: Props & { form: SetupForm }) {
               onChange={(items) => change({ criteria: items })}
               problem={problem('criteria')}
             />
-          </Line>
-          <Line
-            name="Size"
-            value={sizes.find((size) => size.value === values.size)?.label ?? ''}
-            changed={values.size !== first.size}
-            {...line('size')}
-          >
+          </Choice>
+          <Choice name="Size" changed={values.size !== first.size}>
             <div role="group" aria-label="Size" className="choices">
               {sizes.map((size) => (
                 <button
@@ -378,35 +328,33 @@ function Fields(props: Props & { form: SetupForm }) {
               ))}
             </div>
             <p className="hint">{sizeHint(values.models, plan)}</p>
-          </Line>
-          <Line
+          </Choice>
+          <Choice
             name="Plan"
-            value={planSaid}
             changed={
-              !critical &&
-              (values.plan !== first.plan ||
-                (plan ? values.approve !== first.approve : values.testsFirst !== first.testsFirst))
+              values.plan !== first.plan ||
+              (plan ? values.approve !== first.approve : values.testsFirst !== first.testsFirst)
             }
-            {...line('plan')}
           >
             <Switch
               name="Write a plan"
               hint={
-                locked ??
-                (plan
+                plan
                   ? 'A planner reads the code first'
-                  : 'Straight to the change, from what setup saw')
+                  : 'Straight to the change, from what setup saw'
               }
               on={plan}
-              locked={!!locked}
               onChange={(on) => change({ plan: on })}
             />
             {plan ? (
               <Switch
                 name="Approve the plan"
-                hint={locked ?? 'Nothing is written until you do'}
+                hint={
+                  approve
+                    ? 'Nothing is written until you do'
+                    : 'It is applied as soon as it is written'
+                }
                 on={approve}
-                locked={!!locked}
                 onChange={(on) => change({ approve: on })}
               />
             ) : (
@@ -419,15 +367,14 @@ function Fields(props: Props & { form: SetupForm }) {
                 />
               )
             )}
-          </Line>
-          <Line
+          </Choice>
+          <Choice
             name="Models"
-            value={modelsSaid(values.models, plan)}
+            wide
             changed={
               !same(values.models, usual(values.size).models) ||
               !same(values.efforts, usual(values.size).efforts)
             }
-            {...line('models')}
           >
             <div className="setup-models">
               {phases
@@ -470,13 +417,8 @@ function Fields(props: Props & { form: SetupForm }) {
                 ))}
             </div>
             <p className="hint">Higher effort thinks longer and uses more of your plan.</p>
-          </Line>
-          <Line
-            name="Fix rounds"
-            value={keepFixing ? `Up to ${values.rounds} rounds` : 'One attempt'}
-            changed={values.rounds !== first.rounds}
-            {...line('rounds')}
-          >
+          </Choice>
+          <Choice name="Fix rounds" changed={values.rounds !== first.rounds}>
             <Switch
               name="Keep fixing"
               hint={keepFixing ? 'Until tests and review pass' : 'One attempt only'}
@@ -498,32 +440,22 @@ function Fields(props: Props & { form: SetupForm }) {
                 </select>
               </label>
             )}
-          </Line>
-          <Line
-            name="When it's done"
-            value={finish?.label ?? 'Nothing fits'}
-            changed={values.finish !== first.finish}
-            {...line('finish')}
-          >
+          </Choice>
+          <Choice name="When it's done" changed={values.finish !== first.finish}>
             <select
               aria-label="When it's done"
               value={finish?.value ?? ''}
               onChange={(event) => change({ finish: event.target.value as Finish })}
             >
-              {finishes.map((f) => (
+              {form.finishes.map((f) => (
                 <option key={f.value} value={f.value} disabled={f.unavailable !== null}>
                   {f.unavailable ? `${f.label} (${f.unavailable})` : f.label}
                 </option>
               ))}
             </select>
             {finish?.value === 'auto_merge' && <p className="hint">{autoMergeHint}</p>}
-          </Line>
-          <Line
-            name="Start"
-            value={startsAs}
-            changed={values.start !== first.start}
-            {...line('start')}
-          >
+          </Choice>
+          <Choice name="Start" changed={values.start !== first.start}>
             <div role="group" aria-label="Start" className="choices">
               {starts.map((start) => (
                 <button
@@ -601,7 +533,7 @@ function Fields(props: Props & { form: SetupForm }) {
                 )}
               </>
             )}
-          </Line>
+          </Choice>
         </form>,
           slot,
         )}

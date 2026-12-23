@@ -6,11 +6,11 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::github::{Ci, Decision, NewPr, PrState, PrStatus, plain, quiet};
-use crate::pipeline::Engine;
+use crate::pipeline::{Engine, about_a_risky_path};
 use crate::projects;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
-use crate::task::{Alert, Finish, Gate, Project, PullRequest, Said, Size, Task};
+use crate::task::{Alert, Finish, Gate, Project, PullRequest, Said, Task};
 use crate::worker::now;
 
 /// After a push, how long before CI's answer is taken: GitHub needs a moment to start all of it.
@@ -85,7 +85,7 @@ impl Engine<'_> {
         // withdrawn before the push, so that GitHub can't merge what it shouldn't
         if let Some(pr) = &open
             && pr.auto_merge
-            && risk(task).is_some()
+            && doubt(task).is_some()
         {
             self.forge.cancel_auto_merge(github, pr.number)?;
             let pr = PullRequest {
@@ -142,12 +142,12 @@ impl Engine<'_> {
         self.save_pr(task, pr.clone())?;
 
         if task.finish == Finish::AutoMerge {
-            let refusal = match risk(task) {
-                Some(risk) => Some(risk.to_string()),
+            let refusal = match doubt(task) {
+                Some(why) => Some(why.to_string()),
                 None => self.forge.auto_merge_refusal(github, into)?,
             };
             match refusal {
-                Some(why) if risk(task).is_some() => {
+                Some(why) if doubt(task).is_some() => {
                     self.note(task, &format!("not merging by itself: {why}"))?;
                 }
                 Some(why) => {
@@ -504,23 +504,19 @@ pub(crate) fn merges_itself(task: &Task) -> bool {
     match task.finish {
         Finish::DevBranch => true,
         Finish::AutoMerge => {
-            task.pr.as_ref().is_some_and(|pr| !pr.auto_merge) && risk(task).is_none()
+            task.pr.as_ref().is_some_and(|pr| !pr.auto_merge) && doubt(task).is_none()
         }
         Finish::PullRequest | Finish::KeepBranch => false,
     }
 }
 
-/// Why this change should not be merged without a person looking.
-fn risk(task: &Task) -> Option<&'static str> {
-    if task.size == Size::Critical {
-        Some("the task is critical")
-    } else if !task.risky_areas().is_empty() {
-        Some("it touches risky areas")
-    } else if !task.warnings.is_empty() {
-        Some("there is something to check first")
-    } else {
-        None
-    }
+/// Why this change should not be merged without a person looking: what would have checked it
+/// can't be relied on. How big or risky it is was the person's to weigh when they chose.
+fn doubt(task: &Task) -> Option<&'static str> {
+    task.warnings
+        .iter()
+        .any(|warning| !about_a_risky_path(warning))
+        .then_some("there is something to check first")
 }
 
 fn merge_message(task: &Task, number: u64) -> (String, String) {

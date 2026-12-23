@@ -471,10 +471,6 @@ fn confirmed(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
     {
         anyhow::bail!("that can't be chosen for \"When it's done\": {why}");
     }
-    ensure!(
-        !(chosen.size == Size::Critical && chosen.finish == Finish::AutoMerge),
-        "a critical task isn't merged without you"
-    );
     let held = held(store, &chosen.start, now())?;
     let place = last_place(store)?;
 
@@ -482,10 +478,8 @@ fn confirmed(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
         task.state = transition(&task.state, Event::Confirmed, task.max_rounds)?;
         task.done_when = done_when;
         task.size = chosen.size;
-        // a critical task is planned and approved whatever was chosen; the rest is yours to say
-        let critical = task.size == Size::Critical;
-        task.plan_step = chosen.plan || critical;
-        task.plan_first = critical || (chosen.plan && chosen.approve_plan);
+        task.plan_step = chosen.plan;
+        task.plan_first = chosen.plan && chosen.approve_plan;
         task.tests_first = chosen.tests_first;
         task.models = Some(chosen.models);
         task.efforts = Some(chosen.efforts);
@@ -588,20 +582,21 @@ mod tests {
     }
 
     #[test]
-    fn only_a_critical_task_keeps_its_plan_whatever_you_choose() {
+    fn the_plan_is_yours_to_turn_off_for_every_task() {
         let (_folder, store) = store();
         let task = create(&store, filled()).unwrap();
         let chosen = Confirm {
             size: Size::Critical,
-            plan: false,
+            plan: true,
             approve_plan: false,
             ..suggested(&store, task.id)
         };
         let task = confirm(&store, task.id, chosen).unwrap();
-        assert!(task.plan_step && task.plan_first);
+        assert!(task.plan_step && !task.plan_first);
 
         let task = create(&store, filled()).unwrap();
         let chosen = Confirm {
+            size: Size::Critical,
             plan: false,
             approve_plan: false,
             ..suggested(&store, task.id)

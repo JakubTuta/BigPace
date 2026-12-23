@@ -362,6 +362,24 @@ export function TaskTabs(props: Props) {
                 />
               );
             }
+            // what was set up is there to be read: none of it is closed away
+            if (part.id === 'settings') {
+              return (
+                <section
+                  key={part.id}
+                  className={isFresh(tab.id, part) ? 'part fresh' : 'part'}
+                  data-part={part.id}
+                >
+                  <div className="part-body whole">
+                    {part.blocks.map((block, index) =>
+                      block.kind === 'comments' || block.kind === 'setup' ? null : (
+                        <Content key={index} block={block} />
+                      ),
+                    )}
+                  </div>
+                </section>
+              );
+            }
             const open = opened[part.id] ?? true;
             return (
               <Box

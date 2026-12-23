@@ -1,5 +1,8 @@
 # 0037: The plan is yours to turn off
 
+The exceptions for critical tasks, newly found risk and merging were removed by
+[0040](0040-what-you-chose-is-what-happens.md).
+
 ## Context
 
 A plan and its approval were locked on for tasks from issues and for risky areas

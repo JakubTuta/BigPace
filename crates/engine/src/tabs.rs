@@ -609,20 +609,10 @@ fn settings(store: &Store, task: &Task) -> Result<Option<Part>> {
         )));
     }
     let project = store.project(&task.project)?;
-    let plan = match (task.plan_step, task.plan_first) {
-        (false, _) => "no plan step",
-        (true, true) => "you approve the plan",
-        (true, false) => "plans first",
-    };
-    let rounds = match task.max_rounds {
-        1 => "one attempt".to_string(),
-        rounds => format!("up to {rounds} rounds"),
-    };
-    let summary = format!("{:?} · {plan} · {rounds}", task.size);
     let blocks = vec![Block::Facts {
         facts: detail::facts(store, task, &project)?,
     }];
-    Ok(Some(part(PartId::Settings, "Setup", summary, blocks)))
+    Ok(Some(part(PartId::Settings, "Setup", String::new(), blocks)))
 }
 
 fn timeline(history: &[Entry], working: bool, now: u64) -> Option<Part> {

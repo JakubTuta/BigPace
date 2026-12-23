@@ -2185,7 +2185,7 @@ code {
   text-underline-offset: 3px;
 }
 
-/* what setup suggests, one choice to a line, in its own tab */
+/* what setup suggests, in its own tab, with every choice open */
 .setup-summary {
   margin-top: -8px;
   color: var(--text-secondary);
@@ -2223,52 +2223,49 @@ code {
 }
 
 .setup-list {
-  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-16);
+  container-type: inline-size;
+  padding: 0 var(--space-16);
   border-radius: var(--radius-row);
   background: var(--surface-window);
 }
 
-.setup-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-  min-height: var(--control-height);
+.setup-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--space-8) var(--space-12);
+  padding: var(--space-16) 0;
 }
 
-.setup-name {
-  flex: 0 0 104px;
+.setup-row.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.setup-row + .setup-row {
+  box-shadow: inset 0 1px 0 var(--line-subtle);
+}
+
+.task .setup-name h3 {
+  margin: 0;
   color: var(--text-secondary);
+  font: var(--type-label);
 }
 
-.setup-value {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  padding: var(--space-4) 0;
-  overflow-wrap: anywhere;
-}
-
-.setup-value strong {
-  font-weight: 600;
-}
-
-.setup-value span {
+.setup-name span {
   color: var(--text-tertiary);
   font: var(--type-meta);
-}
-
-.setup-line .text-button {
-  align-self: center;
-  height: 40px;
-  padding: 0 var(--space-12);
 }
 
 .setup-fields {
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
-  padding: 6px var(--space-12) 18px 0;
+  min-width: 0;
+}
+
+@container (max-width: 400px) {
+  .setup-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* the tabs stay under the bar when the page is scrolled */
@@ -2434,6 +2431,10 @@ code {
   flex-direction: column;
   gap: 14px;
   padding: 6px var(--space-20) 22px 44px;
+}
+
+.part-body.whole {
+  padding: var(--space-16) var(--space-20);
 }
 
 .task .part-body p {

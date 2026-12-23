@@ -22,7 +22,7 @@ A repository that gets a GitHub remote later is noticed when you open this page.
 
 | Step | What you do |
 |---|---|
-| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. The **Setup** tab shows it. Press **Confirm and start** to take it as it is, or **Change** a line first: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets) |
+| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Press **Confirm and start** when it suits you |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
 | **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
 
@@ -37,7 +37,7 @@ The card on top says where the task is and holds what you can do about it. It is
 | Choice | What happens |
 |---|---|
 | Open a pull request (the usual one on GitHub) | You merge |
-| Merge when checks pass | Merged into the base branch once CI passes. GitHub does it where auto-merge is allowed and the branch has required checks; otherwise Big Pace does, while it is running. Never for critical or risky tasks |
+| Merge when checks pass | Merged into the base branch once CI passes. GitHub does it where auto-merge is allowed and the branch has required checks; otherwise Big Pace does, while it is running. Size and risky areas don't stop it. It is left to you where the checks can't be relied on: no tests, a missed test, or a change to how checks run |
 | Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. The branch is kept up to date: before each such task, GitHub merges the base branch into it. On a conflict, or if GitHub refuses, the task starts from the branch as it is and says so. You bring that branch to `main` when you like |
 | Keep the branch, no PR | The branch is in your repository |
 
@@ -66,7 +66,7 @@ You get a Windows notification when this changes.
 
 ## GitHub issues
 
-**New issues**, under your tasks, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue, or one that touches a risky area, starts with the plan and its approval switched on. You can switch them off when you confirm the setup; only a critical task keeps them.
+**New issues**, under your tasks, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue, a critical one, or one that touches a risky area starts with the plan and its approval switched on. You can switch them off when you confirm the setup.
 
 "Done when" is read from a list under a `Done when` or `Acceptance criteria` heading. Only the title and description are read, not the comments.
 

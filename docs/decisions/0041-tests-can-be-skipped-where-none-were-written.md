@@ -1,4 +1,4 @@
-# 0039: Tests can be skipped where the tester wrote none
+# 0041: Tests can be skipped where the tester wrote none
 
 ## Context
 

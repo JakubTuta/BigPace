@@ -1711,9 +1711,10 @@ fn auto_merge_is_left_to_github_only_when_it_can_be() {
     assert!(fixture.forge.merges.borrow().is_empty());
 
     let fixture = Fixture::on_github(Finish::AutoMerge, turns());
+    // how big it is was weighed by whoever chose this
     fixture.change(|task| task.size = Size::Critical);
     fixture.run();
-    assert!(fixture.forge.merges.borrow().is_empty());
+    assert_eq!(*fixture.forge.merges.borrow(), [true]);
 }
 
 /// A task to be merged when checks pass, where GitHub won't do that by itself.
@@ -1749,10 +1750,21 @@ fn the_app_leaves_to_you_what_it_should_not_merge() {
     };
 
     let fixture = refused_auto_merge();
+    fixture.run();
+    fixture.change(|task| task.warnings.push("the tests can't be relied on".into()));
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+    left_alone(fixture, "something to check first");
+
+    let fixture = refused_auto_merge();
     fixture.change(|task| task.size = Size::Critical);
     fixture.run();
+    fixture.change(|task| {
+        task.warnings
+            .push("src/pay.rs is in a risky path (src)".into())
+    });
     *fixture.forge.ci.borrow_mut() = Ci::Passed;
-    left_alone(fixture, "a critical task");
+    assert_eq!(fixture.follow(true), State::Checking { round: 1 });
+    assert_eq!(*fixture.forge.merges.borrow(), [false], "where it is");
 
     let fixture = refused_auto_merge();
     fixture.run();
@@ -2413,7 +2425,7 @@ fn setup_suggests_and_waits_then_a_task_without_a_plan_goes_straight_to_the_chan
 }
 
 #[test]
-fn a_risky_task_you_run_without_a_plan_is_still_yours_to_merge() {
+fn a_risky_task_is_planned_and_merged_as_you_chose() {
     let turns = vec![setup_turn("small", false, &["Payments"])];
     let fixture = not_set_up(Fixture::on_github(Finish::AutoMerge, vec![]));
     *fixture.agent.turns.borrow_mut() = turns.into();
@@ -2425,23 +2437,15 @@ fn a_risky_task_you_run_without_a_plan_is_still_yours_to_merge() {
     (chosen.plan, chosen.approve_plan) = (false, false);
     newtask::confirm(&fixture.store, fixture.task, chosen).unwrap();
     assert_eq!(fixture.advance().state, State::Checking { round: 1 });
-    assert!(
-        fixture.forge.merges.borrow().is_empty(),
-        "not left to GitHub"
-    );
-    *fixture.forge.ci.borrow_mut() = Ci::Passed;
-    assert_eq!(fixture.follow(true), State::PrOpen);
-    assert!(
-        fixture.forge.merges.borrow().is_empty(),
-        "nor done by the app"
-    );
+    assert_eq!(*fixture.forge.merges.borrow(), [true], "left to GitHub");
+    // the risk is still said
     let detail =
         crate::detail::detail(&fixture.store, fixture.folder.path(), fixture.task, now()).unwrap();
     assert_eq!(detail.cautions, ["Risky area: Payments"]);
 }
 
 #[test]
-fn a_planner_that_finds_more_risk_than_you_were_told_of_waits_for_you() {
+fn a_plan_you_chose_not_to_read_is_applied_whatever_it_finds() {
     let risky = |areas: &[&str]| Turn {
         role: Role::Planner,
         files: vec![],
@@ -2452,27 +2456,30 @@ fn a_planner_that_finds_more_risk_than_you_were_told_of_waits_for_you() {
         risky_areas: areas.iter().map(|area| area.to_string()).collect(),
         ..SetupNotes::default()
     };
-    // you turned approval off knowing of the payments
+    // more risk than setup told of, on a critical task
     let fixture = Fixture::new(
         false,
-        vec![risky(&["Payments"]), good_implementer(), reviewer(true)],
+        vec![
+            risky(&["Payments", "Sign-in"]),
+            good_implementer(),
+            reviewer(true),
+        ],
     );
-    fixture.change(|task| task.setup = Some(setup(&["Payments"])));
+    fixture.change(|task| {
+        task.size = Size::Critical;
+        task.setup = Some(setup(&["Payments"]));
+    });
     assert_eq!(fixture.run().state, State::Done);
-
-    let fixture = Fixture::new(false, vec![risky(&["Payments", "Sign-in"])]);
-    fixture.change(|task| task.setup = Some(setup(&["Payments"])));
-    assert_eq!(fixture.run().state, State::PlanReady);
 }
 
 #[test]
-fn setup_cannot_drop_the_plan_where_it_is_advised_or_choose_how_a_task_ends() {
+fn setup_cannot_drop_the_plan_where_it_is_advised() {
     let turns = vec![setup_turn("critical", false, &["Payments"])];
     let fixture = not_set_up(Fixture::new(false, turns));
     fixture.change(|task| task.finish = Finish::AutoMerge);
 
     let task = fixture.run();
     assert!(task.plan_step && task.plan_first);
-    assert_eq!(task.finish, Finish::PullRequest);
+    assert_eq!(task.finish, Finish::AutoMerge, "yours to change");
     assert_eq!(task.max_rounds, 3);
 }

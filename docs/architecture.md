@@ -23,7 +23,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose effort, rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
 | 2 | Prepare | App | New repository from the latest base branch, the toolchains the project pins, setup command, baseline check run. Already failing: ask me |
 | 3 | Plan | Planner, unless setup or you said none | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
-| 4 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
+| 4 | Approve | Me | As I chose for the task. On to start with for GitHub issues, Critical tasks and risky areas, and otherwise per setting (on by default). A planner's question always waits |
 | 5 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
 | 6 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
 | 7 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
@@ -189,7 +189,7 @@ Agents **and** the app's check runs happen only inside a dedicated WSL2 distribu
 | Option | Rule |
 |---|---|
 | **Open PR, I merge** (default) | Always available |
-| Merge when checks pass | `gh pr merge --auto` where the repo allows it and has required checks; otherwise the app merges once CI passes. Never for Critical or risky tasks ([0036](decisions/0036-the-app-merges-where-github-will-not.md)) |
+| Merge when checks pass | `gh pr merge --auto` where the repo allows it and has required checks; otherwise the app merges once CI passes. Not where the checks can't be relied on: no tests, a missed test, or a change to how checks run ([0040](decisions/0040-what-you-chose-is-what-happens.md)) |
 | Merge into `dev/<me>` | PR targets that branch; the app merges once checks pass |
 | Keep branch, no PR | Always available |
 
