@@ -24,7 +24,7 @@ cargo clippy --all-targets
 cargo test
 ```
 
-None of these needs the sandbox or uses your Claude plan: agents, the sandbox and GitHub are replaced by stand-ins (`FakeAgent`, `LocalSandbox`, `FakeForge`). GitHub Actions runs the same on every push to `main`.
+None of these needs the sandbox or uses your Claude plan: agents, the sandbox and GitHub are replaced by stand-ins (`FakeAgent`, `LocalSandbox`, `FakeForge`). GitHub Actions runs the same on Windows, for every pull request and every push to `main`.
 
 After changing `scripts/sandbox/`, rebuild the sandbox and check that it still holds. This restarts the `bigpace` distribution, so let running tasks finish first.
 
@@ -35,6 +35,20 @@ cargo test -- --ignored
 ```
 
 See [sandbox.md](sandbox.md) for what the check covers.
+
+## Big Pace working on itself
+
+Its own repository can be a project in the app. The sandbox is Linux, where the app shell (`src-tauri`) doesn't build, so give it check commands that leave the shell out:
+
+| Command | Value |
+|---|---|
+| Setup | `npm ci && cargo fetch` |
+| Test | `cargo test --locked --offline -p bigpace-engine -p bigpace` |
+| build | `npm run build` |
+| format | `cargo fmt --all --check` |
+| clippy | `cargo clippy --locked --all-targets --offline -p bigpace-engine -p bigpace -- -D warnings` |
+
+CI on Windows checks the shell once there is a pull request. See [0035](decisions/0035-big-pace-works-on-itself.md).
 
 ## Where things are
 

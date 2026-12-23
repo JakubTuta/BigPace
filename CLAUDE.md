@@ -21,7 +21,9 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 
 ## How we work
 - The user is the only author on git and GitHub. No `Co-Authored-By` lines, no "Generated with" lines, no session links, in commits, PRs, issues or comments.
-- Work directly on `main`: no feature branches or pull requests. Commit all work there and push. (This is about building Big Pace; the rule above on what the app may merge still applies.)
+- Claude Code working in this folder commits to `main` and pushes, unless the user asks for a branch.
+- Big Pace also works on this repository, from its GitHub issues. That work comes as pull requests, which the user merges. Its agents don't commit or push: the app does.
+- The app shell (`src-tauri`) builds only on Windows. In the Linux sandbox, check with `cargo test -p bigpace-engine -p bigpace` and the same for `clippy`; CI on Windows builds the rest. Say in your summary if you changed `src-tauri`.
 - Small commits. `cargo fmt`, `cargo clippy --all-targets`, `cargo test` and, for UI changes, `npm run build` pass before each commit.
 - Test engine logic with `FakeAgent`, not real Claude runs; real runs use the user's limit.
 - Run `scripts/sandbox/verify.sh` after changing anything in `scripts/sandbox/` (see `docs/sandbox.md`).

@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  # Big Pace works on this repository too, and its work comes as pull requests
+  pull_request:
 
 permissions:
   contents: read
