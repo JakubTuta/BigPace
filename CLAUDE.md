@@ -13,7 +13,7 @@ A personal Windows app that takes coding tasks (local or GitHub Issues), has Cla
 - Code decides task state and the next step. Models only do the work inside a step.
 - Agents and checks run only inside the sandbox. Task files are untrusted: git on them only through `bigpace-git`.
 - Agents never push or open PRs; the app does. Nothing merges to `main` unless the user chose that option.
-- Agents run only on the user's claude.ai plan. Never pass an API key to an agent, never switch billing.
+- Agents are paid for the way the user chose in Settings: their claude.ai plan, or their API credits. The app moves to credits by itself only if the user ticked that. The API key stays in the sandbox, goes only to the `claude` process, and agents' commands and file tools never reach it.
 - Don't loosen the agent launch flags in `docs/architecture.md`.
 - No secrets and nothing about company code in this repository.
 

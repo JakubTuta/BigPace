@@ -7,9 +7,9 @@
 
 A personal Windows app that takes coding tasks from boards, puts Claude agents to work on them, and reviews and tests the result until it is good enough to merge. It runs in the background. I glance at it, deal with what needs me, add a task and leave.
 
-**Version 1:** local tasks and GitHub Issues · queues and scheduled start · meeting notes · Node/TypeScript, Python and Rust projects · Claude Pro plan · company code allowed · WSL2 sandbox · auto-merge options.
+**Version 1:** local tasks and GitHub Issues · queues and scheduled start · meeting notes · Node/TypeScript, Python and Rust projects · Claude Pro plan or API credits · company code allowed · WSL2 sandbox · auto-merge options.
 
-**Later:** Jira or Linear, API billing, light theme.
+**Later:** Jira or Linear, light theme.
 
 **Out:** client presentations, local app runner, secrets vault, calendar integration, local models, parallel peer agents on one task.
 
@@ -129,13 +129,18 @@ claude -p --output-format stream-json --verbose
 
 | From | Rule | If not |
 |---|---|---|
-| Start event | `apiKeySource` is `none`; tools match the role; no MCP servers | Kill, task *Blocked* |
+| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; no MCP servers | Kill, task *Blocked* |
 | Rate limit event | `isUsingOverage` is `false`; store usage and reset times | Kill, task *Blocked* |
 | Result event | Read `is_error`; `subtype` says `success` even on failure | Treat as failed step |
 
-### Billing (Pro plan only in version 1)
-- Remove every `ANTHROPIC*` and `CLAUDE*` variable from the environment of each Claude process.
-- Before a run, `claude auth status` must report `authMethod: claude.ai` and no `apiKeySource`.
+### Billing
+The claude.ai plan by default, or pre-paid API credits, as chosen in Settings ([0030](decisions/0030-api-credits.md)).
+
+- Remove every `ANTHROPIC*` and `CLAUDE*` variable that Windows would pass to a Claude process.
+- On the plan, `claude auth status` must report `authMethod: claude.ai` and no `apiKeySource` before a run.
+- On credits, the run goes through `bigpace-task api-agent`, which alone adds the saved key, and `claude auth status` must report it as the source.
+- At the plan's limit a run waits, or goes on with credits if I ticked that.
+- Credits that can't pay (no key, a refused one, no balance) leave the task *Blocked*; if the app switched to them by itself, it waits for the plan instead.
 - `claude -p` draws on plan limits today. Anthropic announced a change and paused it in June 2026, so the launch method stays replaceable behind `AgentRunner`.
 
 ### Usage limit
@@ -207,7 +212,6 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 ## 7. Not in version 1
 
 - **Open in terminal** (resume an agent's session in its task folder): waits for my decision, as it opens a new way into task files.
-- **API billing**: agents run on my plan only. *Blocked* when the login check fails.
 
 ## 8. Milestones
 
@@ -221,7 +225,7 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 | M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup, queues (done) |
 | M6 | Daily use on company repos; tune models, rounds, parallel limit |
 
-**Later, in order:** Jira or Linear · API billing · light theme.
+**Later, in order:** Jira or Linear · light theme.
 
 ### Verification
 
