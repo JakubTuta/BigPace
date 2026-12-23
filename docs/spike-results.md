@@ -73,6 +73,15 @@ Every run emitted one `rate_limit_event`:
 
 So: strip the variables, and check `apiKeySource` in both places. A failed run reports `is_error: true` with `subtype: "success"`.
 
+Later, in the sandbox with Claude Code 2.1.355, a fake key and a stand-in for the API:
+
+| Situation | Behaviour |
+|---|---|
+| `ANTHROPIC_API_KEY` beside a claude.ai sign-in | `apiKeySource: ANTHROPIC_API_KEY`; `auth status` says `authMethod: api_key` |
+| Agent's Bash tool, sandbox on | **Reads the key**, from its environment and from `/proc`, unless `sandbox.credentials.envVars` denies the variable |
+| No balance | Result `is_error: true`, `api_error_status: 400`, "Credit balance is too low" |
+| Wrong key | Result `is_error: true`, `api_error_status: 401`, "Invalid API key · Fix external API key" |
+
 ## Other findings
 - `--restricted` / `--safe-mode` don't load the project's `CLAUDE.md`; `--append-system-prompt-file` delivers it.
 - The bundled binary's path changes with every extension update. The app needs the standalone CLI.

@@ -72,6 +72,8 @@ for dir in work git runs caches; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/
 # package caches must exist, or the sandbox cannot grant write access to them; bigpace-task
 # mounts each task's own over them
 for dir in .npm .cache .cargo; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
+# holds the API key, if one is saved; it must exist for the sandbox to hide it
+for dir in .config .config/bigpace; do install -d -o "$AGENT" -g "$AGENT" -m 700 "/home/$AGENT/$dir"; done
 
 step "tool folders"
 # Toolchains projects ask for are downloaded here, by the tools step only: the sandboxes around

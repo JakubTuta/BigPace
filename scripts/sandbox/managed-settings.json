@@ -28,6 +28,16 @@
         {
           "path": "/home/agent/.claude.json",
           "mode": "deny"
+        },
+        {
+          "path": "/home/agent/.config/bigpace",
+          "mode": "deny"
+        }
+      ],
+      "envVars": [
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "mode": "deny"
         }
       ]
     }
@@ -40,6 +50,7 @@
       "Bash(gh:*)",
       "Read(/home/agent/.claude/**)",
       "Read(/home/agent/.claude.json)",
+      "Read(/home/agent/.config/bigpace/**)",
       "Read(./.env)",
       "Read(./.env.*)",
       "Read(./**/.env)",

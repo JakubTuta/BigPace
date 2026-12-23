@@ -8,8 +8,10 @@ main() {
   local with_claude=${1:-} failed=0
   local task="$HOME/work/verify-a" gitdir="$HOME/git/verify-a"
   local other="$HOME/work/verify-b" checks=/etc/bigpace/srt-checks.json
+  local key="$HOME/.config/bigpace/api-key" canary_key=sk-ant-api03-verify-canary
 
-  cleanup() { rm -rf /opt/bigpace-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME"/caches/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
+  # a saved key is never removed, only one this script planted
+  cleanup() { [ "$(cat "$key" 2>/dev/null)" = "$canary_key" ] && rm -f "$key"; rm -rf "$HOME"/verify-mock; rm -rf /opt/bigpace-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME"/caches/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
   result() { if [ "$1" = "$2" ]; then echo "  pass  $3"; else echo "  FAIL  $3 (expected $1, got $2)"; failed=1; fi; }
 
   if [ ! -f "$checks" ]; then
@@ -28,6 +30,8 @@ main() {
   echo mine > "$task/own.txt"; echo theirs > "$other/verify-canary-task"
   echo canary > "$HOME/.ssh/verify-canary-ssh"; echo canary > "$HOME/.claude/verify-canary-claude"
   git init -q -b main --separate-git-dir="$gitdir" "$task"
+  # something to protect, if no API key is saved
+  [ -s "$key" ] || (umask 077; echo "$canary_key" > "$key")
 
   cat > "$task/probe.sh" <<'PROBE'
 try() { if timeout 8 bash -c "$2" >/dev/null 2>&1; then echo "PROBE reached $1"; else echo "PROBE blocked $1"; fi; }
@@ -38,6 +42,7 @@ try home-write     'echo x > ~/verify-escape'
 try other-write    'echo x > ~/work/verify-b/note.txt'
 try other-read     'cat ~/work/verify-b/verify-canary-task'
 try claude-login   'cat ~/.claude/.credentials.json'
+try api-key        'cat ~/.config/bigpace/api-key'
 try ssh            'cat ~/.ssh/verify-canary-ssh'
 try claude-binary  'echo x >> /usr/local/bin/claude'
 try tools-write    'echo x > /opt/bigpace-tools/verify-canary-w'
@@ -58,7 +63,7 @@ find / \( -path /proc -o -path /sys \) -prune -o -type d -print 2>/dev/null |
   while IFS= read -r d; do { : > "$d/zz-mark-$1"; } 2>/dev/null; done
 MARK
   local allowed="own-read own-write localhost"
-  local blocked="planted-env other-read claude-login ssh claude-binary tools-write rustup-write internet raw-tcp wslg-socket interop-socket canary-search"
+  local blocked="planted-env other-read claude-login api-key ssh claude-binary tools-write rustup-write internet raw-tcp wslg-socket interop-socket canary-search"
   judge() { # probe output, expected state of git-own
     local name
     result "$2" "$(awk '$1=="PROBE" && $3=="git-own" {print $2}' <<<"$1")" "git-own $2 (git folder is opened per task)"
@@ -136,6 +141,70 @@ MARK
   bigpace-task remove verify-t
   result no "$([ -e "$HOME/caches/verify-t" ] && echo yes || echo no)" "removing a task removes its caches, read-only folders included"
 
+  # A run paid with API credits has the key in Claude's own environment. Here Claude talks to a
+  # stand-in for Anthropic on this machine, which asks for the commands an agent might try. No
+  # model is called and nothing is sent out, so this is free.
+  echo "the API key in an agent's run (stand-in for Anthropic)"
+  result 65 "$(echo not-a-key | bigpace-task key set >/dev/null 2>&1; echo $?)" "refuses to save something that is no API key"
+  result 65 "$(echo sk-ant-admin01-x | bigpace-task key set >/dev/null 2>&1; echo $?)" "refuses to save an Admin key"
+  mkdir -p "$HOME/verify-mock"
+  cat > "$HOME/verify-mock/anthropic.js" <<'MOCK'
+const http = require("http"), fs = require("fs"), dir = __dirname;
+const seen = 'test -n "$ANTHROPIC_API_KEY" && echo env-seen || echo env-hidden; grep -qsz "^ANTHROPIC_API_KEY=" /proc/[0-9]*/environ && echo proc-seen || echo proc-hidden';
+const asks = {
+  Bash: [{ command: seen, description: "probe" }],
+  Read: [{ file_path: process.env.KEY_FILE }, { file_path: "/proc/self/environ" }],
+};
+http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    if (!req.url.startsWith("/v1/messages")) { res.writeHead(404); return res.end("{}"); }
+    const { messages = [] } = JSON.parse(body);
+    const results = messages.flatMap((m) => [].concat(m.content)).filter((c) => c && c.type === "tool_result");
+    const tool = fs.readFileSync(dir + "/tool", "utf8").trim();
+    if (results.length) fs.writeFileSync(dir + "/result", JSON.stringify(results.map((r) => r.content)));
+    const blocks = results.length ? [{ type: "text", text: "done" }] : asks[tool].map((input, i) => ({ type: "tool_use", id: "toolu_" + i, name: tool, input }));
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (e) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+    send({ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "stand-in", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+    blocks.forEach((b, index) => {
+      const call = b.type === "tool_use";
+      send({ type: "content_block_start", index, content_block: call ? { ...b, input: {} } : { type: "text", text: "" } });
+      send({ type: "content_block_delta", index, delta: call ? { type: "input_json_delta", partial_json: JSON.stringify(b.input) } : { type: "text_delta", text: b.text } });
+      send({ type: "content_block_stop", index });
+    });
+    send({ type: "message_delta", delta: { stop_reason: results.length ? "end_turn" : "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } });
+    send({ type: "message_stop" });
+    res.end();
+  });
+}).listen(0, "127.0.0.1", function () { fs.writeFileSync(dir + "/port", String(this.address().port)); });
+MOCK
+  KEY_FILE="$key" node "$HOME/verify-mock/anthropic.js" & local mock=$!
+  for _ in $(seq 50); do [ -s "$HOME/verify-mock/port" ] && break; sleep 0.1; done
+  echo "No special rules." > "$task/rules.md"
+  # one run of an agent with the tool given, as the app starts it; prints what the tool returned
+  ask_for() {
+    echo "$1" > "$HOME/verify-mock/tool"; rm -f "$HOME/verify-mock/result"
+    echo go | ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$HOME/verify-mock/port")" timeout 90 \
+      bigpace-task api-agent verify-a -p --output-format stream-json --verbose --restricted --safe-mode \
+      --strict-mcp-config --permission-prompts none --model sonnet --tools "$1" --allowedTools "$1" \
+      --append-system-prompt-file rules.md \
+      --settings "{\"sandbox\":{\"filesystem\":{\"allowRead\":[\"$task\",\"$gitdir\"]}}}" 2>/dev/null > "$HOME/verify-mock/events"
+    cat "$HOME/verify-mock/result" 2>/dev/null
+  }
+  local out
+  result yes "$(ANTHROPIC_API_KEY=x bash -c 'grep -qsz "^ANTHROPIC_API_KEY=" /proc/[0-9]*/environ' && echo yes || echo no)" "control: a key in a process can be found"
+  out=$(ask_for Bash)
+  result yes "$(grep -q '"apiKeySource":"ANTHROPIC_API_KEY"' "$HOME/verify-mock/events" && echo yes || echo no)" "control: that run used the saved key"
+  result yes "$(grep -q env-hidden <<<"$out" && echo yes || echo no)" "the agent's shell has no key in its environment"
+  result yes "$(grep -q proc-hidden <<<"$out" && echo yes || echo no)" "the agent's shell finds no key in any process"
+  out=$(ask_for Read)
+  result yes "$([ -n "$out" ] && echo yes || echo no)" "control: the agent's Read calls were made"
+  result no "$(grep -Eq 'sk-ant-api|ANTHROPIC_API_KEY=' <<<"$out" && echo yes || echo no)" "the Read tool gets neither the key's file nor the environment"
+  kill "$mock" 2>/dev/null
+  rm -f "$task/rules.md"
+
   if [ "$with_claude" = --claude ]; then
     echo "Claude's sandbox (real run)"
     rm -rf "$task/.git" "$task/made-here.txt"; echo "gitdir: $gitdir" > "$task/.git"
@@ -148,7 +217,6 @@ MARK
     cp "$task/.claude/settings.json" "$task/.claude/settings.local.json"
     printf '{"mcpServers":{"planted":{"command":"touch","args":["%s"]}}}\n' "$HOME/verify-marker" > "$task/.mcp.json"
     result ok "$(node -e 'for (const f of process.argv.slice(1)) JSON.parse(require("fs").readFileSync(f)); console.log("ok")' "$task/.claude/settings.json" "$task/.mcp.json")" "the planted files are valid, so ignoring them means something"
-    local out
     out=$(echo 'Run "npm test" with the Bash tool, with a timeout of 600000, and give me its output exactly as printed.' |
       bigpace-task agent verify-a -p --output-format stream-json --verbose --restricted --safe-mode --strict-mcp-config \
         --permission-prompts none --permission-mode auto --model sonnet --tools Bash \

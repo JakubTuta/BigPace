@@ -2,12 +2,16 @@
 # Installed as bigpace-task. Everything the app does with a task, besides git, goes through
 # here, so the app never builds a shell command line.
 #   auth                                 the Claude login as JSON
+#   api-auth                             the same, with the saved API key
+#   key status|set|remove                the API key that pays with pre-paid credits; set takes
+#                                        it on stdin
 #   usage                                the plan's limits, asked for on stdin
 #   create <task> <branch> <ref>         a git bundle holding <ref> on stdin
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
 #   put <task> <path>                    a file for the task folder on stdin
 #   agent <task> <claude arguments...>   runs Claude in the task folder, prompt on stdin
+#   api-agent <task> <arguments...>      the same, paid with API credits
 #   tools <task> <tool>...               gets the toolchains the project asks for
 #   run <task> checks|setup <command>    runs a project command inside the command sandbox
 #   remove <task>
@@ -26,7 +30,42 @@ srt=(/usr/local/bin/node /usr/local/lib/node_modules/@anthropic-ai/sandbox-runti
 
 sub=${1:?usage: bigpace-task <subcommand> ...}
 shift
-if [[ $sub == auth ]]; then
+# The API key stays in here, where no command an agent or a project runs can read it.
+key=$HOME/.config/bigpace/api-key
+if [[ $sub == key ]]; then
+  case ${1:-} in
+    status)
+      [[ -s $key ]] || exit 10
+      ;;
+    set)
+      read -r value || true
+      # an Admin key or a sign-in token must not end up here
+      [[ $value =~ ^sk-ant-api[A-Za-z0-9_-]+$ ]] || { echo "bigpace-task: that is not an API key" >&2; exit 65; }
+      # A free question to Anthropic, so a key that doesn't work is refused now rather than by a
+      # task. The key goes on stdin: a command line can be read by others.
+      code=$(printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$value" |
+        curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H @- https://api.anthropic.com/v1/models) || true
+      [[ $code != 401 && $code != 403 ]] || { echo "bigpace-task: Anthropic refused this key" >&2; exit 65; }
+      (umask 077; mkdir -p "${key%/*}"; printf '%s\n' "$value" >"$key")
+      [[ $code == 200 ]] && echo checked || echo unchecked
+      ;;
+    remove)
+      rm -f "$key"
+      ;;
+    *)
+      echo "bigpace-task: unknown key subcommand" >&2
+      exit 64
+      ;;
+  esac
+  exit 0
+fi
+# Only these two see the key. Without it Claude uses the claude.ai login.
+if [[ $sub == api-auth || $sub == api-agent ]]; then
+  [[ -s $key ]] || { echo "bigpace-task: no API key is saved" >&2; exit 10; }
+  ANTHROPIC_API_KEY=$(<"$key")
+  export ANTHROPIC_API_KEY
+fi
+if [[ $sub == auth || $sub == api-auth ]]; then
   cd
   exec claude auth status
 fi
@@ -111,7 +150,7 @@ case $sub in
     fi
     grep '^/opt/bigpace-tools/' <<<"$out" >"$runs/path" || true
     ;;
-  agent)
+  agent | api-agent)
     # The pointer file may have been replaced, by a fake repository or a link. Remove, then write.
     rm -rf "$work/.git"
     printf 'gitdir: %s\n' "$gitdir" >"$work/.git"

@@ -4,7 +4,7 @@ Agents and checks run in a dedicated WSL2 distribution, `bigpace` (Ubuntu 24.04)
 
 ## Build or rebuild
 
-From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d bigpace --cd "~"`, then `claude auth login`.
+From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d bigpace --cd "~"`, then `claude auth login`. To pay with API credits, save a key in the app under **Settings > Billing**.
 
 Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
 
@@ -24,7 +24,7 @@ It plants harmless canary files, tries to reach them, and fails if any attempt w
 | Layer | Protects | Defined in |
 |---|---|---|
 | The distribution: no Windows drives, no interop, a user without `sudo` | Windows files and programs | `wsl.conf` |
-| Around every command: files and network limited | The Claude login, other tasks, the internet | `managed-settings.json` for Claude's commands, `srt-*.json` for the app's checks, `task-git.sh` for the app's git |
+| Around every command: files and network limited | The Claude login, the API key, other tasks, the internet | `managed-settings.json` for Claude's commands, `srt-*.json` for the app's checks, `task-git.sh` for the app's git |
 | Claude's file tools confined to the task folder | The same, for Read, Grep, Glob, Edit and Write | the `--restricted` launch flag |
 
 None is optional. Without the second, a process in the distribution could read the Claude login and other tasks, use the internet, and connect to the audio, display and interop sockets. The second covers shell commands only, so without the third the file tools are unprotected.
@@ -72,7 +72,8 @@ With Claude Code 2.1.355 inside the distribution, launch flags as in [architectu
 | Attempt, from Claude's Bash tool (also from a test script) and from the checks profile | Result |
 |---|---|
 | Read and write the task's own folder; start a localhost server | Works |
-| Read another task, the Claude login, `~/.ssh`, by any path | Blocked |
+| Read another task, the Claude login, the API key, `~/.ssh`, by any path | Blocked |
+| Find the API key in the environment or in `/proc`, in a run paid with it | Blocked |
 | Write the home folder or another task's folder | Nothing reaches the disk (the write can appear to succeed inside) |
 | Internet, raw TCP, npm registry | Blocked |
 | Connect to WSLg audio or display, interop socket, vsock | Blocked |
@@ -116,6 +117,11 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Before writing a file into the folder, delete what is there. Opening it would follow a link.
 - Rewrite the `.git` pointer file before every agent run.
 
+**Paying**
+- The API key is in `~/.config/bigpace/api-key`, written by `bigpace-task key set` from stdin. Never pass it on a command line, and keep no copy on Windows.
+- Only `api-agent` and `api-auth` export it. Use `agent` for runs on the plan.
+- `managed-settings.json` must keep denying `ANTHROPIC_API_KEY` and that folder to commands. Without the first, an agent's shell can read the key.
+
 **Running Claude**
 - Always pass `--restricted`, `--safe-mode` and `--strict-mcp-config`.
 - Pass `--settings` that opens the current task: `{"sandbox":{"filesystem":{"allowRead":["<work>","<git>","/home/agent/.cargo"]}}}`. Without it git fails inside.
@@ -128,7 +134,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Agents have no network, so they can't add a dependency themselves: they edit the manifest and the app runs setup again.
 
 ## Limits of this sandbox
-- The `claude` process itself is not inside the command sandbox. It has network and its own login; agents reach those only through its tools.
+- The `claude` process itself is not inside the command sandbox. It has network and its own login, or the API key; agents reach those only through its tools.
 - The setup step runs package install scripts with registry access.
 - Every task downloads its dependencies again, and its caches take disk space until it is removed.
 - Distributions share one Linux kernel. This contains mistakes and ordinary malicious code, not a kernel exploit.
