@@ -461,11 +461,15 @@ impl Engine<'_> {
     /// Takes the commands a task set up as the project's own, now that its tests are merged.
     fn adopt_checks(&self, task: &Task) -> Result<()> {
         let mut project = self.store.project(&task.project)?;
+        // without a command, its tests were skipped: the project still has none
+        let Some(command) = &task.test_command else {
+            return Ok(());
+        };
         if project.gate != Gate::SetUp {
             return Ok(());
         }
         project.gate = Gate::Tests;
-        project.checks.test = task.test_command.clone().unwrap_or_default();
+        project.checks.test.clone_from(command);
         if task.setup_command.is_some() {
             project.checks.setup.clone_from(&task.setup_command);
         }

@@ -52,6 +52,7 @@ export type ActionKind =
   | 'request_changes'
   | 'answer'
   | 'retry'
+  | 'skip_tests'
   | 'pause'
   | 'stop'
   | 'open_pr'

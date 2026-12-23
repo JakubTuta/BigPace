@@ -24,7 +24,7 @@ A repository that gets a GitHub remote later is noticed when you open this page.
 |---|---|
 | **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. The **Setup** tab shows it. Press **Confirm and start** to take it as it is, or **Change** a line first: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets) |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
-| **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently |
+| **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
 
 A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
 

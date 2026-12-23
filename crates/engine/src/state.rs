@@ -72,7 +72,15 @@ pub enum Need {
     BaselineFailing {
         output: String,
     },
-    NoTestsWritten,
+    /// The person can have them written after all, or go on without.
+    NoTestsWritten {
+        /// Why, in the tester's words.
+        #[serde(default)]
+        reason: String,
+        /// The tester's view: this change needs none. Unsaid counts as not.
+        #[serde(default)]
+        expected: bool,
+    },
     /// The tester set tests up where there were none: the command is the person's to allow.
     ConfirmTests {
         command: String,
@@ -137,6 +145,8 @@ pub enum Event {
         tests: bool,
     },
     TestsWritten,
+    /// The person chose to go on without new tests.
+    TestsSkipped,
     ChecksPassed,
     ChecksFailed,
     ReviewPassed,
@@ -236,7 +246,7 @@ impl Need {
         match self {
             Need::SetupFailed { .. } => "Project setup failed".into(),
             Need::BaselineFailing { .. } => "Checks fail before any change".into(),
-            Need::NoTestsWritten => "The tester wrote no tests".into(),
+            Need::NoTestsWritten { .. } => "The tester wrote no tests".into(),
             Need::ConfirmTests { .. } => "Check the test command".into(),
             Need::NewTestsPass => "New tests pass before any change".into(),
             Need::NewTestsFail => "New tests fail although nothing should change".into(),
@@ -273,7 +283,7 @@ impl Need {
         match self {
             Need::SetupFailed { .. } => "Setup failed",
             Need::BaselineFailing { .. } => "Checks already fail",
-            Need::NoTestsWritten => "No tests written",
+            Need::NoTestsWritten { .. } => "No tests written",
             Need::ConfirmTests { .. } => "Confirm test command",
             Need::NewTestsPass => "New tests already pass",
             Need::NewTestsFail => "New tests fail",
@@ -298,6 +308,7 @@ impl Need {
             Need::SetupFailed { output } | Need::BaselineFailing { output } => Some(output),
             Need::Question { text } => Some(text),
             Need::ConfirmTests { command, .. } => Some(command),
+            Need::NoTestsWritten { reason, .. } => Some(reason.as_str()).filter(|r| !r.is_empty()),
             Need::CiFiles { files, .. } | Need::OnlyTests { files } => Some(files),
             Need::TestDisputed { reason, .. }
             | Need::Blocked { reason }
@@ -362,7 +373,7 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (Planning, Event::Planned { write_tests, .. }) => after_plan(write_tests),
         (PlanReady, Event::Approved { write_tests }) => after_plan(write_tests),
         (PlanReady, Event::ChangesRequested { .. }) => Planning,
-        (WritingTests, Event::TestsWritten) => Implementing { round: 1 },
+        (WritingTests, Event::TestsWritten | Event::TestsSkipped) => Implementing { round: 1 },
         (Implementing { round }, Event::ChecksPassed) => Reviewing { round: *round },
         (Implementing { round }, Event::ChecksFailed) => next_round(*round, Need::TestsFailing),
         (Reviewing { round }, Event::ReviewPassed) => Finishing { round: *round },

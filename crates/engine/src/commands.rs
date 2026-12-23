@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::billing::{self, Billing, Pay};
 use crate::github::Comment;
+use crate::pipeline::SETS_UP_TESTS;
 use crate::queue;
 use crate::sandbox::Sandbox;
 use crate::state::{Event, Need, State, transition};
@@ -223,6 +224,42 @@ pub fn approve(store: &Store, id: u64) -> Result<Task> {
         };
         let write_tests = plan.writes_tests();
         move_task(store, task, Event::Approved { write_tests })
+    })
+}
+
+/// Goes on without new tests, where the tester wrote none.
+pub fn skip_tests(store: &Store, id: u64) -> Result<Task> {
+    store.update_task(id, |task| {
+        let State::NeedsYou {
+            need: Need::NoTestsWritten { expected, .. },
+            ..
+        } = task.state
+        else {
+            bail!("only where the tester wrote no tests can they be skipped");
+        };
+        // A warning keeps the app from merging by itself, so there is one only where a test
+        // was missed, not where none is called for.
+        let set_up = store.project(&task.project)?.gate == Gate::SetUp;
+        let warning = if set_up {
+            task.warnings.retain(|warning| warning != SETS_UP_TESTS);
+            Some("the project still has no tests: nothing proves this works")
+        } else {
+            (!expected).then_some("no new tests: the tester wrote none, and you skipped them")
+        };
+        if let Some(warning) = warning
+            && !task.warnings.iter().any(|w| w == warning)
+        {
+            task.warnings.push(warning.into());
+        }
+        // what was asked for on a pull request is still the implementer's to hear
+        task.feedback = task
+            .pr
+            .is_some()
+            .then(|| "Change the pull request as the person has said.".into());
+        task.skip_tests = true;
+        task.limit_hits = 0;
+        store.log(id, "you skipped the new tests")?;
+        move_task(store, task, Event::Retried)
     })
 }
 

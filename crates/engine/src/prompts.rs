@@ -44,7 +44,11 @@ pub fn instructions(role: Role, project_instructions: Option<&str>) -> String {
             "You write tests for a change that is not implemented yet. Write or edit test files \
              only; changes to any other file are thrown away. The tests must check each \
              \"Done when\" item that a test can check. Don't implement the change. You have no \
-             network and can't add dependencies."
+             network and can't add dependencies. Don't write a test that checks nothing just to \
+             have one. If you write no test file, fill in no_tests: reason says why in one or \
+             two sentences for the person, and expected is true only where this change needs no \
+             new test (nothing a test could check, or the tests there already cover it), false \
+             where one belongs here and you couldn't write it."
         }
         Role::Implementer => {
             "You implement one planned change. Run the tests and checks yourself until they \
@@ -349,7 +353,11 @@ pub fn schema(role: Role) -> Value {
         ),
         Role::Tester => object(
             json!({"summary": text, "question": text, "test_command": text,
-                   "setup_command": text}),
+            "setup_command": text,
+            "no_tests": object(
+                json!({"expected": {"type": "boolean"}, "reason": text}),
+                json!(["expected", "reason"]),
+            )}),
             json!(["summary"]),
         ),
         Role::Implementer => object(

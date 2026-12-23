@@ -2014,7 +2014,103 @@ fn a_command_that_is_not_one_line_is_not_offered() {
         Gate::SetUp,
         vec![plan("feature"), setting_up("test\nrm -rf ~")],
     );
-    assert_eq!(*need(&fixture.run()), Need::NoTestsWritten);
+    assert!(matches!(
+        need(&fixture.run()),
+        Need::NoTestsWritten {
+            expected: false,
+            ..
+        }
+    ));
+}
+
+/// A tester that writes nothing, and answers with this.
+fn no_tests(answer: serde_json::Value) -> Turn {
+    Turn {
+        role: Role::Tester,
+        files: vec![],
+        end: AgentEnd::Ok(answer),
+    }
+}
+
+#[test]
+fn a_tester_that_finds_nothing_to_test_says_so_and_the_tests_can_be_skipped() {
+    let said = no_tests(json!({"summary": "none",
+        "no_tests": {"expected": true, "reason": "Only a label changes."}}));
+    let fixture = Fixture::new(false, vec![plan("feature"), said]);
+    assert_eq!(
+        *need(&fixture.run()),
+        Need::NoTestsWritten {
+            reason: "Only a label changes.".into(),
+            expected: true,
+        }
+    );
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    commands::skip_tests(&fixture.store, fixture.task).unwrap();
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used(), "the tester did not run again");
+    assert!(!task.skip_tests, "a later request for tests is heard");
+    assert!(task.warnings.is_empty(), "nothing was missed");
+}
+
+#[test]
+fn skipping_a_test_that_was_missed_is_marked_for_a_look() {
+    let said = no_tests(json!({"summary": "I could not reach the screen from a test."}));
+    let fixture = Fixture::new(false, vec![plan("feature"), said]);
+    assert_eq!(
+        *need(&fixture.run()),
+        Need::NoTestsWritten {
+            reason: "I could not reach the screen from a test.".into(),
+            expected: false,
+        }
+    );
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    commands::skip_tests(&fixture.store, fixture.task).unwrap();
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(
+        task.warnings,
+        ["no new tests: the tester wrote none, and you skipped them"]
+    );
+}
+
+#[test]
+fn skipping_tests_that_were_to_be_set_up_leaves_their_setup_out() {
+    let half = Turn {
+        role: Role::Tester,
+        files: vec![("vitest.config.ts", "export default {}")],
+        end: AgentEnd::Ok(json!({"summary": "no runner works here"})),
+    };
+    let fixture = without_tests(Gate::SetUp, vec![plan("feature"), half]);
+    assert!(matches!(need(&fixture.run()), Need::NoTestsWritten { .. }));
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    commands::skip_tests(&fixture.store, fixture.task).unwrap();
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Done);
+    let files = fixture.project(&["diff", "--name-only", "main", &task.branch]);
+    assert_eq!(files, "feature.txt\n");
+    assert_eq!(
+        task.warnings,
+        ["the project still has no tests: nothing proves this works"]
+    );
+}
+
+#[test]
+fn a_task_stopped_before_reasons_were_kept_is_still_read() {
+    let need: Need = serde_json::from_str(r#"{"kind":"no_tests_written"}"#).unwrap();
+    assert_eq!(
+        need,
+        Need::NoTestsWritten {
+            reason: String::new(),
+            expected: false,
+        }
+    );
+}
+
+#[test]
+fn tests_can_only_be_skipped_where_none_were_written() {
+    let fixture = Fixture::new(false, vec![]);
+    assert!(commands::skip_tests(&fixture.store, fixture.task).is_err());
 }
 
 #[test]

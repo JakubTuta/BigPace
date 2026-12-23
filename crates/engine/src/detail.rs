@@ -106,6 +106,8 @@ pub enum Kind {
     RequestChanges,
     Answer,
     Retry,
+    /// Goes on without the tests a tester didn't write.
+    SkipTests,
     Pause,
     Stop,
     OpenPr,
@@ -519,7 +521,10 @@ fn card(task: &Task, project: &Project) -> Vec<Card> {
                     command("See the difference", see),
                 ]
             }
-            Need::NoTestsWritten | Need::ResumeFailed => Vec::new(),
+            Need::NoTestsWritten { reason, .. } if !reason.is_empty() => {
+                vec![text("What the tester said", reason.clone())]
+            }
+            Need::NoTestsWritten { .. } | Need::ResumeFailed => Vec::new(),
         },
         _ => Vec::new(),
     }
@@ -753,11 +758,18 @@ fn actions(task: &Task) -> Vec<Action> {
                     list.push(action(Kind::HowToFix, "How to fix"));
                     list.push(action(Kind::Retry, "Try again"));
                 }
-                Need::NoTestsWritten
-                | Need::NewTestsPass
-                | Need::NewTestsFail
-                | Need::StepFailed { .. } => {
+                Need::NewTestsPass | Need::NewTestsFail | Need::StepFailed { .. } => {
                     list.push(with_note("Anything it should know?", "Try again"));
+                    list.extend(open_pr());
+                }
+                Need::NoTestsWritten { expected, .. } => {
+                    list.push(with_note("Anything it should know?", "Try again"));
+                    // the main button where the tester says there is nothing to test
+                    let skip = action(Kind::SkipTests, "Skip tests");
+                    match expected {
+                        true => list.insert(0, skip),
+                        false => list.push(skip),
+                    }
                     list.extend(open_pr());
                 }
                 Need::ConfirmTests { .. } => {
@@ -815,7 +827,7 @@ fn step_of(state: &State) -> Option<usize> {
         State::Reviewing { .. } => Some(4),
         State::Finishing { .. } | State::Checking { .. } | State::PrOpen => Some(5),
         State::NeedsYou { need, resume } => match need {
-            Need::NoTestsWritten
+            Need::NoTestsWritten { .. }
             | Need::NewTestsPass
             | Need::NewTestsFail
             | Need::ConfirmTests { .. } => Some(2),
@@ -928,7 +940,10 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
             Need::BaselineFailing { .. } => {
                 "The checks fail before any change, so there is nothing to compare with."
             }
-            Need::NoTestsWritten => "The tester finished without a test that can be run.",
+            Need::NoTestsWritten { expected: true, .. } => {
+                "The tester says this change needs no new test."
+            }
+            Need::NoTestsWritten { .. } => "The tester finished without a test that can be run.",
             Need::ConfirmTests { .. } => {
                 "The tester set up tests. Read the command before it is used."
             }
@@ -1144,6 +1159,19 @@ mod tests {
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });
         assert_eq!(offered(failing), [Retry, Stop]);
         assert_eq!(offered(State::Done), [Duplicate]);
+    }
+
+    #[test]
+    fn skipping_tests_stands_out_only_where_the_tester_sees_nothing_to_test() {
+        let none = |expected| {
+            let need = Need::NoTestsWritten {
+                reason: "why".into(),
+                expected,
+            };
+            offered(stuck(need, State::WritingTests))
+        };
+        assert_eq!(none(true), [Kind::SkipTests, Kind::Retry, Kind::Stop]);
+        assert_eq!(none(false), [Kind::Retry, Kind::SkipTests, Kind::Stop]);
     }
 
     #[test]

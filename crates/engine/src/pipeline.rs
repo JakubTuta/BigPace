@@ -1,6 +1,7 @@
 //! Runs the steps of a task. Each step does its work, checks the result itself and returns an
 //! event; the state machine decides what comes next.
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
@@ -44,7 +45,10 @@ pub struct Engine<'a> {
 
 #[derive(Deserialize)]
 struct WorkerAnswer {
+    summary: Option<String>,
     question: Option<String>,
+    /// From a tester that wrote none.
+    no_tests: Option<NoTests>,
     disputed_test: Option<Dispute>,
     /// From a tester asked to set tests up.
     test_command: Option<String>,
@@ -56,6 +60,14 @@ impl WorkerAnswer {
         let text = self.question.as_deref()?.trim();
         (!text.is_empty()).then(|| Event::Stuck(Need::Question { text: text.into() }))
     }
+}
+
+#[derive(Default, Deserialize)]
+struct NoTests {
+    #[serde(default)]
+    expected: bool,
+    #[serde(default)]
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +90,9 @@ struct SetupAnswer {
     reason: String,
     brief: String,
 }
+
+/// What a task that is to set up a project's tests is marked with.
+pub(crate) const SETS_UP_TESTS: &str = "this task sets up the tests: read them before merging";
 
 /// The most "Done when" items a suggestion adds.
 const MOST_SUGGESTED: usize = 5;
@@ -359,9 +374,7 @@ impl Engine<'_> {
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
         match project.gate {
             Gate::Tests => {}
-            Gate::SetUp => task
-                .warnings
-                .push("this task sets up the tests: read them before merging".into()),
+            Gate::SetUp => task.warnings.push(SETS_UP_TESTS.into()),
             Gate::Open => task
                 .warnings
                 .push("the project has no tests: nothing proves this works".into()),
@@ -491,10 +504,19 @@ impl Engine<'_> {
         } else {
             Expected::Pass
         };
-        if !task.verify_tests
-            && let Some(stuck) = self.run_tester(task, project, expected)?
-        {
-            return Ok(stuck);
+        if std::mem::take(&mut task.skip_tests) {
+            // what the tester left, such as a test configuration, is no part of the change
+            let key = task.key();
+            self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
+            self.sandbox.git(&key, &["clean", "-fdq"])?;
+            return Ok(Event::TestsSkipped);
+        }
+        let mut none = NoTests::default();
+        if !task.verify_tests {
+            match self.run_tester(task, project, expected)? {
+                ControlFlow::Break(stuck) => return Ok(stuck),
+                ControlFlow::Continue(said) => none = said,
+            }
         }
         task.verify_tests = false;
         let repo = self.repo(task);
@@ -506,8 +528,7 @@ impl Engine<'_> {
             .filter(|change| protect::is_test_file(&change.path))
             .collect();
         if tests.is_empty() {
-            task.feedback = Some("You wrote no test files.".into());
-            return Ok(Event::Stuck(Need::NoTestsWritten));
+            return self.no_tests(task, none);
         }
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(stuck);
@@ -555,7 +576,11 @@ impl Engine<'_> {
         if expected == Expected::Either {
             // what was asked for is still the implementer's to hear
             if !committed {
-                self.note(task, "the tester changed no tests")?;
+                let why = match none.reason.as_str() {
+                    "" => String::new(),
+                    reason => format!(": {reason}"),
+                };
+                self.note(task, &format!("the tester changed no tests{why}"))?;
             }
         } else {
             task.feedback = None;
@@ -563,26 +588,51 @@ impl Engine<'_> {
         Ok(Event::TestsWritten)
     }
 
-    /// Has the tests written, and keeps only what a tester may change. Returns what stops the
-    /// step there, if anything does.
+    /// Stops for the person where there is no test, with what the tester said about it.
+    fn no_tests(&self, task: &mut Task, said: NoTests) -> Result<Event> {
+        let asked = "You wrote no test files. Write them, or say in no_tests why there are none.";
+        // on an open pull request the feedback holds what was asked for, which still stands
+        task.feedback = Some(match task.feedback.take() {
+            Some(before) if task.pr.is_some() && !before.contains(asked) => {
+                format!("{before}\n{asked}")
+            }
+            Some(before) if task.pr.is_some() => before,
+            _ => asked.into(),
+        });
+        if !said.reason.is_empty() {
+            self.note(task, &format!("the tester wrote no tests: {}", said.reason))?;
+        }
+        Ok(Event::Stuck(Need::NoTestsWritten {
+            reason: said.reason,
+            expected: said.expected,
+        }))
+    }
+
+    /// Has the tests written, and keeps only what a tester may change. Breaks with what stops
+    /// the step there, and otherwise goes on with what the tester said about writing none.
     fn run_tester(
         &self,
         task: &mut Task,
         project: &Project,
         expected: Expected,
-    ) -> Result<Option<Event>> {
+    ) -> Result<ControlFlow<Event, NoTests>> {
         let set_up = project.gate == Gate::SetUp;
         let prompt = prompts::tester(task, project, expected, set_up);
         if let Some(stuck) = self.place_env(task, project)? {
-            return Ok(Some(stuck));
+            return Ok(ControlFlow::Break(stuck));
         }
         let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
             Answer::Got(answer) => answer,
-            Answer::Stop(event) => return Ok(Some(event)),
+            Answer::Stop(event) => return Ok(ControlFlow::Break(event)),
         };
         if let Some(question) = answer.question() {
-            return Ok(Some(question));
+            return Ok(ControlFlow::Break(question));
         }
+        let mut said = answer.no_tests.unwrap_or_default();
+        if said.reason.trim().is_empty() {
+            said.reason = answer.summary.unwrap_or_default();
+        }
+        said.reason = said.reason.trim().to_string();
         let repo = self.repo(task);
         let head = repo.head()?;
         for change in repo.stage_and_compare(&head)? {
@@ -597,14 +647,17 @@ impl Engine<'_> {
             }
         }
         if !set_up || task.test_command.is_some() {
-            return Ok(None);
+            return Ok(ControlFlow::Continue(said));
         }
         // a command the person reads and allows before it is the task's
         let Some(command) = one_command(answer.test_command) else {
             task.feedback = Some("Put the command that runs the tests in test_command.".into());
-            return Ok(Some(Event::Stuck(Need::NoTestsWritten)));
+            return Ok(ControlFlow::Break(Event::Stuck(Need::NoTestsWritten {
+                reason: "The tester set tests up without one command that runs them.".into(),
+                expected: false,
+            })));
         };
-        Ok(Some(Event::Stuck(Need::ConfirmTests {
+        Ok(ControlFlow::Break(Event::Stuck(Need::ConfirmTests {
             command,
             setup: one_command(answer.setup_command),
         })))

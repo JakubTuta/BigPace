@@ -113,6 +113,10 @@ fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result
                 _ => "Trying again.".into(),
             }
         }
+        Kind::SkipTests => {
+            commands::skip_tests(store, id)?;
+            "Going on without new tests.".into()
+        }
         Kind::Pause => {
             if commands::interrupt(store, id, Request::Pause, worker_running)? {
                 "Pausing. The current step is ending.".into()

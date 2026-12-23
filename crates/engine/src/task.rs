@@ -318,6 +318,9 @@ pub struct Task {
     pub branch: String,
     pub base_commit: Option<String>,
     pub tests_commit: Option<String>,
+    /// The person chose to go on without new tests; used up where the tester would run.
+    #[serde(default)]
+    pub skip_tests: bool,
     /// Set while a merge from the base branch has conflicts to resolve.
     #[serde(default)]
     pub merging: Option<Merging>,
@@ -437,6 +440,7 @@ impl Task {
             since: 0,
             base_commit: None,
             tests_commit: None,
+            skip_tests: false,
             merging: None,
             plan: None,
             feedback: None,

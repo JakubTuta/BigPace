@@ -43,6 +43,7 @@ On a GitHub project the second `approve` implements, opens the pull request and 
 | `bigpace task list`, `task show <id>` | Where tasks are, and one in full |
 | `bigpace task run <id>` | Sets up, starts, or tries again. `--note "..."` tells the agents something |
 | `bigpace task approve <id>` | Confirms the setup, or approves the plan |
+| `bigpace task skip-tests <id>` | Goes on without new tests, where the tester wrote none |
 | `bigpace task changes <id> "..."` | A different plan, or a change to the pull request. `--tests` if the tests must change too |
 | `bigpace task answer <id> "..."` | Answers an agent's question |
 | `bigpace task update <id>` | Brings the pull request up to date with its base branch |

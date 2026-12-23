@@ -162,6 +162,10 @@ enum TaskCommand {
     Approve {
         id: u64,
     },
+    /// Go on without new tests, where the tester wrote none
+    SkipTests {
+        id: u64,
+    },
     /// Bring an open pull request up to date with its base branch
     Update {
         id: u64,
@@ -653,6 +657,10 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             }
             follow(store, data, id)?;
         }
+        TaskCommand::SkipTests { id } => {
+            commands::skip_tests(store, id)?;
+            follow(store, data, id)?;
+        }
         TaskCommand::Update { id } => {
             commands::update(store, id)?;
             publish::disarm(store, &Gh, id)?;
@@ -794,6 +802,9 @@ fn report(store: &Store, task: &Task) -> Result<()> {
                 println!("\nAnswer with: bigpace task answer {id} \"...\"");
             } else {
                 println!("\nTry again with: bigpace task run {id} [--note \"...\"]");
+                if matches!(need, Need::NoTestsWritten { .. }) {
+                    println!("Or go on without them: bigpace task skip-tests {id}");
+                }
             }
         }
         State::Paused { .. } | State::Stopped { .. } => {
