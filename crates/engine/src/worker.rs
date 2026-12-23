@@ -270,19 +270,19 @@ mod tests {
     fn a_waiting_task_continues_when_its_time_has_come() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path();
+        let until = now() + 2;
         let waiting = State::Waiting {
-            until: now() + 2,
+            until,
             resume: Box::new(State::Planning),
         };
         let store = store_with(path, &[waiting]);
-        let started = Instant::now();
         let seen = Mutex::new(Vec::new());
         work(&store, &|id, _| {
-            seen.lock().unwrap().push(id);
+            seen.lock().unwrap().push((id, now()));
             finish(path, id)
         });
-        assert_eq!(*seen.lock().unwrap(), [1]);
-        assert!(started.elapsed() >= Duration::from_secs(1));
+        let seen = seen.into_inner().unwrap();
+        assert!(matches!(seen[..], [(1, at)] if at >= until), "{seen:?}");
     }
 
     #[test]
