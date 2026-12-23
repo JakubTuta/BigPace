@@ -59,17 +59,27 @@ impl Engine<'_> {
         }
 
         let open = match &task.pr {
-            Some(pr) => match self.forge.pr(github, pr.number)?.state {
-                PrState::Open => Some(pr.clone()),
-                PrState::Merged => {
-                    return Ok(Event::Stuck(Need::StepFailed {
-                        reason: "The pull request was merged while this was being changed. Make \
-                                 a new task for the rest."
-                            .into(),
-                    }));
+            Some(pr) => {
+                let status = self.forge.pr(github, pr.number)?;
+                match status.state {
+                    PrState::Open => {
+                        // a push would be refused: what others added has to be brought in first
+                        let theirs = &status.head;
+                        if *theirs != pr.head && !theirs.is_empty() && !repo.contains(theirs) {
+                            return Ok(Event::Stuck(Need::Outdated { why: pushed_why() }));
+                        }
+                        Some(pr.clone())
+                    }
+                    PrState::Merged => {
+                        return Ok(Event::Stuck(Need::StepFailed {
+                            reason: "The pull request was merged while this was being changed. \
+                                     Make a new task for the rest."
+                                .into(),
+                        }));
+                    }
+                    PrState::Closed => None,
                 }
-                PrState::Closed => None,
-            },
+            }
             None => None,
         };
         // withdrawn before the push, so that GitHub can't merge what it shouldn't
@@ -243,10 +253,20 @@ impl Engine<'_> {
                 .map(drop)
         };
         if status.conflicting == Some(true) {
-            return stuck(format!(
-                "The pull request conflicts with {}. Resolve it on GitHub, then try again.",
+            let why = format!(
+                "It conflicts with {}. Update merges it in and has the conflict resolved.",
                 task.pr_base(project)
-            ));
+            );
+            return self
+                .settle(task, Event::Stuck(Need::Outdated { why }), |_| {})
+                .map(drop);
+        }
+        // a failure of somebody else's commit can't be fixed before it is here
+        if status.head != pr.head && matches!(status.ci, Ci::Failed(_)) {
+            let why = pushed_why();
+            return self
+                .settle(task, Event::Stuck(Need::Outdated { why }), |_| {})
+                .map(drop);
         }
         let passed = || self.settle(task, Event::CiPassed, |_| {}).map(drop);
         match status.ci {
@@ -323,10 +343,16 @@ impl Engine<'_> {
             // not worked out yet: what was last known stands
             None => matches!(pr.alert, Some(Alert::Conflicts { .. })),
         };
+        // GitHub may still be describing the commit before the push
+        let pushed = !status.head.is_empty()
+            && status.head != pr.head
+            && now().saturating_sub(pr.pushed_at) >= SETTLE;
         let alert = if conflicts {
             Some(Alert::Conflicts {
                 base: task.pr_base(project).to_string(),
             })
+        } else if pushed {
+            Some(Alert::Pushed)
         } else if matches!(status.ci, Ci::Failed(_) | Ci::Halted(_)) {
             Some(Alert::CiFails)
         } else if status.review == Some(Decision::ChangesRequested) {
@@ -406,6 +432,10 @@ impl Engine<'_> {
 
 /// The folder of the user's repository that has `branch` checked out, if one does. Git won't
 /// update a branch under somebody's feet.
+fn pushed_why() -> String {
+    "Somebody has added commits to the branch on GitHub. Update brings them in.".into()
+}
+
 fn checked_out_in(repo: &Path, branch: &str) -> Result<Option<String>> {
     let list = projects::git(repo, &["worktree", "list", "--porcelain"])?;
     let wanted = format!("branch refs/heads/{branch}");

@@ -150,6 +150,10 @@ enum TaskCommand {
     Approve {
         id: u64,
     },
+    /// Bring an open pull request up to date with its base branch
+    Update {
+        id: u64,
+    },
     /// Ask for a different plan, or for a change to an open pull request
     Changes {
         id: u64,
@@ -585,6 +589,11 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             } else {
                 commands::approve(store, id)?;
             }
+            follow(store, data, id)?;
+        }
+        TaskCommand::Update { id } => {
+            commands::update(store, id)?;
+            publish::disarm(store, &Gh, id)?;
             follow(store, data, id)?;
         }
         TaskCommand::Changes { id, comment, tests } => {

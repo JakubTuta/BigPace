@@ -71,6 +71,17 @@ impl Sandbox for LocalSandbox {
         Ok(())
     }
 
+    fn receive(&self, task: &str, repo: &Path, refs: &[(&str, &str)]) -> Result<()> {
+        for (from, name) in refs {
+            let spec = format!("+{from}:refs/bigpace/{name}");
+            git(
+                &self.root.join(task),
+                &["fetch", "-q", repo.to_str().unwrap(), &spec],
+            )?;
+        }
+        Ok(())
+    }
+
     fn git(&self, task: &str, args: &[&str]) -> Result<String> {
         git(&self.root.join(task), args)
     }
@@ -146,6 +157,8 @@ struct FakeForge {
     /// GitHub has not worked out yet whether it conflicts.
     unsure: Cell<bool>,
     review: Cell<Option<Decision>>,
+    /// The head somebody else's push has left on GitHub.
+    theirs: RefCell<Option<String>>,
     /// What people have written on the pull request.
     said: RefCell<Vec<Comment>>,
 }
@@ -165,13 +178,19 @@ impl Default for FakeForge {
             unreachable: Cell::default(),
             unsure: Cell::default(),
             review: Cell::default(),
+            theirs: RefCell::default(),
             said: RefCell::default(),
         }
     }
 }
 
 impl Forge for FakeForge {
-    fn fetch(&self, _local: &Path, branch: &str) -> Result<String> {
+    fn fetch(&self, local: &Path, branch: &str) -> Result<String> {
+        // what others pushed is on GitHub only
+        let theirs = format!("refs/theirs/{branch}");
+        if git(local, &["rev-parse", "-q", "--verify", &theirs]).is_ok() {
+            return Ok(theirs);
+        }
         Ok(format!("refs/heads/{branch}"))
     }
 
@@ -205,7 +224,12 @@ impl Forge for FakeForge {
         ensure!(!self.unreachable.get(), "could not reach github.com");
         Ok(PrStatus {
             state: self.state.get(),
-            head: self.pushed.borrow().last().cloned().unwrap_or_default(),
+            head: self
+                .theirs
+                .borrow()
+                .clone()
+                .or_else(|| self.pushed.borrow().last().cloned())
+                .unwrap_or_default(),
             base: self.into.borrow().clone(),
             conflicting: (!self.unsure.get()).then(|| self.conflicting.get()),
             ci: self.ci.borrow().clone(),
@@ -1256,6 +1280,176 @@ fn comments_are_new_until_you_answer_them() {
     assert_eq!(fixture.called(), "Ready to merge", "that was answered");
 }
 
+/// Commits one file on top of `from`, and returns the commit. The branch there isn't moved.
+fn commit_on(fixture: &Fixture, from: &str, file: &str, content: &str) -> String {
+    let folder = fixture.folder.path().join("elsewhere");
+    let folder_name = folder.to_str().unwrap();
+    fixture.project(&["worktree", "add", "-q", "--detach", folder_name, from]);
+    let path = folder.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+    git(&folder, &["add", "-A"]).unwrap();
+    let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
+    git(&folder, &[&who[..], &["commit", "-qm", "theirs"]].concat()).unwrap();
+    let head = git(&folder, &["rev-parse", "HEAD"])
+        .unwrap()
+        .trim()
+        .to_string();
+    fixture.project(&["worktree", "remove", "--force", folder_name]);
+    head
+}
+
+/// The base branch moves on.
+fn commit_to_main(fixture: &Fixture, file: &str, content: &str) -> String {
+    let head = commit_on(fixture, "main", file, content);
+    // the project's own folder is on main
+    fixture.project(&["merge", "-q", "--ff-only", &head]);
+    head
+}
+
+/// Somebody else adds a commit to the task's branch on GitHub.
+fn push_as_sam(fixture: &Fixture, file: &str, content: &str) -> String {
+    let branch = fixture.store.task(1).unwrap().branch;
+    let head = commit_on(fixture, &branch, file, content);
+    fixture.project(&["update-ref", &format!("refs/theirs/{branch}"), &head]);
+    *fixture.forge.theirs.borrow_mut() = Some(head.clone());
+    head
+}
+
+#[test]
+fn an_update_merges_the_base_checks_and_reviews_it_and_pushes() {
+    let fixture = ready_pr();
+    let newer = commit_to_main(&fixture, "readme.txt", "a newer project");
+    commands::update(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    assert!(fixture.all_turns_used(), "no implementer");
+    assert_eq!(fixture.forge.pushed.borrow().len(), 2);
+    assert_eq!(task.base_commit.as_deref(), Some(newer.as_str()));
+    let parents = fixture.project(&["log", "-1", "--format=%P", &task.branch]);
+    assert_eq!(parents.split_whitespace().count(), 2, "a merge commit");
+    // the task's own change is still all that differs from the base
+    let files = fixture.project(&["diff", "--name-only", "main", &task.branch]);
+    assert_eq!(files, "feature.txt\n");
+}
+
+#[test]
+fn an_update_with_nothing_to_merge_leaves_the_pull_request_as_it_is() {
+    let fixture = ready_pr();
+    commands::update(&fixture.store, fixture.task).unwrap();
+    assert_eq!(fixture.advance().state, State::Checking { round: 1 });
+    assert_eq!(fixture.forge.pushed.borrow().len(), 1);
+}
+
+#[test]
+fn a_conflict_is_resolved_by_the_implementer_in_one_merge_commit() {
+    let fixture = ready_pr();
+    commit_to_main(&fixture, "feature.txt", "goodbye");
+    commands::update(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![
+        // leaves the markers in the first time
+        implementer(vec![]),
+        implementer(vec![("feature.txt", "hello")]),
+        reviewer(true),
+    ]);
+    let task = fixture.advance();
+    assert_eq!(
+        task.state,
+        State::Checking { round: 2 },
+        "{:?}",
+        task.results
+    );
+    assert!(fixture.all_turns_used());
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(prompts[3].contains("could not combine") && prompts[3].contains("feature.txt"));
+    assert!(prompts[4].contains("markers are still in"));
+    let content = fixture.project(&["show", &format!("{}:feature.txt", task.branch)]);
+    assert_eq!(content, "hello");
+    let parents = fixture.project(&["log", "-1", "--format=%P", &task.branch]);
+    assert_eq!(parents.split_whitespace().count(), 2);
+}
+
+#[test]
+fn commits_pushed_by_others_are_brought_in_without_an_agent_run() {
+    let fixture = ready_pr();
+    let theirs = push_as_sam(&fixture, "extra.txt", "from Sam");
+    assert_eq!(fixture.called(), "New commits on GitHub");
+
+    commands::update(&fixture.store, fixture.task).unwrap();
+    // there is nothing left to push, so there is nothing to check or review
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    let pr = task.pr.unwrap();
+    assert_eq!((pr.head, pr.alert), (theirs, None));
+    assert_eq!(fixture.forge.pushed.borrow().len(), 1);
+}
+
+#[test]
+fn an_update_keeps_the_commits_of_others_and_the_base() {
+    let fixture = ready_pr();
+    let theirs = push_as_sam(&fixture, "extra.txt", "from Sam");
+    commit_to_main(&fixture, "readme.txt", "a newer project");
+    commands::update(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+    assert_eq!(
+        task.state,
+        State::Checking { round: 1 },
+        "{:?}",
+        task.results
+    );
+    assert!(fixture.all_turns_used());
+    fixture.project(&["merge-base", "--is-ancestor", &theirs, &task.branch]);
+    assert_eq!(fixture.forge.pushed.borrow().len(), 2);
+}
+
+#[test]
+fn a_change_asked_for_after_others_pushed_needs_an_update_first() {
+    let fixture = ready_pr();
+    push_as_sam(&fixture, "extra.txt", "from Sam");
+    commands::request_changes(&fixture.store, fixture.task, "add notes", false).unwrap();
+    fixture.more(vec![implementer(vec![("notes.txt", "x")]), reviewer(true)]);
+    let task = fixture.advance();
+    assert!(
+        matches!(need(&task), Need::Outdated { .. }),
+        "{:?}",
+        task.state
+    );
+
+    // the update takes theirs in, and the change that was waiting goes out with it
+    commands::update(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+    assert_eq!(
+        task.state,
+        State::Checking { round: 1 },
+        "{:?}",
+        task.results
+    );
+    assert_eq!(fixture.forge.pushed.borrow().len(), 2);
+}
+
+#[test]
+fn a_conflict_in_a_test_file_is_left_to_you() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    commit_to_main(&fixture, "tests/names.txt", "hello");
+    fixture.run();
+    push_as_sam(&fixture, "tests/names.txt", "hello there");
+    commit_to_main(&fixture, "tests/names.txt", "good day");
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+
+    commands::update(&fixture.store, fixture.task).unwrap();
+    let task = fixture.advance();
+    let Need::Outdated { why } = need(&task) else {
+        panic!("{:?}", task.state);
+    };
+    assert!(why.contains("tests/names.txt"), "{why}");
+}
+
 #[test]
 fn a_github_task_opens_a_pull_request_and_is_followed_until_merged() {
     let fixture = Fixture::on_github(
@@ -1433,7 +1627,7 @@ fn a_closed_pull_request_and_a_conflict_need_you() {
     fixture.follow(true);
     assert!(matches!(
         need(&fixture.store.task(1).unwrap()),
-        Need::StepFailed { reason } if reason.contains("conflicts with main")
+        Need::Outdated { why } if why.contains("conflicts with main")
     ));
 }
 

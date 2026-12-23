@@ -113,6 +113,11 @@ MARK
     git -C "$source" -c user.name=v -c user.email=v@localhost commit -qm one
   git -C "$source" bundle create -q - refs/heads/main | bigpace-task create verify-t agent/x refs/heads/main >/dev/null 2>&1
   result yes "$([ -f "$made/a.txt" ] && echo yes || echo no)" "creates a task from a bundle"
+  git -C "$source" -c user.name=v -c user.email=v@localhost commit -qm two --allow-empty
+  git -C "$source" bundle create -q - refs/heads/main | bigpace-task receive verify-t +refs/heads/main:refs/bigpace/base >/dev/null 2>&1
+  result two "$(bigpace-git verify-t log -1 --format=%s refs/bigpace/base 2>/dev/null)" "brings later commits into a task"
+  git -C "$source" bundle create -q - refs/heads/main | bigpace-task receive verify-t +refs/heads/main:refs/heads/agent/x >/dev/null 2>&1
+  result 64 "$?" "those can't overwrite the task's own branch"
   bigpace-task run verify-t checks 'exit 3' >/dev/null 2>&1
   result 3 "$?" "a failing project command is reported as failing"
   result no "$(bigpace-task run verify-t checks 'cat ~/.ssh/verify-canary-ssh' >/dev/null 2>&1 && echo yes || echo no)" "project commands run sandboxed"

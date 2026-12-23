@@ -125,6 +125,11 @@ pub fn perform(store: &Store, outside: &Outside, id: u64, press: &Press) -> Resu
                 "Stopped. The work so far is kept.".into()
             }
         }
+        Kind::Update => {
+            commands::update(store, id)?;
+            publish::disarm(store, forge, id)?;
+            "Updating the pull request.".into()
+        }
         Kind::Remove => {
             commands::remove(store, id)?;
             "Removed.".into()

@@ -232,6 +232,10 @@ fn ensure_tests(store: &Store, task: &Task) -> Result<()> {
         store.project(&task.project)?.gate != Gate::Open,
         "the project has no tests to change"
     );
+    ensure!(
+        task.merging.is_none(),
+        "a merge is unfinished, and tests can't be written in the middle of it: ask without tests"
+    );
     Ok(())
 }
 
@@ -262,6 +266,18 @@ fn answered(task: &mut Task) {
     if let Some(pr) = &mut task.pr {
         pr.answered_at = now();
     }
+}
+
+/// Brings a task's pull request up to date with its base and with what others pushed to it.
+pub fn update(store: &Store, id: u64) -> Result<Task> {
+    store.update_task(id, |task| {
+        ensure!(task.pr.is_some(), "task {id} has no pull request");
+        task.limit_hits = 0;
+        if let Some(pr) = &mut task.pr {
+            pr.failed_head = None;
+        }
+        move_task(store, task, Event::Update)
+    })
 }
 
 /// Whether a task can be given comments from its pull request: it has one, and nothing is

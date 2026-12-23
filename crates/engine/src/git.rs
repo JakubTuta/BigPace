@@ -65,11 +65,13 @@ impl Repo<'_> {
         Ok(())
     }
 
-    /// Commits what is staged. Returns false if there was nothing to commit.
+    /// Commits what is staged. Returns false if there was nothing to commit. A merge that is
+    /// under way is committed even if it changes no file.
     pub fn commit(&self, author: (&str, &str), message: &str) -> Result<bool> {
-        if self
-            .git(&["diff", "--cached", "--name-only", "HEAD"])?
-            .is_empty()
+        if !self.merging()
+            && self
+                .git(&["diff", "--cached", "--name-only", "HEAD"])?
+                .is_empty()
         {
             return Ok(false);
         }
@@ -77,6 +79,65 @@ impl Repo<'_> {
         let email = format!("user.email={}", author.1);
         self.git(&["-c", &name, "-c", &email, "commit", "-q", "-m", message])?;
         Ok(true)
+    }
+
+    /// The commit a name stands for.
+    pub fn resolve(&self, name: &str) -> Result<String> {
+        let spec = format!("{name}^{{commit}}");
+        Ok(self
+            .git(&["rev-parse", "--verify", &spec])?
+            .trim()
+            .to_string())
+    }
+
+    /// Whether `commit` is in the history of the branch.
+    pub fn contains(&self, commit: &str) -> bool {
+        self.git(&["merge-base", "--is-ancestor", commit, "HEAD"])
+            .is_ok()
+    }
+
+    pub fn merging(&self) -> bool {
+        self.git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+            .is_ok()
+    }
+
+    /// Merges `from` without committing, and returns the files git could not combine. With
+    /// `forward`, a branch that is only behind is just moved up.
+    pub fn start_merge(
+        &self,
+        author: (&str, &str),
+        from: &str,
+        forward: bool,
+    ) -> Result<Vec<String>> {
+        let name = format!("user.name={}", author.0);
+        let email = format!("user.email={}", author.1);
+        let how = if forward { "--ff" } else { "--no-ff" };
+        let merged = self.git(&["-c", &name, "-c", &email, "merge", how, "--no-commit", from]);
+        let Err(error) = merged else {
+            return Ok(Vec::new());
+        };
+        let listing = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;
+        let conflicts: Vec<String> = listing
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(String::from)
+            .collect();
+        // it failed for another reason
+        if conflicts.is_empty() {
+            return Err(error);
+        }
+        Ok(conflicts)
+    }
+
+    pub fn abort_merge(&self) -> Result<()> {
+        self.git(&["merge", "--abort"])?;
+        Ok(())
+    }
+
+    /// Stages everything, conflicts as they stand, and names the tree that makes.
+    pub fn staged_tree(&self) -> Result<String> {
+        self.git(&["add", "-A"])?;
+        Ok(self.git(&["write-tree"])?.trim().to_string())
     }
 
     /// A file as it was at `commit`, never as it is in the folder, where it could be a link.

@@ -138,8 +138,12 @@ pub struct PullRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Alert {
-    Conflicts { base: String },
+    Conflicts {
+        base: String,
+    },
     CiFails,
+    /// Somebody else has added commits to its branch.
+    Pushed,
     ChangesRequested,
     NewComments,
     Approved,
@@ -151,11 +155,21 @@ impl Alert {
         match self {
             Alert::Conflicts { base } => format!("Conflicts with {base}"),
             Alert::CiFails => "CI fails".into(),
+            Alert::Pushed => "New commits on GitHub".into(),
             Alert::ChangesRequested => "Changes requested".into(),
             Alert::NewComments => "New comments".into(),
             Alert::Approved => "Approved".into(),
         }
     }
+}
+
+/// A merge the implementer is resolving.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Merging {
+    /// The folder as git left it: test files are kept to this, not to the last commit.
+    pub tree: String,
+    /// The files git could not combine.
+    pub conflicts: Vec<String>,
 }
 
 /// What stands between a change and "done" where tests are concerned.
@@ -287,6 +301,9 @@ pub struct Task {
     pub branch: String,
     pub base_commit: Option<String>,
     pub tests_commit: Option<String>,
+    /// Set while a merge from the base branch has conflicts to resolve.
+    #[serde(default)]
+    pub merging: Option<Merging>,
     pub plan: Option<Plan>,
     /// Passed to the next agent step: check failures, review findings or the user's comment.
     pub feedback: Option<String>,
@@ -401,6 +418,7 @@ impl Task {
             since: 0,
             base_commit: None,
             tests_commit: None,
+            merging: None,
             plan: None,
             feedback: None,
             review: None,

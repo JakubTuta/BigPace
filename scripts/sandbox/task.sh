@@ -7,6 +7,7 @@
 #                                        it on stdin
 #   usage                                the plan's limits, asked for on stdin
 #   create <task> <branch> <ref>         a git bundle holding <ref> on stdin
+#   receive <task> <refspec>...          a git bundle on stdin, fetched into refs/bigpace/
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
 #   put <task> <path>                    a file for the task folder on stdin
@@ -119,6 +120,16 @@ case $sub in
     cat >"$gitdir/incoming.bundle"
     bigpace-git "$name" fetch -q "$gitdir/incoming.bundle" "$start"
     bigpace-git "$name" checkout -q -b "$branch" FETCH_HEAD
+    rm "$gitdir/incoming.bundle"
+    ;;
+  receive)
+    # only refs of the app's own may be written to
+    for spec in "$@"; do
+      [[ $spec =~ ^\+refs/[^:[:space:]]+:refs/bigpace/[a-z]+$ ]] ||
+        { echo "bigpace-task: bad ref" >&2; exit 64; }
+    done
+    cat >"$gitdir/incoming.bundle"
+    bigpace-git "$name" fetch -q --no-tags "$gitdir/incoming.bundle" "$@"
     rm "$gitdir/incoming.bundle"
     ;;
   instructions)

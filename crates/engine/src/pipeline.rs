@@ -26,7 +26,7 @@ use crate::tools;
 use crate::worker::now;
 
 /// Never committed, whatever the project's .gitignore says.
-const ALWAYS_EXCLUDED: &str = "node_modules/\ntarget/\n.venv/\n__pycache__/\n*.pyc\n\
+pub(crate) const ALWAYS_EXCLUDED: &str = "node_modules/\ntarget/\n.venv/\n__pycache__/\n*.pyc\n\
                                .pytest_cache/\n.yarn/cache/\n.pnpm-store/\n";
 
 /// Automatic continues in a row, after usage limits, before a person is asked.
@@ -155,6 +155,7 @@ impl Engine<'_> {
             State::Implementing { round } => self.implement(task, project, round),
             State::Reviewing { .. } => self.review(task, project),
             State::Finishing { .. } => self.finish(task, project),
+            State::Updating => self.update(task, project),
             _ => bail!("there is no step for this state"),
         }
     }
@@ -169,7 +170,7 @@ impl Engine<'_> {
 
     /// Puts the project's test values into the task folder, afresh: what ran there since may
     /// have changed them. Returns what to tell the person if that can't be done.
-    fn place_env(&self, task: &mut Task, project: &Project) -> Result<Option<Event>> {
+    pub(crate) fn place_env(&self, task: &mut Task, project: &Project) -> Result<Option<Event>> {
         let Some(path) = &project.env_file else {
             return Ok(None);
         };
@@ -350,6 +351,7 @@ impl Engine<'_> {
         task.plan = None;
         task.review = None;
         task.feedback = None;
+        task.merging = None;
         task.check_report = None;
         task.warnings.clear();
         task.results.clear();
@@ -447,7 +449,7 @@ impl Engine<'_> {
     }
 
     /// How a round ended: kept for the panel, and put in the timeline.
-    fn record(&self, task: &mut Task, round: u32, ended: &str) -> Result<()> {
+    pub(crate) fn record(&self, task: &mut Task, round: u32, ended: &str) -> Result<()> {
         let line = format!("Round {round}: {ended}");
         self.note(task, &line)?;
         task.results.push(line);
@@ -455,7 +457,7 @@ impl Engine<'_> {
     }
 
     /// Keeps what setup and checks left in the folder out of the task, apart from `keep`.
-    fn exclude_leftovers(
+    pub(crate) fn exclude_leftovers(
         &self,
         task: &Task,
         repo: &Repo,
@@ -620,6 +622,17 @@ impl Engine<'_> {
         let key = task.key();
         let repo = self.repo(task);
         if let Some(dispute) = answer.disputed_test {
+            // a tester can't work in the middle of a merge
+            if task.merging.take().is_some() {
+                repo.abort_merge()?;
+                return Ok(Event::Stuck(Need::Outdated {
+                    why: format!(
+                        "While resolving the conflict, the implementer found the test in {} \
+                         wrong: {}. Resolve it on GitHub, then press Update.",
+                        dispute.file, dispute.reason
+                    ),
+                }));
+            }
             // The attempt is built on a test that may be wrong: start again from the commit.
             self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
             self.sandbox.git(&key, &["clean", "-fdq"])?;
@@ -634,16 +647,19 @@ impl Engine<'_> {
             }));
         }
 
-        // The test gate: everything the last commit protects goes back.
+        // The test gate: everything the last commit protects goes back. In a merge, what git
+        // made of it is what is protected.
         let head = repo.head()?;
-        let mut changes = repo.stage_and_compare(&head)?;
+        let merging = task.merging.clone();
+        let gate = merging.as_ref().map_or(&head, |merge| &merge.tree).clone();
+        let mut changes = repo.stage_and_compare(&gate)?;
         let mut undone = Vec::new();
         let gated = project.gate != Gate::Open;
         for change in changes
             .iter()
             .filter(|c| gated && protect::is_test_file(&c.path))
         {
-            repo.restore(&head, change)?;
+            repo.restore(&gate, change)?;
             undone.push(change.path.clone());
         }
         let mut problems = String::new();
@@ -652,7 +668,15 @@ impl Engine<'_> {
             self.note(task, &format!("undid changes to test files: {list}"))?;
             problems.push_str(&format!("Your changes to test files were undone: {list}\n"));
         }
-        if scripts_changed(&repo, &head) {
+        // a package.json with a conflict in it has no scripts to compare with
+        let unreadable = merging
+            .as_ref()
+            .is_some_and(|merge| merge.conflicts.iter().any(|path| path == "package.json"));
+        let scripts_at = match &task.base_commit {
+            Some(base) if unreadable => base,
+            _ => &gate,
+        };
+        if scripts_changed(&repo, scripts_at) {
             task.feedback = Some(
                 "You changed a script in package.json that was there already, or added one npm \
                  runs by itself. Put \"scripts\" back as it was. A new script of another name is \
@@ -666,8 +690,9 @@ impl Engine<'_> {
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(stuck);
         }
+        // after a merge, the base may have brought dependencies that aren't installed yet
         if let Some(setup) = &project.checks.setup
-            && changes.iter().any(|c| protect::is_manifest(&c.path))
+            && (merging.is_some() || changes.iter().any(|c| protect::is_manifest(&c.path)))
         {
             // a locked install refuses a manifest the lock file doesn't match yet
             let setup = unlocked(setup);
@@ -677,7 +702,21 @@ impl Engine<'_> {
                 self.record(task, round, "setup failed")?;
                 return Ok(Event::ChecksFailed);
             }
-            changes = repo.stage_and_compare(&head)?;
+            changes = repo.stage_and_compare(&gate)?;
+        }
+        if let Some(merge) = &merging {
+            let marked: Vec<&str> = merge
+                .conflicts
+                .iter()
+                .map(String::as_str)
+                .filter(|path| has_markers(repo.show_staged(path)))
+                .collect();
+            if !marked.is_empty() {
+                let files = marked.join(", ");
+                task.feedback = Some(format!("Conflict markers are still in: {files}"));
+                self.record(task, round, "conflicts are not resolved")?;
+                return Ok(Event::ChecksFailed);
+            }
         }
         for change in changes.iter().filter(|c| protect::is_check_config(&c.path)) {
             let warning = format!("{} changes how checks or commits work", change.path);
@@ -711,7 +750,9 @@ impl Engine<'_> {
         }
         // Commits what was staged before the checks ran, so their output stays out.
         let title = plain(&task.title);
-        let message = if task.pr.is_some() {
+        let message = if merging.is_some() {
+            format!("Merge the base branch into {}", task.branch)
+        } else if task.pr.is_some() {
             format!("{title}: fixes")
         } else if task.review.is_some() {
             format!("{title}: review fixes")
@@ -734,6 +775,7 @@ impl Engine<'_> {
         }
         task.check_report = Some(outcome.report);
         task.feedback = None;
+        task.merging = None;
         self.record(task, round, "checks passed")?;
         Ok(Event::ChecksPassed)
     }
@@ -844,7 +886,7 @@ pub(crate) fn one_command(command: Option<String>) -> Option<String> {
     fine.then_some(command)
 }
 
-fn author(project: &Project) -> (&str, &str) {
+pub(crate) fn author(project: &Project) -> (&str, &str) {
     (&project.author_name, &project.author_email)
 }
 
@@ -862,7 +904,7 @@ fn unlocked(setup: &str) -> String {
 }
 
 /// The line for git's exclude list that matches exactly this path.
-fn literal_pattern(path: &str) -> String {
+pub(crate) fn literal_pattern(path: &str) -> String {
     let mut pattern = String::from("/");
     for character in path.chars() {
         if matches!(character, '*' | '?' | '[' | '\\' | ' ') {
@@ -872,6 +914,14 @@ fn literal_pattern(path: &str) -> String {
     }
     pattern.push('\n');
     pattern
+}
+
+/// Whether a file still has the lines git puts around a conflict.
+fn has_markers(content: Option<String>) -> bool {
+    content.is_some_and(|text| {
+        text.lines()
+            .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> "))
+    })
 }
 
 /// npm runs these by itself while it installs.

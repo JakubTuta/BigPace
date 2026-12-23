@@ -30,6 +30,8 @@ pub trait Sandbox {
     /// A fresh repository for the task, on a new branch from the ref `start` of the user's
     /// repository.
     fn create(&self, task: &str, repo: &Path, start: &str, branch: &str) -> Result<()>;
+    /// Brings refs of the user's repository into the task, as `refs/bigpace/<name>`.
+    fn receive(&self, task: &str, repo: &Path, refs: &[(&str, &str)]) -> Result<()>;
     /// Git on the task. Fails if git fails.
     fn git(&self, task: &str, args: &[&str]) -> Result<String>;
     /// Downloads the toolchains the project asks for; later commands find them.
@@ -117,6 +119,20 @@ impl Sandbox for WslSandbox {
         let bundle = host_git(repo, &["bundle", "create", "-", start])?;
         let finished = self.task_command(&["create", task, branch, start], &bundle, GIT_LIMIT)?;
         expect_ok(&finished, "creating the task in the sandbox")
+    }
+
+    fn receive(&self, task: &str, repo: &Path, refs: &[(&str, &str)]) -> Result<()> {
+        let mut bundle = vec!["bundle", "create", "-"];
+        bundle.extend(refs.iter().map(|(from, _)| *from));
+        let bundle = host_git(repo, &bundle)?;
+        let specs: Vec<String> = refs
+            .iter()
+            .map(|(from, name)| format!("+{from}:refs/bigpace/{name}"))
+            .collect();
+        let mut args = vec!["receive", task];
+        args.extend(specs.iter().map(String::as_str));
+        let finished = self.task_command(&args, &bundle, GIT_LIMIT)?;
+        expect_ok(&finished, "bringing commits into the sandbox")
     }
 
     fn git(&self, task: &str, args: &[&str]) -> Result<String> {
@@ -253,5 +269,61 @@ mod tests {
 
         assert!(fetched.ok, "{}", fetched.output);
         assert!(ran.output.starts_with("v20."), "{}", ran.output);
+    }
+
+    #[test]
+    #[ignore = "needs the bigpace WSL distribution"]
+    fn later_commits_are_brought_in_and_merged() {
+        let folder = tempfile::tempdir().unwrap();
+        let repo = folder.path();
+        let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+        let commit = |name: &str, content: &str| {
+            std::fs::write(repo.join(name), content).unwrap();
+            host_git(repo, &["add", "-A"]).unwrap();
+            host_git(repo, &[&who[..], &["commit", "-qm", name]].concat()).unwrap();
+        };
+        host_git(repo, &["init", "-q", "-b", "main"]).unwrap();
+        commit("a.txt", "one");
+        let sandbox = WslSandbox {
+            temp: repo.to_path_buf(),
+            cancel: Cancel::default(),
+        };
+        let task = "test-merge";
+        sandbox.create(task, repo, "main", "work").unwrap();
+        let folder = crate::git::Repo {
+            sandbox: &sandbox,
+            task: task.into(),
+            keep_out: Vec::new(),
+        };
+        sandbox.put(task, "a.txt", b"mine").unwrap();
+        folder.stage_and_compare("HEAD").unwrap();
+        folder.commit(("Me", "me@example.com"), "mine").unwrap();
+
+        commit("a.txt", "theirs");
+        sandbox
+            .receive(task, repo, &[("refs/heads/main", "base")])
+            .unwrap();
+        let conflicts = folder
+            .start_merge(("Me", "me@example.com"), "refs/bigpace/base", false)
+            .unwrap();
+        assert_eq!(conflicts, ["a.txt"]);
+        assert!(folder.merging());
+        let marked = folder.staged_tree().unwrap();
+        assert!(folder.show(&marked, "a.txt").unwrap().contains("<<<<<<< "));
+        folder.abort_merge().unwrap();
+        assert!(!folder.merging());
+
+        host_git(repo, &["reset", "-q", "--hard", "HEAD~1"]).unwrap();
+        commit("b.txt", "new");
+        sandbox
+            .receive(task, repo, &[("refs/heads/main", "base")])
+            .unwrap();
+        let conflicts = folder
+            .start_merge(("Me", "me@example.com"), "refs/bigpace/base", false)
+            .unwrap();
+        assert!(conflicts.is_empty());
+        folder.commit(("Me", "me@example.com"), "merge").unwrap();
+        assert!(folder.contains("refs/bigpace/base"));
+        sandbox.remove(task).unwrap();
     }
 }

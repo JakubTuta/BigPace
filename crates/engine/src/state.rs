@@ -29,6 +29,8 @@ pub enum State {
         #[serde(default = "first_round")]
         round: u32,
     },
+    /// Merging into an open pull request what its base and its branch have got since.
+    Updating,
     /// The branch is kept; there is no pull request.
     Done,
     /// The pull request is open and CI hasn't finished.
@@ -105,6 +107,10 @@ pub enum Need {
     OnlyTests {
         files: String,
     },
+    /// The pull request's branch and GitHub have grown apart.
+    Outdated {
+        why: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +142,8 @@ pub enum Event {
     ReviewPassed,
     ReviewFailed,
     Exported,
+    /// The person asked for the pull request to be brought up to date.
+    Update,
     /// Pushed, with a pull request open.
     Published,
     CiPassed,
@@ -203,6 +211,7 @@ impl State {
             }
             State::Reviewing { round } => format!("Reviewing, round {round} of {max_rounds}"),
             State::Finishing { .. } => "Finishing".into(),
+            State::Updating => "Updating the pull request".into(),
             State::Done => "Branch kept".into(),
             State::Checking { .. } => "Waiting for CI".into(),
             State::PrOpen => "PR ready for you".into(),
@@ -242,6 +251,7 @@ impl Need {
             Need::CiFiles { .. } => "The change edits CI files".into(),
             Need::PrClosed => "Pull request closed without merging".into(),
             Need::OnlyTests { .. } => "Only tests would have changed".into(),
+            Need::Outdated { .. } => "The pull request needs updating".into(),
         }
     }
 
@@ -278,6 +288,7 @@ impl Need {
             Need::CiFiles { .. } => "CI files changed",
             Need::PrClosed => "Pull request closed",
             Need::OnlyTests { .. } => "Only tests to change",
+            Need::Outdated { .. } => "Needs updating",
         }
     }
 
@@ -291,6 +302,7 @@ impl Need {
             Need::TestDisputed { reason, .. }
             | Need::Blocked { reason }
             | Need::StepFailed { reason } => Some(reason),
+            Need::Outdated { why } => Some(why),
             _ => None,
         }
     }
@@ -359,6 +371,20 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (Finishing { round }, Event::Published) => Checking { round: *round },
         (Checking { .. }, Event::CiPassed) => PrOpen,
         (Checking { round }, Event::ChecksFailed) => next_round(*round, Need::CiFailing),
+        (
+            Checking { .. }
+            | PrOpen
+            | NeedsYou {
+                need: Need::CiFailing | Need::OnlyTests { .. } | Need::Outdated { .. },
+                ..
+            },
+            Event::Update,
+        ) => Updating,
+        // what it merged is checked, and then reviewed like any other change
+        (Updating, Event::ChecksPassed) => Reviewing { round: 1 },
+        (Updating, Event::ChecksFailed) => Implementing { round: 1 },
+        // there was nothing to merge
+        (Updating, Event::Published) => Checking { round: 1 },
         // you may merge the pull request whatever the task is doing about it
         (Checking { .. } | PrOpen | NeedsYou { .. } | Stopped { .. }, Event::Merged) => Merged,
         // an open pull request, also one that is stuck on what can be said of it
@@ -582,6 +608,26 @@ mod tests {
         let stopped = step(open.clone(), Event::Stop);
         assert_eq!(step(stopped, Event::Retried), open);
         assert!(transition(&State::Merged, Event::Stop, 3).is_err());
+    }
+
+    #[test]
+    fn an_update_is_checked_and_reviewed_like_any_change() {
+        let updating = step(State::PrOpen, Event::Update);
+        assert_eq!(updating, State::Updating);
+        assert!(updating.is_running());
+        assert_eq!(
+            step(updating.clone(), Event::ChecksPassed),
+            State::Reviewing { round: 1 }
+        );
+        assert_eq!(
+            step(updating.clone(), Event::ChecksFailed),
+            State::Implementing { round: 1 }
+        );
+        assert_eq!(
+            step(updating, Event::Published),
+            State::Checking { round: 1 }
+        );
+        assert!(transition(&State::Done, Event::Update, 3).is_err());
     }
 
     #[test]

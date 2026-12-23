@@ -81,6 +81,8 @@ pub enum Kind {
     Duplicate,
     /// Forgets a stopped task and throws away its work.
     Delete,
+    /// Merges into an open pull request what its base and its branch have got since.
+    Update,
     /// The app shows the system check.
     HowToFix,
 }
@@ -438,11 +440,18 @@ fn actions(task: &Task) -> Vec<Action> {
         State::Checking { .. } => {
             list.extend(open_pr());
             list.push(changes("pull request", "Send"));
+            list.push(action(Kind::Update, "Update"));
             list.push(stop());
         }
         State::PrOpen => {
             list.extend(open_pr());
             list.push(changes("pull request", "Send"));
+            // the main button where only an update will help
+            let update = action(Kind::Update, "Update");
+            match alert_of(task) {
+                Some(Alert::Conflicts { .. } | Alert::Pushed) => list.insert(0, update),
+                _ => list.push(update),
+            }
         }
         State::Waiting { .. } => list.push(stop()),
         State::Paused { .. } => {
@@ -485,6 +494,14 @@ fn actions(task: &Task) -> Vec<Action> {
                 Need::TestsFailing | Need::ReviewOpen | Need::CiFailing => {
                     let confirm = format!("Start {} new rounds", task.max_rounds);
                     list.push(with_note("What should it try differently?", &confirm));
+                    list.extend(open_pr());
+                    // a base branch that has moved on is a common reason for CI to fail
+                    if *need == Need::CiFailing && task.pr.is_some() {
+                        list.push(action(Kind::Update, "Update"));
+                    }
+                }
+                Need::Outdated { .. } => {
+                    list.push(action(Kind::Update, "Update"));
                     list.extend(open_pr());
                 }
                 Need::Question { .. } => list.push(asking(
@@ -534,6 +551,7 @@ fn actions(task: &Task) -> Vec<Action> {
                 Need::OnlyTests { .. } => {
                     list.push(changes("pull request", "Send"));
                     list.extend(open_pr());
+                    list.push(action(Kind::Update, "Update"));
                 }
             }
             list.push(stop());
@@ -544,7 +562,8 @@ fn actions(task: &Task) -> Vec<Action> {
         | State::WritingTests
         | State::Implementing { .. }
         | State::Reviewing { .. }
-        | State::Finishing { .. } => {
+        | State::Finishing { .. }
+        | State::Updating => {
             list.push(action(Kind::Pause, "Pause"));
             list.push(stop());
         }
@@ -559,7 +578,7 @@ fn step_of(state: &State) -> Option<usize> {
         State::SettingUp | State::SetupReady => Some(0),
         State::Preparing | State::Planning | State::PlanReady => Some(1),
         State::WritingTests => Some(2),
-        State::Implementing { .. } => Some(3),
+        State::Implementing { .. } | State::Updating => Some(3),
         State::Reviewing { .. } => Some(4),
         State::Finishing { .. } | State::Checking { .. } | State::PrOpen => Some(5),
         State::NeedsYou { need, resume } => match need {
@@ -603,7 +622,8 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         | State::WritingTests
         | State::Implementing { .. }
         | State::Reviewing { .. }
-        | State::Finishing { .. } => {
+        | State::Finishing { .. }
+        | State::Updating => {
             if working {
                 "Working on its own. You don't need to do anything."
             } else {
@@ -617,7 +637,10 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         }
         State::Checking { .. } => "CI is running on the pull request.",
         State::PrOpen if alert_of(task).is_some() => match alert_of(task) {
-            Some(Alert::Conflicts { .. }) => "It can't be merged until the conflict is resolved.",
+            Some(Alert::Conflicts { .. }) => {
+                "It can't be merged until the conflict is resolved. Update does that."
+            }
+            Some(Alert::Pushed) => "Somebody has added commits to its branch on GitHub.",
             Some(Alert::CiFails) => "CI fails on the pull request now.",
             Some(Alert::ChangesRequested) => "A reviewer asked for changes on GitHub.",
             Some(Alert::NewComments) => "Somebody has written on it since you last answered.",
@@ -672,6 +695,7 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
                 "These files run on GitHub with the repository's secrets once pushed."
             }
             Need::PrClosed => "The pull request was closed without merging.",
+            Need::Outdated { .. } => "GitHub and the task's branch have grown apart.",
             Need::OnlyTests { .. } => {
                 "The implementer may not change tests, so nothing changed. Ask for the change \
                  again, and say that the tests need to change too."
@@ -890,6 +914,7 @@ fn sections(
                 ],
             )],
             Need::StepFailed { reason } => said("What happened", reason),
+            Need::Outdated { why } => said("Why", why),
             Need::OnlyTests { files } => vec![section(
                 "Test files it tried to change",
                 files.lines().map(Into::into).collect(),
