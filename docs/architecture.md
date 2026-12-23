@@ -22,7 +22,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | 0 | Intake | Me | Local form or GitHub issue: project, title, description and "Done when". Issues wait in an inbox until I add them. Nothing runs by itself |
 | 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose effort, rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
 | 2 | Prepare | App | New repository from the latest base branch, the toolchains the project pins, setup command, baseline check run. Already failing: ask me |
-| 3 | Plan | Planner, unless setup said none | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
+| 3 | Plan | Planner, unless setup or you said none | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
 | 4 | Approve | Me | Always for GitHub issues, Critical tasks and risky areas; otherwise per setting (on by default) |
 | 5 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
 | 6 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |

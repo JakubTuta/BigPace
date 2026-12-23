@@ -24,7 +24,7 @@ use crate::reviews;
 use crate::sandbox::CommandResult;
 use crate::settings::Settings;
 use crate::store::Request;
-use crate::task::{Checks, Effort, Finish, Gate, Size};
+use crate::task::{Checks, Effort, Finish, Gate, SetupNotes, Size};
 
 fn git(folder: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
@@ -1905,10 +1905,21 @@ fn a_test_env_file_reaches_the_task_and_is_never_committed() {
 }
 
 #[test]
-fn a_task_from_an_issue_waits_for_you_to_see_the_plan() {
+fn a_task_from_an_issue_waits_for_you_to_see_the_plan_unless_you_say_otherwise() {
     let fixture = Fixture::on_github(Finish::PullRequest, vec![]);
+    let project = fixture.store.project("demo").unwrap();
+    let settings = Settings {
+        plan_first: false,
+        ..Settings::default()
+    };
+    fixture.change(|task| newtask::start_from(task, &project, &settings));
     commands::start(&fixture.store, fixture.task, None).unwrap();
     assert_eq!(fixture.advance().state, State::PlanReady);
+
+    let turns = vec![good_implementer(), reviewer(true)];
+    let fixture = Fixture::on_github(Finish::PullRequest, turns);
+    commands::start(&fixture.store, fixture.task, None).unwrap();
+    assert_eq!(fixture.advance().state, State::Checking { round: 1 });
 }
 
 #[test]
@@ -2150,7 +2161,60 @@ fn setup_suggests_and_waits_then_a_task_without_a_plan_goes_straight_to_the_chan
 }
 
 #[test]
-fn setup_cannot_drop_the_plan_where_it_is_locked_or_choose_how_a_task_ends() {
+fn a_risky_task_you_run_without_a_plan_is_still_yours_to_merge() {
+    let turns = vec![setup_turn("small", false, &["Payments"])];
+    let fixture = not_set_up(Fixture::on_github(Finish::AutoMerge, vec![]));
+    *fixture.agent.turns.borrow_mut() = turns.into();
+    let task = fixture.run();
+    assert!(task.plan_step, "setup can't drop it");
+
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    let mut chosen = newtask::as_suggested(&fixture.store, fixture.task).unwrap();
+    (chosen.plan, chosen.approve_plan) = (false, false);
+    newtask::confirm(&fixture.store, fixture.task, chosen).unwrap();
+    assert_eq!(fixture.advance().state, State::Checking { round: 1 });
+    assert!(
+        fixture.forge.merges.borrow().is_empty(),
+        "not left to GitHub"
+    );
+    *fixture.forge.ci.borrow_mut() = Ci::Passed;
+    assert_eq!(fixture.follow(true), State::PrOpen);
+    assert!(
+        fixture.forge.merges.borrow().is_empty(),
+        "nor done by the app"
+    );
+    let detail =
+        crate::detail::detail(&fixture.store, fixture.folder.path(), fixture.task, now()).unwrap();
+    assert_eq!(detail.cautions, ["Risky area: Payments"]);
+}
+
+#[test]
+fn a_planner_that_finds_more_risk_than_you_were_told_of_waits_for_you() {
+    let risky = |areas: &[&str]| Turn {
+        role: Role::Planner,
+        files: vec![],
+        end: AgentEnd::Ok(json!({"summary": "add it", "task_type": "docs",
+            "steps": ["write feature.txt"], "risky_areas": areas, "questions": []})),
+    };
+    let setup = |areas: &[&str]| SetupNotes {
+        risky_areas: areas.iter().map(|area| area.to_string()).collect(),
+        ..SetupNotes::default()
+    };
+    // you turned approval off knowing of the payments
+    let fixture = Fixture::new(
+        false,
+        vec![risky(&["Payments"]), good_implementer(), reviewer(true)],
+    );
+    fixture.change(|task| task.setup = Some(setup(&["Payments"])));
+    assert_eq!(fixture.run().state, State::Done);
+
+    let fixture = Fixture::new(false, vec![risky(&["Payments", "Sign-in"])]);
+    fixture.change(|task| task.setup = Some(setup(&["Payments"])));
+    assert_eq!(fixture.run().state, State::PlanReady);
+}
+
+#[test]
+fn setup_cannot_drop_the_plan_where_it_is_advised_or_choose_how_a_task_ends() {
     let turns = vec![setup_turn("critical", false, &["Payments"])];
     let fixture = not_set_up(Fixture::new(false, turns));
     fixture.change(|task| task.finish = Finish::AutoMerge);

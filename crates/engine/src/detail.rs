@@ -238,10 +238,9 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
     let history = store.history(id)?;
 
     let mut cautions = Vec::new();
-    if let Some(plan) = &task.plan
-        && !plan.risky_areas.is_empty()
-    {
-        cautions.push(format!("Risky area: {}", plan.risky_areas.join(", ")));
+    let risky = task.risky_areas();
+    if !risky.is_empty() {
+        cautions.push(format!("Risky area: {}", risky.join(", ")));
     }
     cautions.extend(task.warnings.iter().map(|w| format!("Check this: {w}")));
     let followed = task.state.is_watched()

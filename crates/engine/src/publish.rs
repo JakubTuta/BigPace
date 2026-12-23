@@ -488,12 +488,8 @@ pub(crate) fn merges_itself(task: &Task) -> bool {
 fn risk(task: &Task) -> Option<&'static str> {
     if task.size == Size::Critical {
         Some("the task is critical")
-    } else if task
-        .plan
-        .as_ref()
-        .is_some_and(|p| !p.risky_areas.is_empty())
-    {
-        Some("the plan touches risky areas")
+    } else if !task.risky_areas().is_empty() {
+        Some("it touches risky areas")
     } else if !task.warnings.is_empty() {
         Some("there is something to check first")
     } else {

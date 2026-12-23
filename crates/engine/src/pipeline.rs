@@ -432,11 +432,15 @@ impl Engine<'_> {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
-        // an issue is someone else's text: you see what an agent makes of it first
+        // risk you weren't told of when you chose to skip the approval
+        let known = task.setup.as_ref().map(|setup| &setup.risky_areas);
+        let more_risk = plan
+            .risky_areas
+            .iter()
+            .any(|area| !known.is_some_and(|known| known.contains(area)));
         let needs_approval = task.plan_first
-            || task.issue.is_some()
             || task.size == Size::Critical
-            || !plan.risky_areas.is_empty()
+            || more_risk
             || !plan.questions.is_empty();
         allow_for_gate(&mut plan, project);
         let write_tests = plan.writes_tests();
@@ -857,9 +861,9 @@ fn suggest(task: &mut Task, answer: SetupAnswer) {
         brief: answer.brief.trim().into(),
         risky_areas: answer.risky_areas,
     });
-    let locked = task.plan_locked().is_some();
-    task.plan_step = answer.plan || locked;
-    task.plan_first |= locked;
+    let advised = task.plan_advised();
+    task.plan_step = answer.plan || advised;
+    task.plan_first |= advised;
     if task.size == Size::Critical && task.finish == Finish::AutoMerge {
         task.finish = Finish::PullRequest;
     }

@@ -372,21 +372,23 @@ impl Task {
         }
     }
 
-    /// Why this task's plan is written and approved whatever was chosen, if it is.
-    pub fn plan_locked(&self) -> Option<&'static str> {
-        if self.issue.is_some() {
-            Some("Always on for a task from an issue")
-        } else if self.size == Size::Critical {
-            Some("Always on for critical tasks")
-        } else if self
-            .setup
-            .as_ref()
-            .is_some_and(|s| !s.risky_areas.is_empty())
-        {
-            Some("Always on where a risky area is touched")
-        } else {
-            None
+    /// Whether a plan is advised: it is on unless the person turns it off, and setup can't.
+    pub fn plan_advised(&self) -> bool {
+        // an issue is someone else's text
+        self.issue.is_some() || self.size == Size::Critical || !self.risky_areas().is_empty()
+    }
+
+    /// What setup and the planner found the change to touch.
+    pub fn risky_areas(&self) -> Vec<&str> {
+        let setup = self.setup.iter().flat_map(|setup| &setup.risky_areas);
+        let plan = self.plan.iter().flat_map(|plan| &plan.risky_areas);
+        let mut areas: Vec<&str> = Vec::new();
+        for area in setup.chain(plan) {
+            if !areas.contains(&area.as_str()) {
+                areas.push(area);
+            }
         }
+        areas
     }
 
     /// The task's folder name inside the sandbox.

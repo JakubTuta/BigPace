@@ -62,7 +62,7 @@ You get a Windows notification when this changes.
 
 ## GitHub issues
 
-**New issues**, under your tasks, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue always shows you its plan first.
+**New issues**, under your tasks, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue, or one that touches a risky area, starts with the plan and its approval switched on. You can switch them off when you confirm the setup; only a critical task keeps them.
 
 "Done when" is read from a list under a `Done when` or `Acceptance criteria` heading. Only the title and description are read, not the comments.
 

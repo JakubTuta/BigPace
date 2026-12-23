@@ -248,7 +248,7 @@ fn fill(task: &mut Task, new: &NewTask, checked: Checked) {
 /// What a task in a project starts from, before setup and the person have their say.
 pub fn start_from(task: &mut Task, project: &Project, settings: &settings::Settings) {
     let defaults = settings::defaults(project, settings);
-    // an issue is someone else's text: its plan is always shown first
+    // an issue is someone else's text: its plan is shown first unless you say otherwise
     task.plan_first = defaults.plan_first || task.issue.is_some();
     task.max_rounds = defaults.max_rounds;
     task.finish = defaults.finish;
@@ -352,8 +352,6 @@ pub struct SetupForm {
     pub efforts: Efforts,
     pub max_rounds: u32,
     pub finish: Finish,
-    /// Why the plan and its approval stay on whatever size is chosen.
-    pub locked: Option<String>,
     /// The project has tests, so whether to write them first is a choice.
     pub has_tests: bool,
     pub usual: Usual,
@@ -386,12 +384,6 @@ pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
             }
         })
         .collect();
-    // what stays locked at any size
-    let locked = Task {
-        size: Size::Normal,
-        ..task.clone()
-    }
-    .plan_locked();
     Ok(SetupForm {
         size: task.size,
         plan: task.plan_step,
@@ -403,7 +395,6 @@ pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
             .unwrap_or_else(|| models::efforts_for(task.size)),
         max_rounds: task.max_rounds,
         finish: task.finish,
-        locked: locked.map(String::from),
         has_tests: project.gate == Gate::Tests,
         usual: Usual {
             small: usual(Size::Small),
@@ -483,9 +474,10 @@ pub fn confirm(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
         task.state = transition(&task.state, Event::Confirmed, task.max_rounds)?;
         task.done_when = done_when;
         task.size = chosen.size;
-        let locked = task.plan_locked().is_some();
-        task.plan_step = chosen.plan || locked;
-        task.plan_first = locked || (chosen.plan && chosen.approve_plan);
+        // a critical task is planned and approved whatever was chosen; the rest is yours to say
+        let critical = task.size == Size::Critical;
+        task.plan_step = chosen.plan || critical;
+        task.plan_first = critical || (chosen.plan && chosen.approve_plan);
         task.tests_first = chosen.tests_first;
         task.models = Some(chosen.models);
         task.efforts = Some(chosen.efforts);
@@ -588,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn a_critical_task_and_one_from_an_issue_keep_their_plan() {
+    fn only_a_critical_task_keeps_its_plan_whatever_you_choose() {
         let (_folder, store) = store();
         let task = create(&store, filled()).unwrap();
         let chosen = Confirm {
@@ -634,7 +626,7 @@ mod tests {
             ..chosen
         };
         let task = confirm(&store, task.id, chosen).unwrap();
-        assert!(task.plan_step && task.plan_first);
+        assert!(!task.plan_step && !task.plan_first, "it is yours to say");
     }
 
     #[test]

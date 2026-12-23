@@ -122,7 +122,7 @@ function Fields({ id, seen, running, onDone, form }: Props & { form: SetupForm }
     finishes.find((f) => f.value === values.finish && !f.unavailable) ??
     finishes.find((f) => !f.unavailable);
 
-  const locked = form.locked ?? (critical ? 'Always on for critical tasks' : null);
+  const locked = critical ? 'Always on for critical tasks' : null;
   const plan = !!locked || values.plan;
   const approve = !!locked || (values.plan && values.approve);
   const keepFixing = values.rounds > 1;

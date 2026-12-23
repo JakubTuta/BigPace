@@ -202,8 +202,6 @@ export interface SetupForm {
   efforts: Efforts;
   max_rounds: number;
   finish: Finish;
-  /** Why the plan and its approval stay on whatever size is chosen. */
-  locked: string | null;
   has_tests: boolean;
   usual: Record<Size, { models: Models; efforts: Efforts }>;
   finishes: FinishOption[];
