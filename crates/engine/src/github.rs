@@ -1,6 +1,7 @@
 //! Everything that reaches GitHub. It runs on Windows with the user's own `git` and `gh` logins;
 //! nothing here is available to agents.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -28,7 +29,7 @@ pub struct Issue {
 
 /// Something somebody wrote on a pull request: in the conversation, with a review, or on a
 /// line of code.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Comment {
     /// Tells it from the pull request's other comments.
     pub id: String,
@@ -36,6 +37,17 @@ pub struct Comment {
     pub body: String,
     /// The file and line, for one on the code.
     pub place: Option<String>,
+    /// When it was written, as `2026-01-31T08:00:00Z`.
+    pub at: String,
+    /// Written by whoever opened the pull request: the person themself.
+    pub own: bool,
+}
+
+/// What the reviews of a pull request come to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    ChangesRequested,
+    Approved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,8 +75,12 @@ pub struct PrStatus {
     /// The newest commit on the pull request, and the branch it goes into.
     pub head: String,
     pub base: String,
-    pub conflicting: bool,
+    /// None while GitHub is still working it out.
+    pub conflicting: Option<bool>,
     pub ci: Ci,
+    /// The GitHub Actions jobs that failed, to read their logs.
+    pub failed_jobs: Vec<String>,
+    pub review: Option<Decision>,
 }
 
 pub struct NewPr<'a> {
@@ -87,6 +103,8 @@ pub trait Forge {
     fn open_pr(&self, repo: &str, pr: &NewPr) -> Result<(u64, String)>;
     fn describe_pr(&self, repo: &str, number: u64, body: &str) -> Result<()>;
     fn pr(&self, repo: &str, number: u64) -> Result<PrStatus>;
+    /// The end of what failed jobs printed; nothing where it can't be read.
+    fn job_logs(&self, repo: &str, jobs: &[String]) -> String;
     /// What people have written on the pull request, oldest first.
     fn comments(&self, repo: &str, number: u64) -> Result<Vec<Comment>>;
     /// Why GitHub can't be left to merge into `base`, or nothing if it can.
@@ -356,7 +374,7 @@ impl Forge for Gh {
             "-R",
             repo,
             "--json",
-            "state,headRefOid,baseRefName,mergeable,statusCheckRollup",
+            "state,headRefOid,baseRefName,mergeable,statusCheckRollup,reviewDecision,reviews",
         ])?;
         let state = match view["state"].as_str() {
             Some("MERGED") => PrState::Merged,
@@ -365,18 +383,23 @@ impl Forge for Gh {
         };
         let empty = Vec::new();
         let checks = view["statusCheckRollup"].as_array().unwrap_or(&empty);
-        let mut ci = verdict(checks);
-        if let Ci::Failed(names) = &ci {
-            let logs = failed_logs(repo, checks);
-            ci = Ci::Failed(format!("{names}\n{logs}"));
-        }
         Ok(PrStatus {
             state,
             head: view["headRefOid"].as_str().unwrap_or_default().to_string(),
             base: view["baseRefName"].as_str().unwrap_or_default().to_string(),
-            conflicting: view["mergeable"] == "CONFLICTING",
-            ci,
+            conflicting: match view["mergeable"].as_str() {
+                Some("CONFLICTING") => Some(true),
+                Some("MERGEABLE") => Some(false),
+                _ => None,
+            },
+            ci: verdict(checks),
+            failed_jobs: failed_jobs(checks),
+            review: decision(&view),
         })
+    }
+
+    fn job_logs(&self, repo: &str, jobs: &[String]) -> String {
+        failed_logs(repo, jobs)
     }
 
     fn comments(&self, repo: &str, number: u64) -> Result<Vec<Comment>> {
@@ -388,7 +411,7 @@ impl Forge for Gh {
             "-R",
             repo,
             "--json",
-            "comments,reviews",
+            "author,comments,reviews",
         ])?;
         // the newest hundred: on a long pull request those are the ones still to answer
         let on_code = gh_json(&[
@@ -458,15 +481,19 @@ impl Forge for Gh {
 fn comments(view: &Value, on_code: &Value) -> Vec<Comment> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let mut said = Vec::new();
+    let opener = text(&view["author"]["login"]);
     let mut add = |id: String, author: &Value, body: &Value, place: Option<String>, at: &Value| {
+        let author = text(&author["login"]);
         let comment = Comment {
             id,
-            author: text(&author["login"]),
+            own: !opener.is_empty() && author == opener,
+            author,
             body: text(body).trim().to_string(),
             place,
+            at: text(at),
         };
         if !comment.body.is_empty() {
-            said.push((text(at), comment));
+            said.push(comment);
         }
     };
     for (list, at) in [("comments", "createdAt"), ("reviews", "submittedAt")] {
@@ -484,8 +511,39 @@ fn comments(view: &Value, on_code: &Value) -> Vec<Comment> {
         let id = format!("code-{}", one["id"]);
         add(id, &one["user"], &one["body"], place, &one["created_at"]);
     }
-    said.sort_by(|a, b| a.0.cmp(&b.0));
-    said.into_iter().map(|(_, comment)| comment).collect()
+    said.sort_by(|a, b| a.at.cmp(&b.at));
+    said
+}
+
+/// What the reviews come to. GitHub only says where the repository requires reviews, so
+/// otherwise it is what each reviewer said last.
+fn decision(view: &Value) -> Option<Decision> {
+    let required = view["reviewDecision"].as_str().unwrap_or_default();
+    match required {
+        "CHANGES_REQUESTED" => return Some(Decision::ChangesRequested),
+        "APPROVED" => return Some(Decision::Approved),
+        _ => {}
+    }
+    // oldest first, so a later opinion takes the place of an earlier one
+    let mut opinions = BTreeMap::new();
+    for review in view["reviews"].as_array().into_iter().flatten() {
+        let author = review["author"]["login"].as_str().unwrap_or_default();
+        match review["state"].as_str() {
+            Some("CHANGES_REQUESTED") => opinions.insert(author, Decision::ChangesRequested),
+            Some("APPROVED") => opinions.insert(author, Decision::Approved),
+            Some("DISMISSED") => opinions.remove(author),
+            // a comment changes nobody's mind
+            _ => None,
+        };
+    }
+    if opinions.values().any(|&o| o == Decision::ChangesRequested) {
+        Some(Decision::ChangesRequested)
+    } else if required == "REVIEW_REQUIRED" {
+        // approved by somebody, and still not by enough
+        None
+    } else {
+        opinions.values().next().copied()
+    }
 }
 
 /// What a pull request's checks add up to. Check runs and commit statuses are shaped differently.
@@ -525,23 +583,23 @@ fn verdict(checks: &[Value]) -> Ci {
     }
 }
 
-/// The logs of failed GitHub Actions jobs. Other services only give a name.
-fn failed_logs(repo: &str, checks: &[Value]) -> String {
-    let mut logs = String::new();
-    for check in checks
+/// The failed GitHub Actions jobs. Other services only give a name.
+fn failed_jobs(checks: &[Value]) -> Vec<String> {
+    checks
         .iter()
         .filter(|check| check["conclusion"] == "FAILURE")
-    {
-        let job = check["detailsUrl"]
-            .as_str()
-            .and_then(|url| url.split_once("/job/"))
-            .map(|(_, job)| job.split(['?', '#']).next().unwrap_or(job));
-        if let Some(job) = job
-            && let Ok(log) = gh(
-                &["run", "view", "--job", job, "-R", repo, "--log-failed"],
-                "",
-            )
-        {
+        .filter_map(|check| {
+            let (_, job) = check["detailsUrl"].as_str()?.split_once("/job/")?;
+            Some(job.split(['?', '#']).next().unwrap_or(job).to_string())
+        })
+        .collect()
+}
+
+fn failed_logs(repo: &str, jobs: &[String]) -> String {
+    let mut logs = String::new();
+    for job in jobs {
+        let args = ["run", "view", "--job", job, "-R", repo, "--log-failed"];
+        if let Ok(log) = gh(&args, "") {
             logs.push_str(&log);
         }
     }
@@ -695,6 +753,7 @@ mod tests {
     #[test]
     fn comments_of_all_three_kinds_are_read_oldest_first() {
         let view = json!({
+            "author": {"login": "kim"},
             "comments": [{"id": "IC_1", "author": {"login": "sam"}, "body": " Second. ",
                 "createdAt": "2026-01-02T00:00:00Z"}],
             "reviews": [
@@ -712,7 +771,26 @@ mod tests {
         let words: Vec<&str> = said.iter().map(|c| c.body.as_str()).collect();
         assert_eq!(words, ["First.", "Second.", "Third."]);
         assert_eq!(said[0].id, "code-7");
+        let own: Vec<bool> = said.iter().map(|c| c.own).collect();
+        assert_eq!(own, [false, false, true]);
         assert_eq!(said[0].place.as_deref(), Some("src/a.rs:3"));
+    }
+
+    #[test]
+    fn reviews_come_to_what_each_reviewer_said_last() {
+        let by = |who: &str, state: &str| json!({"author": {"login": who}, "state": state});
+        let of = |required: &str, reviews: Vec<Value>| {
+            decision(&json!({"reviewDecision": required, "reviews": reviews}))
+        };
+        assert_eq!(of("", vec![]), None);
+        let asked = vec![by("sam", "CHANGES_REQUESTED"), by("sam", "COMMENTED")];
+        assert_eq!(of("", asked.clone()), Some(Decision::ChangesRequested));
+        let then_approved = [asked, vec![by("sam", "APPROVED")]].concat();
+        assert_eq!(of("", then_approved.clone()), Some(Decision::Approved));
+        assert_eq!(of("REVIEW_REQUIRED", then_approved), None);
+        let dismissed = vec![by("kim", "APPROVED"), by("kim", "DISMISSED")];
+        assert_eq!(of("", dismissed), None);
+        assert_eq!(of("APPROVED", vec![]), Some(Decision::Approved));
     }
 
     #[test]

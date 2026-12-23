@@ -10,6 +10,7 @@ use crate::sandbox::Sandbox;
 use crate::state::{Event, Need, State, transition};
 use crate::store::{Request, Store};
 use crate::task::{Gate, Task};
+use crate::worker::now;
 
 /// Moves a task that nobody is working on, and records it in its history.
 fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
@@ -251,8 +252,16 @@ pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Re
         task.notes.push(comment.to_string());
         task.feedback = Some(format!("Change the {what} as the person has said."));
         task.limit_hits = 0;
+        answered(task);
         move_task(store, task, Event::ChangesRequested { tests })
     })
+}
+
+/// What was on the pull request until now has been answered.
+fn answered(task: &mut Task) {
+    if let Some(pr) = &mut task.pr {
+        pr.answered_at = now();
+    }
 }
 
 /// Whether a task can be given comments from its pull request: it has one, and nothing is
@@ -306,6 +315,7 @@ pub fn send_comments(store: &Store, id: u64, comments: &[Comment], tests: bool) 
             task.sent_comments.push(comment.id.clone());
         }
         task.limit_hits = 0;
+        answered(task);
         if task.state.is_watched() {
             task.feedback = Some("Change the pull request as the quoted comments ask.".into());
         } else if let Some(pr) = &mut task.pr {

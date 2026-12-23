@@ -185,6 +185,8 @@ fn every_piece_of_work_is_told_once_in_its_own_section() {
             auto_merge: false,
             failed_head: None,
             problem: None,
+            alert: None,
+            answered_at: 0,
         });
     });
     fixture.task("shop", "Export", |task| {
@@ -211,6 +213,8 @@ fn every_piece_of_work_is_told_once_in_its_own_section() {
             auto_merge: false,
             failed_head: None,
             problem: None,
+            alert: None,
+            answered_at: 0,
         });
     });
     fixture.task("shop", "Dropped", |task| {

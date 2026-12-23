@@ -126,6 +126,36 @@ pub struct PullRequest {
     /// Why it could not be looked at on GitHub, the last time it was tried.
     #[serde(default)]
     pub problem: Option<String>,
+    /// What has happened to it on GitHub that the person should hear of, once it is theirs.
+    #[serde(default)]
+    pub alert: Option<Alert>,
+    /// When the person last had the agents change it (Unix seconds).
+    #[serde(default)]
+    pub answered_at: u64,
+}
+
+/// What stands out about a pull request that waits for the person, the most pressing first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Alert {
+    Conflicts { base: String },
+    CiFails,
+    ChangesRequested,
+    NewComments,
+    Approved,
+}
+
+impl Alert {
+    /// As the list, the panel and a notification say it.
+    pub fn title(&self) -> String {
+        match self {
+            Alert::Conflicts { base } => format!("Conflicts with {base}"),
+            Alert::CiFails => "CI fails".into(),
+            Alert::ChangesRequested => "Changes requested".into(),
+            Alert::NewComments => "New comments".into(),
+            Alert::Approved => "Approved".into(),
+        }
+    }
 }
 
 /// What stands between a change and "done" where tests are concerned.

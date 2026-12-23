@@ -15,7 +15,7 @@ use crate::overview;
 use crate::queue;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
-use crate::task::{Finding, Gate, Plan, Project, Task};
+use crate::task::{Alert, Finding, Gate, Plan, Project, Task};
 
 /// Rounds listed under "Latest result".
 const RESULTS_SHOWN: usize = 4;
@@ -181,7 +181,10 @@ fn tone(text: &str) -> Tone {
         Tone::Needs
     } else if starts(&["CI failed", "could not"]) {
         Tone::Failed
+    } else if text == "on GitHub: Approved" {
+        Tone::Passed
     } else if starts(&[
+        "on GitHub:",
         "undid ",
         "no CI ran",
         "not merging",
@@ -613,6 +616,14 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
             "GitHub merges it once the repository's rules are met."
         }
         State::Checking { .. } => "CI is running on the pull request.",
+        State::PrOpen if alert_of(task).is_some() => match alert_of(task) {
+            Some(Alert::Conflicts { .. }) => "It can't be merged until the conflict is resolved.",
+            Some(Alert::CiFails) => "CI fails on the pull request now.",
+            Some(Alert::ChangesRequested) => "A reviewer asked for changes on GitHub.",
+            Some(Alert::NewComments) => "Somebody has written on it since you last answered.",
+            Some(Alert::Approved) => "A reviewer approved it.",
+            None => unreachable!("guarded above"),
+        },
         State::PrOpen => {
             if no_ci(history) {
                 "The review passed. No CI ran on the pull request."
@@ -668,6 +679,10 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         },
     };
     Ok(text.into())
+}
+
+fn alert_of(task: &Task) -> Option<&Alert> {
+    task.pr.as_ref()?.alert.as_ref()
 }
 
 fn section(title: &str, lines: Vec<String>) -> Section {
@@ -748,6 +763,7 @@ fn pull_request(task: &Task, history: &[Entry]) -> Vec<Section> {
     };
     let checks = match task.state {
         State::Checking { .. } => "CI checks: running",
+        State::PrOpen if alert_of(task) == Some(&Alert::CiFails) => "CI checks: failing",
         State::PrOpen if no_ci(history) => "CI checks: none ran",
         State::PrOpen => "CI checks: passed",
         State::Merged => "Merged",

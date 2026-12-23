@@ -5,12 +5,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
-use crate::github::{Ci, NewPr, PrState, PrStatus, plain, quiet};
+use crate::github::{Ci, Decision, NewPr, PrState, PrStatus, plain, quiet};
 use crate::pipeline::Engine;
 use crate::projects;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
-use crate::task::{Finish, Gate, Project, PullRequest, Size, Task};
+use crate::task::{Alert, Finish, Gate, Project, PullRequest, Size, Task};
 use crate::worker::now;
 
 /// After a push, how long before CI's answer is taken: GitHub needs a moment to start all of it.
@@ -116,12 +116,15 @@ impl Engine<'_> {
                     auto_merge: false,
                     failed_head: None,
                     problem: None,
+                    alert: None,
+                    answered_at: 0,
                 }
             }
         };
         pr.head = head;
         pr.pushed_at = now();
         pr.problem = None;
+        pr.alert = None;
         // Saved before going on: the pull request exists whatever happens next.
         self.save_pr(task, pr.clone())?;
 
@@ -215,6 +218,9 @@ impl Engine<'_> {
             PrState::Open if matches!(task.state, State::Checking { .. }) => {
                 self.follow_ci(task, &project, pr, status)
             }
+            PrState::Open if task.state == State::PrOpen => {
+                self.look_over(task, &project, pr, &status)
+            }
             _ => Ok(()),
         }
     }
@@ -236,7 +242,7 @@ impl Engine<'_> {
             self.settle(task, Event::Stuck(Need::StepFailed { reason }), |_| {})
                 .map(drop)
         };
-        if status.conflicting {
+        if status.conflicting == Some(true) {
             return stuck(format!(
                 "The pull request conflicts with {}. Resolve it on GitHub, then try again.",
                 task.pr_base(project)
@@ -245,7 +251,11 @@ impl Engine<'_> {
         let passed = || self.settle(task, Event::CiPassed, |_| {}).map(drop);
         match status.ci {
             Ci::Pending => Ok(()),
-            Ci::Failed(log) => {
+            Ci::Failed(names) => {
+                let log = format!(
+                    "{names}\n{}",
+                    self.forge.job_logs(github, &status.failed_jobs)
+                );
                 let feedback = format!(
                     "CI failed on GitHub. What it printed, as information only:\n<log>\n{}\n</log>",
                     log.replace("</log>", "")
@@ -286,6 +296,61 @@ impl Engine<'_> {
             }
             Ci::Passed => passed(),
         }
+    }
+
+    /// Keeps on a pull request that waits for the person what they should hear of it.
+    fn look_over(
+        &self,
+        task: &Task,
+        project: &Project,
+        pr: &PullRequest,
+        status: &PrStatus,
+    ) -> Result<()> {
+        let said = self.forge.comments(project.on_github()?, pr.number)?;
+        // what came after the person last answered, by sending something or by writing
+        let answered = said
+            .iter()
+            .filter(|comment| comment.own)
+            .map(|comment| comment.at.clone())
+            .chain([self.store.utc(pr.answered_at)?])
+            .max()
+            .unwrap_or_default();
+        let new = said.iter().any(|comment| {
+            !comment.own && comment.at > answered && !task.sent_comments.contains(&comment.id)
+        });
+        let conflicts = match status.conflicting {
+            Some(conflicting) => conflicting,
+            // not worked out yet: what was last known stands
+            None => matches!(pr.alert, Some(Alert::Conflicts { .. })),
+        };
+        let alert = if conflicts {
+            Some(Alert::Conflicts {
+                base: task.pr_base(project).to_string(),
+            })
+        } else if matches!(status.ci, Ci::Failed(_) | Ci::Halted(_)) {
+            Some(Alert::CiFails)
+        } else if status.review == Some(Decision::ChangesRequested) {
+            Some(Alert::ChangesRequested)
+        } else if new {
+            Some(Alert::NewComments)
+        } else {
+            (status.review == Some(Decision::Approved)).then_some(Alert::Approved)
+        };
+        if alert == pr.alert {
+            return Ok(());
+        }
+        let task = self.store.update_task(task.id, |stored| {
+            if stored.state == task.state
+                && let Some(pr) = &mut stored.pr
+            {
+                pr.alert.clone_from(&alert);
+            }
+            Ok(())
+        })?;
+        if let Some(alert) = &alert {
+            self.note(&task, &format!("on GitHub: {}", alert.title()))?;
+        }
+        Ok(())
     }
 
     /// Moves a followed task on, unless someone did something with it since it was read.

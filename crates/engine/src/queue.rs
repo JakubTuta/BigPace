@@ -260,6 +260,8 @@ mod tests {
             auto_merge: false,
             failed_head: None,
             problem: None,
+            alert: None,
+            answered_at: 0,
         }
     }
 

@@ -10,7 +10,7 @@ use crate::billing::{self, Billing, Pay};
 use crate::queue::{self, Advance};
 use crate::state::{Need, State};
 use crate::store::Store;
-use crate::task::Task;
+use crate::task::{Alert, Task};
 
 /// Done tasks stay in the list this long.
 const DONE_KEPT: u64 = 7 * 24 * 60 * 60;
@@ -249,7 +249,7 @@ fn label(task: &Task, store: &Store) -> Result<String> {
     let rounds = task.max_rounds;
     Ok(match &task.state {
         State::Ready => "Ready to start".into(),
-        State::PrOpen => "Ready to merge".into(),
+        State::PrOpen => alert(task).unwrap_or_else(|| "Ready to merge".into()),
         State::Checking { .. } => "PR open: CI running".into(),
         State::Waiting { until, .. } => {
             format!("Waiting for limit reset until {}", store.clock(*until)?)
@@ -283,7 +283,11 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         State::Finishing { .. } => running("Finishing"),
         State::Checking { .. } => running("Waiting for CI"),
         State::PlanReady => (Needs, Icon::Needs, "Plan ready".into()),
-        State::PrOpen => (Needs, Icon::Needs, "Ready to merge".into()),
+        State::PrOpen => (
+            Needs,
+            Icon::Needs,
+            alert(task).unwrap_or_else(|| "Ready to merge".into()),
+        ),
         State::NeedsYou { need, .. } => (Needs, Icon::Needs, need.short().into()),
         State::Waiting { until, .. } => (
             Waiting,
@@ -295,6 +299,11 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         State::Done => (Done, Icon::Done, "Branch kept".into()),
         State::Merged => (Done, Icon::Done, "Merged".into()),
     })
+}
+
+/// What stands out about the task's pull request, if anything.
+fn alert(task: &Task) -> Option<String> {
+    task.pr.as_ref()?.alert.as_ref().map(Alert::title)
 }
 
 fn duration(seconds: u64) -> String {

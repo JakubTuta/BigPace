@@ -290,7 +290,12 @@ fn stats_report(store: &Store) -> Result<()> {
 }
 
 fn label(store: &Store, task: &Task) -> Result<String> {
-    let label = task.state.label(task.max_rounds);
+    let mut label = task.state.label(task.max_rounds);
+    if task.state == State::PrOpen
+        && let Some(alert) = task.pr.as_ref().and_then(|pr| pr.alert.as_ref())
+    {
+        label = format!("{label}: {}", alert.title());
+    }
     Ok(match task.state {
         State::Waiting { until, .. } => format!("{label} until {}", store.clock(until)?),
         _ => label,
