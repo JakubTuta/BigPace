@@ -13,6 +13,5 @@ bigpace-engine = { path = "../crates/engine" }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-winrt-notification = "0.8"

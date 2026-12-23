@@ -396,7 +396,6 @@ export interface Settings {
   billing: Billing;
   /** While the plan is at its limit, go on with API credits instead of waiting. */
   switch_at_limit: boolean;
-  quick_add: boolean;
   notes: NoteSettings;
 }
 

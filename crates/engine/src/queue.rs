@@ -1,5 +1,5 @@
 //! Queues and scheduled starts: which held task may start, and what the others wait for. A held
-//! task stays `New`; only the worker releases it.
+//! task stays `Ready`; only the worker releases it.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

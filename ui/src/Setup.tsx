@@ -1,4 +1,4 @@
-// What a new install sees first. The design's notes folder is not here: it is chosen in
+// What a new install sees first. The notes folder is not asked for here: it is chosen in
 // Settings.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -327,27 +327,20 @@ function SignIn({ step, onBack, onNext }: StepProps) {
   );
 }
 
-interface Choices {
-  atLogin: boolean;
-  quickAdd: boolean;
-}
-
 interface StartupProps extends StepProps {
-  choices: Choices;
-  onChoose: (choices: Choices) => void;
+  atLogin: boolean;
+  onChoose: (atLogin: boolean) => void;
 }
 
-/** Both are on to begin with, and nothing is changed before Continue. */
-function Startup({ step, choices, onChoose, onBack, onNext }: StartupProps) {
+/** On to begin with, and nothing is changed before Continue. */
+function Startup({ step, atLogin, onChoose, onBack, onNext }: StartupProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const apply = async () => {
     setBusy(true);
     setError(null);
     try {
-      await setStartAtLogin(choices.atLogin);
-      const page = await readSettings();
-      await saveSettings({ ...page.settings, quick_add: choices.quickAdd });
+      await setStartAtLogin(atLogin);
       onNext();
     } catch (reason) {
       setError(String(reason));
@@ -367,14 +360,8 @@ function Startup({ step, choices, onChoose, onBack, onNext }: StartupProps) {
         <Switch
           name="Start at login"
           hint="So queued tasks keep moving"
-          on={choices.atLogin}
-          onChange={(atLogin) => onChoose({ ...choices, atLogin })}
-        />
-        <Switch
-          name="Quick add from anywhere"
-          hint="Ctrl + Shift + D opens a new task"
-          on={choices.quickAdd}
-          onChange={(quickAdd) => onChoose({ ...choices, quickAdd })}
+          on={atLogin}
+          onChange={onChoose}
         />
         {error && (
           <p role="alert" className="action-error">
@@ -433,7 +420,7 @@ function FirstProject({ step, added, onAdded, onBack, onNext }: FirstProjectProp
 
 export function Setup({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
-  const [choices, setChoices] = useState<Choices>({ atLogin: true, quickAdd: true });
+  const [atLogin, setAtLogin] = useState(true);
   const [added, setAdded] = useState<Found | null>(null);
   const [error, setError] = useState<string | null>(null);
   const back = () => setStep(step - 1);
@@ -466,7 +453,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {step === 0 && <Tools step={step} onNext={next} />}
       {step === 1 && <SignIn step={step} onBack={back} onNext={next} />}
       {step === 2 && (
-        <Startup step={step} choices={choices} onChoose={setChoices} onBack={back} onNext={next} />
+        <Startup step={step} atLogin={atLogin} onChoose={setAtLogin} onBack={back} onNext={next} />
       )}
       {step === 3 && (
         <FirstProject

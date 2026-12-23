@@ -37,8 +37,6 @@ pub struct Settings {
     pub billing: Billing,
     /// While the plan is at its limit, go on with API credits instead of waiting.
     pub switch_at_limit: bool,
-    /// Ctrl+Shift+D opens a new task from anywhere.
-    pub quick_add: bool,
     pub notes: NoteSettings,
 }
 
@@ -134,7 +132,6 @@ impl Default for Settings {
             credits_off: false,
             billing: Billing::Plan,
             switch_at_limit: false,
-            quick_add: false,
             notes: NoteSettings::default(),
         }
     }
@@ -209,24 +206,11 @@ pub fn defaults(project: &Project, settings: &Settings) -> Defaults {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::Checks;
 
     fn project(github: Option<&str>) -> Project {
         Project {
-            name: "p".into(),
-            repo: "p".into(),
-            base: "main".into(),
-            checks: Checks::default(),
-            author_name: "a".into(),
-            author_email: "a@b".into(),
             github: github.map(Into::into),
-            finish: None,
-            plan_first: None,
-            max_rounds: None,
-            dev_branch: None,
-            env_file: None,
-            gate: Default::default(),
-            risky_paths: Vec::new(),
+            ..Project::example("p")
         }
     }
 

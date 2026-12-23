@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bigpace_engine::billing::Billing;
 use bigpace_engine::claude::{self, ClaudeCli};
 use bigpace_engine::models::{self, ModelRow};
@@ -13,11 +13,8 @@ use bigpace_engine::system::{self, Tool};
 use bigpace_engine::worker::now;
 use serde::Serialize;
 use tauri::AppHandle;
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::{notes_page, open_store, said, startup};
-
-pub const QUICK_ADD: &str = "ctrl+shift+d";
 
 #[derive(Serialize)]
 pub struct Page {
@@ -45,30 +42,11 @@ pub fn read_settings(app: AppHandle) -> Result<Page, String> {
     })())
 }
 
-/// Claims or gives back the shortcut that works from any program.
-pub fn quick_add(app: &AppHandle, on: bool) -> Result<()> {
-    let shortcuts = app.global_shortcut();
-    if on == shortcuts.is_registered(QUICK_ADD) {
-        return Ok(());
-    }
-    if on {
-        shortcuts
-            .register(QUICK_ADD)
-            .context("Ctrl+Shift+D is taken by another program")
-    } else {
-        shortcuts
-            .unregister(QUICK_ADD)
-            .context("could not give back Ctrl+Shift+D")
-    }
-}
-
 /// Returns the settings as they were saved.
 #[tauri::command(async)]
-pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+pub fn save_settings(settings: Settings) -> Result<Settings, String> {
     said((|| {
         let settings = settings.cleaned()?;
-        // a shortcut that can't be had is not saved as if it were
-        quick_add(&app, settings.quick_add)?;
         let store = open_store()?;
         notes::rescheduled(&store, &store.settings()?.notes, &settings.notes, now())?;
         store.save_settings(&settings)?;

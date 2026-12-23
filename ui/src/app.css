@@ -1,4 +1,4 @@
-/* Measurements from the design guide, sections 3 and 4. Colors only through tokens. */
+/* Colors only through tokens. */
 *,
 *::before,
 *::after {
@@ -1859,7 +1859,7 @@ code {
   outline-offset: 2px;
 }
 
-/* a queue's line above its tasks; drafted, as the design has none */
+/* a queue's line above its tasks */
 .queue-head {
   display: flex;
   flex-wrap: wrap;
@@ -1884,7 +1884,7 @@ code {
   color: var(--text-primary);
 }
 
-/* search and the row's menu; drafted, as the design has neither */
+/* search and the row's menu */
 .search {
   flex: none;
   height: 36px;
@@ -1918,7 +1918,7 @@ code {
   color: var(--text-primary);
 }
 
-/* banner, task settings and the age of figures; drafted, as the design has none */
+/* banner, task settings and the age of figures */
 .banner {
   display: flex;
   flex-wrap: wrap;

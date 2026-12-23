@@ -630,12 +630,6 @@ export function Settings({ shown, fixing, onShown }: Props) {
               on={page.start_at_login}
               onChange={startAtLogin}
             />
-            <Switch
-              name="Quick add from anywhere"
-              hint="Ctrl + Shift + D opens a new task"
-              on={page.settings.quick_add}
-              onChange={(quick_add) => change({ quick_add })}
-            />
           </>
         )}
         {section === 'System check' && <SystemCheckSection />}

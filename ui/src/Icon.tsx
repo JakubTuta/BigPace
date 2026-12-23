@@ -1,4 +1,4 @@
-// The design's icons: 20 × 20 outlines in the current color.
+// The app's icons: 20 × 20 outlines in the current color.
 const paths = {
   needs: 'M10 2.8 17.2 10 10 17.2 2.8 10zM10 6.8v3.9M10 13.1v.1',
   running: 'M10 2.8a7.2 7.2 0 1 0 0 14.4 7.2 7.2 0 0 0 0-14.4zM8.5 7.2 12.7 10l-4.2 2.8z',
