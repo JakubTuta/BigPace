@@ -289,7 +289,11 @@ mod tests {
             cancel: Cancel::default(),
         };
         let task = "test-merge";
-        sandbox.create(task, repo, "main", "work").unwrap();
+        // a folder can start from a ref of the app's own, as one for a review does
+        host_git(repo, &["update-ref", "refs/bigpace/pull/7", "HEAD"]).unwrap();
+        sandbox
+            .create(task, repo, "refs/bigpace/pull/7", "work")
+            .unwrap();
         let folder = crate::git::Repo {
             sandbox: &sandbox,
             task: task.into(),
@@ -307,6 +311,7 @@ mod tests {
             .start_merge(("Me", "me@example.com"), "refs/bigpace/base", false)
             .unwrap();
         assert_eq!(conflicts, ["a.txt"]);
+        folder.merge_base("refs/bigpace/base", "HEAD").unwrap();
         assert!(folder.merging());
         let marked = folder.staged_tree().unwrap();
         assert!(folder.show(&marked, "a.txt").unwrap().contains("<<<<<<< "));

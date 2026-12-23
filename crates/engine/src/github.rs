@@ -823,6 +823,25 @@ mod tests {
 
     use super::*;
 
+    /// The part of reading a pull request that needs no GitHub: a bare folder stands in for it.
+    #[test]
+    fn a_pull_requests_commits_are_fetched_from_origin() {
+        let folder = tempfile::tempdir().unwrap();
+        let (origin, clone) = (folder.path().join("origin"), folder.path().join("clone"));
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "--bare"]).unwrap();
+        git(folder.path(), &["clone", "-q", "origin", "clone"]).unwrap();
+        let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "theirs"];
+        git(&clone, &[&who[..], &commit[..]].concat()).unwrap();
+        // where GitHub keeps a pull request's head, also one from a fork
+        git(&clone, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]).unwrap();
+
+        let kept = Gh.fetch_pull(&clone, 7).unwrap();
+        let head = git(&clone, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(git(&clone, &["rev-parse", &kept]).unwrap(), head);
+    }
+
     #[test]
     fn drafts_are_not_waiting_for_a_review() {
         let listing = json!([
