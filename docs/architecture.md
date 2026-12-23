@@ -239,12 +239,10 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 
 Built in order: a sandbox, one task from the command line, waiting and resume, GitHub, then the desktop app. Now: about five real tasks and tuning models, rounds and the parallel limit, then daily use on company repositories.
 
-**Ideas, not built and not decided:**
-- Ask a question about a project without making a task.
-- Start a task from a branch I already have.
-- Keep `dev/<me>` up to date with `main`.
-- A "Today" page: what needs me, my pull requests, reviews and issues in one place.
-- Recurring tasks, such as weekly dependency updates.
+**Planned**, as [GitHub issues](https://github.com/JakubTuta/BigPace/issues) that Big Pace works on itself ([0035](decisions/0035-big-pace-works-on-itself.md)): the integration branch kept up to date with `main` · starting a task from a branch I already have · asking a question about a project · a "Today" page.
+
+**Ideas, not decided:**
+- Recurring tasks, such as weekly dependency updates (put off).
 - Jira or Linear. A light theme.
 - **Open in terminal** (resume an agent's session in its task folder): waits for my decision, as it opens a new way into task files.
 
