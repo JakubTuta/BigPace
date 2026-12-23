@@ -666,6 +666,43 @@ code {
   color: var(--text-tertiary);
 }
 
+/* a mark and, for what is worth finding again, the words in its colour */
+.timeline li span:last-child::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-8);
+  border-radius: 50%;
+  background: var(--tone, var(--line-control));
+}
+
+.tone-needs {
+  --tone: var(--state-needs);
+}
+.tone-failed {
+  --tone: var(--signal-error);
+}
+.tone-caution {
+  --tone: var(--signal-caution);
+}
+.tone-passed {
+  --tone: var(--state-done);
+}
+.tone-working {
+  --tone: var(--state-running);
+}
+.tone-waiting {
+  --tone: var(--state-waiting);
+}
+.tone-you {
+  --tone: var(--text-primary);
+}
+
+.timeline li:is(.tone-needs, .tone-failed, .tone-caution, .tone-passed, .tone-you) span:last-child {
+  color: var(--tone);
+}
+
 /* notification */
 .toast-place {
   position: fixed;

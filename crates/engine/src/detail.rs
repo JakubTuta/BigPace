@@ -131,6 +131,78 @@ pub struct Fact {
 pub struct Moment {
     pub when: String,
     pub text: String,
+    pub tone: Tone,
+}
+
+/// What kind of thing happened, so that the timeline can be read at a glance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    /// It waited for the person.
+    Needs,
+    /// Something failed.
+    Failed,
+    /// Something to look at.
+    Caution,
+    /// Something passed or finished.
+    Passed,
+    /// An agent or a step at work.
+    Working,
+    Waiting,
+    /// The person did or said something.
+    You,
+    Plain,
+}
+
+/// The tone of a line of the history, going by the words the engine writes.
+fn tone(text: &str) -> Tone {
+    let starts = |words: &[&str]| words.iter().any(|word| text.starts_with(word));
+    // a round's result: "Round 2: tests failed"
+    if text.starts_with("Round ") {
+        return match text {
+            _ if text.ends_with("passed") || text.ends_with("passed review") => Tone::Passed,
+            _ => Tone::Failed,
+        };
+    }
+    if starts(&["Needs you:", "Plan ready", "PR ready", "Setup ready"]) {
+        Tone::Needs
+    } else if starts(&["CI failed", "could not"]) {
+        Tone::Failed
+    } else if starts(&[
+        "undid ",
+        "no CI ran",
+        "not merging",
+        "the pull request was changed",
+    ]) {
+        Tone::Caution
+    } else if starts(&["Branch kept", "Merged", "opened "]) {
+        Tone::Passed
+    } else if starts(&[
+        "Waiting for the usage limit",
+        "Paused",
+        "queued in",
+        "scheduled for",
+    ]) {
+        Tone::Waiting
+    } else if starts(&["you ", "Stopped by you"]) {
+        Tone::You
+    } else if starts(&[
+        "Setting up",
+        "Preparing",
+        "Planning",
+        "Writing tests",
+        "Implementing",
+        "Reviewing",
+        "Finishing",
+        "Waiting for CI",
+        "getting ",
+    ]) || text.contains(" started (")
+        || text.contains(" continued (")
+    {
+        Tone::Working
+    } else {
+        Tone::Plain
+    }
 }
 
 /// Names the state a task is in, and since when.
@@ -791,6 +863,7 @@ fn timeline(history: &[Entry], working: bool, now: u64) -> Vec<Moment> {
                 None => String::new(),
             };
             Moment {
+                tone: tone(&entry.text),
                 when: match index {
                     0 if working => "Now".into(),
                     _ => ago(now.saturating_sub(entry.unix)),
@@ -932,6 +1005,26 @@ mod tests {
         };
         assert_eq!(stage(&stuck(disputed, implementing)), at(1, Some(1)));
         assert_eq!(stage(&State::Merged), at(5, None));
+    }
+
+    #[test]
+    fn the_timeline_tells_kinds_of_events_apart() {
+        for (line, expected) in [
+            ("Needs you: a step failed", Tone::Needs),
+            ("Round 1: tests failed", Tone::Failed),
+            ("Round 2: checks passed", Tone::Passed),
+            ("Round 2: passed review", Tone::Passed),
+            ("Round 1: the review found problems", Tone::Failed),
+            ("CI failed on the pull request", Tone::Failed),
+            ("implementer started (sonnet)", Tone::Working),
+            ("you asked for changes: shorter", Tone::You),
+            ("Waiting for the usage limit until 12:00", Tone::Waiting),
+            ("undid changes to test files: a.js", Tone::Caution),
+            ("Merged", Tone::Passed),
+            ("the project now has a test command", Tone::Plain),
+        ] {
+            assert_eq!(tone(line), expected, "{line}");
+        }
     }
 
     #[test]

@@ -71,6 +71,16 @@ export interface Action {
   } | null;
 }
 
+export type Tone =
+  | 'needs'
+  | 'failed'
+  | 'caution'
+  | 'passed'
+  | 'working'
+  | 'waiting'
+  | 'you'
+  | 'plain';
+
 export interface Detail {
   /** What the task was started with, and the models that have worked on it. */
   settings: { name: string; value: string }[];
@@ -83,7 +93,7 @@ export interface Detail {
   stage: { finished: number; current: number | null };
   sections: { title: string; lines: string[]; code: string | null }[];
   done_when: { text: string; met: boolean | null; evidence: string | null }[];
-  timeline: { when: string; text: string }[];
+  timeline: { when: string; text: string; tone: Tone }[];
   /** The GitHub issue the task came from. */
   issue: number | null;
   /** Comments on its pull request can be sent to the agents. */

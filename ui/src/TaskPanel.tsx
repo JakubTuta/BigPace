@@ -97,7 +97,7 @@ function Body({ detail, comments }: { detail: Detail; comments: ReactNode }) {
           <h2>Timeline</h2>
           <ul className="timeline">
             {detail.timeline.map((moment, index) => (
-              <li key={detail.timeline.length - index}>
+              <li key={detail.timeline.length - index} className={`tone-${moment.tone}`}>
                 <span>{moment.when}</span>
                 <span>{moment.text}</span>
               </li>
