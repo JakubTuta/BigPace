@@ -16,6 +16,8 @@ pub enum Role {
     Setup,
     /// Reads a project to find its check commands. No step of a task.
     Scout,
+    /// Words a meeting note from facts the app gathered. No step of a task.
+    Notes,
 }
 
 impl Role {
@@ -27,6 +29,7 @@ impl Role {
             Role::Reviewer => "reviewer",
             Role::Setup => "setup",
             Role::Scout => "scout",
+            Role::Notes => "notes",
         }
     }
 
@@ -36,7 +39,10 @@ impl Role {
     }
 
     pub fn tools(self) -> &'static [&'static str] {
-        if self.writes() {
+        // everything it works from is in its prompt
+        if self == Role::Notes {
+            &[]
+        } else if self.writes() {
             &["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
         } else {
             &["Read", "Grep", "Glob"]
@@ -45,7 +51,7 @@ impl Role {
 
     pub fn time_limit(self) -> Duration {
         let minutes = match self {
-            Role::Scout => 5,
+            Role::Scout | Role::Notes => 5,
             Role::Setup => 10,
             _ if self.writes() => 30,
             _ => 15,
@@ -55,7 +61,7 @@ impl Role {
 
     pub fn model(self, size: Size, last_round: bool) -> &'static str {
         match self {
-            Role::Scout => return "haiku",
+            Role::Scout | Role::Notes => return "haiku",
             // not by size: it is what decides the size
             Role::Setup => return "sonnet",
             _ => {}
@@ -71,7 +77,7 @@ impl Role {
     /// Never `Max` unless the person asks: it can use up the 5-hour window quickly.
     pub fn effort(self, size: Size) -> Effort {
         match (self, size) {
-            (Role::Scout | Role::Setup, _) | (_, Size::Small) => Effort::Medium,
+            (Role::Scout | Role::Setup | Role::Notes, _) | (_, Size::Small) => Effort::Medium,
             (_, Size::Normal) | (Role::Tester, Size::Critical) => Effort::High,
             (_, Size::Critical) => Effort::Xhigh,
         }
@@ -87,7 +93,7 @@ impl<T: Copy> Phases<T> {
             Role::Implementer if last_round => Some(self.last_round),
             Role::Implementer => Some(self.implementer),
             Role::Reviewer => Some(self.reviewer),
-            Role::Setup | Role::Scout => None,
+            Role::Setup | Role::Scout | Role::Notes => None,
         }
     }
 }

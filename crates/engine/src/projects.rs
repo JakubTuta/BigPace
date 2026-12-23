@@ -32,7 +32,7 @@ const TRIAL: &str = "try";
 const LIMIT: Duration = Duration::from_secs(60);
 
 /// Git on the user's own repository.
-fn git(folder: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(folder: &Path, args: &[&str]) -> Result<String> {
     let mut command = process::command("git");
     command.arg("-C").arg(folder).args(args);
     let (finished, stdout) = capture(command, b"", LIMIT, &Cancel::default())?;

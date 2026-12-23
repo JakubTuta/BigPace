@@ -460,12 +460,32 @@ mod tests {
     }
 
     #[test]
+    fn the_notes_agent_gets_no_tools() {
+        let args = arguments(&request(Role::Notes));
+        let position = args.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(args[position + 1], "");
+
+        let init = INIT.replace(r#""Glob","Grep","Read","#, "");
+        assert!(
+            StreamCheck::new(Role::Notes)
+                .line(init.as_bytes())
+                .is_continue()
+        );
+        assert!(
+            StreamCheck::new(Role::Notes)
+                .line(INIT.as_bytes())
+                .is_break()
+        );
+    }
+
+    #[test]
     fn every_run_gets_the_isolation_flags() {
         for role in [
             Role::Planner,
             Role::Tester,
             Role::Implementer,
             Role::Reviewer,
+            Role::Notes,
         ] {
             let args = arguments(&request(role));
             for flag in ["--restricted", "--safe-mode", "--strict-mcp-config"] {

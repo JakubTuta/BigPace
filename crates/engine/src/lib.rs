@@ -14,6 +14,7 @@ pub mod github;
 pub mod inbox;
 pub mod models;
 pub mod newtask;
+pub mod notes;
 pub mod notices;
 pub mod overview;
 pub mod pipeline;

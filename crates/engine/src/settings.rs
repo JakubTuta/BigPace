@@ -1,10 +1,14 @@
 //! The app's own settings, and what a new task gets when nobody chose for it: the project's
 //! choice, or else the app's.
 
+use std::path::PathBuf;
+
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::newtask;
+use crate::notes::Kind;
+use crate::store::clock_time;
 use crate::task::{Finish, Project};
 
 pub const MOST_ROUNDS: u32 = 5;
@@ -30,6 +34,77 @@ pub struct Settings {
     pub credits_off: bool,
     /// Ctrl+Shift+D opens a new task from anywhere.
     pub quick_add: bool,
+    pub notes: NoteSettings,
+}
+
+/// When a kind of meeting note is written by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct When {
+    pub on: bool,
+    /// Local time, as HH:MM.
+    pub time: String,
+    /// The weekday of a weekly note (1 is Monday), the day of the month of a monthly one. A
+    /// daily note goes by workdays and ignores it.
+    pub day: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoteSettings {
+    /// Notes are written by themselves, at the times below. Off: only when asked for.
+    pub automatic: bool,
+    /// Where the files go; none for `dev-notes` in Documents.
+    pub folder: Option<PathBuf>,
+    pub daily: When,
+    pub weekly: When,
+    pub monthly: When,
+}
+
+impl Default for NoteSettings {
+    fn default() -> Self {
+        let first = || When {
+            on: true,
+            time: "08:30".into(),
+            day: 1,
+        };
+        NoteSettings {
+            automatic: false,
+            folder: None,
+            daily: first(),
+            weekly: first(),
+            monthly: first(),
+        }
+    }
+}
+
+impl NoteSettings {
+    pub fn when(&self, kind: Kind) -> &When {
+        match kind {
+            Kind::Daily => &self.daily,
+            Kind::Weekly => &self.weekly,
+            Kind::Monthly => &self.monthly,
+        }
+    }
+
+    fn cleaned(mut self) -> Result<Self> {
+        for when in [&mut self.daily, &mut self.weekly, &mut self.monthly] {
+            when.time = clock_time(&when.time)?;
+        }
+        ensure!((1..=7).contains(&self.weekly.day), "a week has days 1 to 7");
+        // every month has these
+        ensure!(
+            (1..=28).contains(&self.monthly.day),
+            "a monthly note is written on day 1 to 28"
+        );
+        self.folder = self.folder.filter(|folder| !folder.as_os_str().is_empty());
+        ensure!(
+            self.folder
+                .as_ref()
+                .is_none_or(|folder| folder.is_absolute()),
+            "give the notes folder as a full path"
+        );
+        Ok(self)
+    }
 }
 
 impl Default for Settings {
@@ -53,6 +128,7 @@ impl Default for Settings {
             .to_vec(),
             credits_off: false,
             quick_add: false,
+            notes: NoteSettings::default(),
         }
     }
 }
@@ -90,6 +166,7 @@ impl Settings {
             }
         }
         self.risky_areas = areas;
+        self.notes = self.notes.cleaned()?;
         Ok(self)
     }
 }

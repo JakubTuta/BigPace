@@ -45,6 +45,34 @@ pub fn database(folder: &Path) -> PathBuf {
     folder.join("bigpace.db")
 }
 
+/// A time of day as `HH:MM`, or an error.
+pub fn clock_time(time: &str) -> Result<String> {
+    let (hours, minutes) = time.split_once(':').context("give a time as HH:MM")?;
+    let number = |text: &str, under: u32| {
+        text.parse::<u32>()
+            .ok()
+            .filter(|&number| number < under && text.len() == 2)
+            .context("give a time as HH:MM")
+    };
+    Ok(format!(
+        "{:02}:{:02}",
+        number(hours, 24)?,
+        number(minutes, 60)?
+    ))
+}
+
+/// A day of the local calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day {
+    /// As `YYYY-MM-DD`.
+    pub date: String,
+    /// 1 is Monday.
+    pub weekday: u32,
+    pub month: u32,
+    /// Of the month.
+    pub day: u32,
+}
+
 /// Held by the one process that runs agents.
 pub struct Lock {
     _file: File,
@@ -416,14 +444,7 @@ impl Store {
 
     /// The next moment the clock shows `time`, given as `HH:MM`: today, or else tomorrow.
     pub fn next_time(&self, time: &str, now: u64) -> Result<u64> {
-        let (hours, minutes) = time.split_once(':').context("give a time as HH:MM")?;
-        let number = |text: &str, under: u32| {
-            text.parse::<u32>()
-                .ok()
-                .filter(|&number| number < under && text.len() == 2)
-                .context("give a time as HH:MM")
-        };
-        let time = format!("{:02}:{:02}", number(hours, 24)?, number(minutes, 60)?);
+        let time = clock_time(time)?;
         for day in ["+0 day", "+1 day"] {
             let unix: i64 = self.db.query_row(
                 "SELECT CAST(strftime('%s', date(?3, 'unixepoch', 'localtime', ?2) || ' ' || ?1,
@@ -436,6 +457,81 @@ impl Store {
             }
         }
         anyhow::bail!("that time can't be worked out")
+    }
+
+    /// The local day `back` days before the one `unix` falls on.
+    pub fn day(&self, unix: u64, back: u32) -> Result<Day> {
+        let date: String = self.db.query_row(
+            "SELECT date(?1, 'unixepoch', 'localtime', ?2)",
+            params![unix as i64, format!("-{back} days")],
+            |row| row.get(0),
+        )?;
+        self.on_date(&date)
+    }
+
+    pub fn on_date(&self, date: &str) -> Result<Day> {
+        Ok(self.db.query_row(
+            "SELECT date(?1), CAST(strftime('%u', ?1) AS INTEGER),
+                    CAST(strftime('%m', ?1) AS INTEGER), CAST(strftime('%d', ?1) AS INTEGER)",
+            [date],
+            |row| {
+                Ok(Day {
+                    date: row.get(0)?,
+                    weekday: row.get(1)?,
+                    month: row.get(2)?,
+                    day: row.get(3)?,
+                })
+            },
+        )?)
+    }
+
+    /// The same day a month earlier, or that month's last day if it is shorter.
+    pub fn month_before(&self, date: &str) -> Result<String> {
+        Ok(self
+            .db
+            .query_row("SELECT date(?1, '-1 month', 'floor')", [date], |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// The moment a local date and time of day stand for, in Unix seconds.
+    pub fn moment(&self, date: &str, time: &str) -> Result<u64> {
+        let unix: i64 = self.db.query_row(
+            "SELECT CAST(strftime('%s', ?1 || ' ' || ?2, 'utc') AS INTEGER)",
+            [date, time],
+            |row| row.get(0),
+        )?;
+        Ok(unix.max(0) as u64)
+    }
+
+    /// A Unix time the way GitHub takes it.
+    pub fn utc(&self, unix: u64) -> Result<String> {
+        Ok(self.db.query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?1, 'unixepoch')",
+            [unix as i64],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Up to when the automatic notes of a kind have been dealt with.
+    pub fn note_mark(&self, kind: &str) -> Result<u64> {
+        let value: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = ?1",
+                [format!("note_{kind}")],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    pub fn set_note_mark(&self, kind: &str, at: u64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)",
+            params![format!("note_{kind}"), at.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn log(&self, task: u64, text: &str) -> Result<()> {
