@@ -184,6 +184,77 @@ pub fn issue(repo: &str, number: u64) -> Result<Issue> {
     Ok(serde_json::from_str(&issue)?)
 }
 
+/// A pull request the user opened, as a meeting note tells of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pull {
+    pub number: u64,
+    pub title: String,
+    pub merged: bool,
+    pub draft: bool,
+    /// What stands between an open one and merging, in a few words each.
+    pub held: Vec<String>,
+}
+
+fn pulls(open: &Value, merged: &Value) -> Vec<Pull> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let pull = |one: &Value, merged: bool, held: Vec<String>| {
+        Some(Pull {
+            number: one["number"].as_u64()?,
+            title: one["title"].as_str().unwrap_or_default().to_string(),
+            merged,
+            draft: one["isDraft"] == true,
+            held,
+        })
+    };
+    let waiting = list(open).into_iter().filter_map(|one| {
+        let mut held = Vec::new();
+        let decision = one["reviewDecision"].as_str().unwrap_or_default();
+        let asked = !list(&one["reviewRequests"]).is_empty();
+        if decision == "CHANGES_REQUESTED" {
+            held.push("changes were requested".to_string());
+        } else if one["isDraft"] != true
+            && (decision == "REVIEW_REQUIRED" || (asked && decision != "APPROVED"))
+        {
+            held.push("waits for a review".to_string());
+        }
+        if one["mergeable"] == "CONFLICTING" {
+            held.push("conflicts with its base branch".to_string());
+        }
+        if matches!(
+            verdict(&list(&one["statusCheckRollup"])),
+            Ci::Failed(_) | Ci::Halted(_)
+        ) {
+            held.push("checks are failing".to_string());
+        }
+        pull(&one, false, held)
+    });
+    let done = list(merged)
+        .into_iter()
+        .filter_map(|one| pull(&one, true, Vec::new()));
+    waiting.chain(done).collect()
+}
+
+/// The user's pull requests in a repository: the open ones, and those merged since `since`,
+/// given as `2026-01-31T08:00:00Z`.
+pub fn my_pulls(repo: &str, since: &str) -> Result<Vec<Pull>> {
+    let search = format!("merged:>={since}");
+    let listed = |state: &str, more: &[&str], fields: &str| {
+        let mut args = vec![
+            "pr", "list", "-R", repo, "--author", "@me", "--state", state, "--limit", "100",
+        ];
+        args.extend_from_slice(more);
+        args.extend(["--json", fields]);
+        gh_json(&args)
+    };
+    let open = listed(
+        "open",
+        &[],
+        "number,title,isDraft,reviewDecision,reviewRequests,mergeable,statusCheckRollup",
+    )?;
+    let merged = listed("merged", &["--search", &search], "number,title")?;
+    Ok(pulls(&open, &merged))
+}
+
 /// The number at the end of a pull request's address.
 fn number_in(url: &str) -> Result<u64> {
     url.rsplit('/')
@@ -584,6 +655,39 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_pull_request_says_what_holds_it() {
+        let open = json!([
+            {"number": 1, "title": "a", "reviewDecision": "", "reviewRequests": [{"login": "kim"}]},
+            {"number": 2, "title": "b", "reviewDecision": "CHANGES_REQUESTED",
+                "mergeable": "CONFLICTING",
+                "statusCheckRollup": [{"name": "ci", "status": "COMPLETED",
+                    "conclusion": "FAILURE"}]},
+            // nobody was asked, and a draft isn't waiting for anyone
+            {"number": 3, "title": "c", "reviewDecision": "", "reviewRequests": []},
+            {"number": 4, "title": "d", "isDraft": true, "reviewDecision": "REVIEW_REQUIRED"},
+            {"number": 5, "title": "e", "reviewDecision": "APPROVED",
+                "reviewRequests": [{"login": "sam"}]},
+        ]);
+        let merged = json!([{"number": 6, "title": "f"}]);
+        let found = pulls(&open, &merged);
+        let held = |number: u64| {
+            found
+                .iter()
+                .find(|pull| pull.number == number)
+                .unwrap()
+                .held
+                .join(", ")
+        };
+        assert_eq!(held(1), "waits for a review");
+        assert_eq!(
+            held(2),
+            "changes were requested, conflicts with its base branch, checks are failing"
+        );
+        assert_eq!([held(3), held(4), held(5)], ["", "", ""]);
+        assert!(found[5].merged && !found[0].merged);
+    }
 
     #[test]
     fn comments_of_all_three_kinds_are_read_oldest_first() {
