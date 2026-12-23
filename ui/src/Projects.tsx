@@ -1,19 +1,11 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
+import { AddProject } from './AddProject';
 import {
-  addProject,
   changeBranches,
   changeChecks,
   changeEnvFile,
   changeOverrides,
-  chooseProjectFolder,
   readAutoMergeRefusal,
   readProjects,
   removeProject,
@@ -21,23 +13,24 @@ import {
   tryCommand,
   type Checks,
   type Finish,
-  type Found,
   type Gate,
   type Overrides,
   type Overview,
   type Project,
-  type Scouted,
 } from './api';
+import {
+  CommandField,
+  commands,
+  merged,
+  ScoutButton,
+  ScoutSaid,
+  type Run,
+  type Scout,
+} from './CommandFields';
+import { ErrorLine } from './ErrorLine';
+import { finishes } from './finish';
 import { Icon } from './Icon';
 import { moveFocus } from './TaskList';
-
-/** The app's "When it's done", as the "App default" choice words it. */
-const appFinish: Record<Finish, string> = {
-  pull_request: 'open a PR',
-  auto_merge: 'merge when checks pass',
-  dev_branch: 'integration branch',
-  keep_branch: 'keep the branch',
-};
 
 const gateLabel: Record<Gate, string> = {
   tests: 'Tests confirmed',
@@ -52,390 +45,6 @@ function tidy(checks: Checks): string {
     checks.test.trim(),
     checks.others.map((check) => check.command.trim()).filter(Boolean),
   ]);
-}
-
-interface Command {
-  slot: string;
-  /** The check's name, by which its source is kept. */
-  name: string;
-  label: string;
-  hint?: string;
-  value: string;
-  /** Whether the project's files still suggest exactly this. */
-  found: boolean;
-  change: (value: string) => Checks;
-}
-
-/** Setup, test and the other checks, one field each. */
-function commands(checks: Checks, detected: Checks): Command[] {
-  return [
-    {
-      slot: 'setup',
-      name: 'setup',
-      label: 'Setup',
-      hint: 'Installs dependencies. The only command with network access.',
-      value: checks.setup ?? '',
-      found: checks.setup !== null && checks.setup === detected.setup,
-      change: (value) => ({ ...checks, setup: value }),
-    },
-    {
-      slot: 'test',
-      name: 'test',
-      label: 'Test',
-      value: checks.test,
-      found: checks.test !== '' && checks.test === detected.test,
-      change: (value) => ({ ...checks, test: value }),
-    },
-    ...checks.others.map((check, index) => ({
-      slot: `other-${index}`,
-      name: check.name,
-      label: check.name.charAt(0).toUpperCase() + check.name.slice(1),
-      value: check.command,
-      found: detected.others.some((d) => d.name === check.name && d.command === check.command),
-      change: (value: string) => ({
-        ...checks,
-        others: checks.others.map((old, at) => (at === index ? { ...old, command: value } : old)),
-      }),
-    })),
-  ];
-}
-
-/** The scout's commands over the ones there; what it didn't find stays. */
-function merged(current: Checks, scouted: Checks): Checks {
-  const found = new Map(scouted.others.map((check) => [check.name, check]));
-  const others = current.others.map((check) => found.get(check.name) ?? check);
-  return {
-    setup: scouted.setup ?? current.setup,
-    test: scouted.test || current.test,
-    others: [
-      ...others,
-      ...scouted.others.filter((check) => !current.others.some((c) => c.name === check.name)),
-    ],
-  };
-}
-
-/** How one "Ask scout" went. */
-interface Scout {
-  busy: boolean;
-  why?: string;
-  error?: string;
-}
-
-function ScoutButton({ scout, onAsk }: { scout: Scout | undefined; onAsk: () => void }) {
-  return (
-    <button
-      type="button"
-      className="button quiet layered"
-      title="An agent reads the project and suggests the commands. It uses a little of your plan."
-      disabled={scout?.busy}
-      onClick={onAsk}
-    >
-      {scout?.busy ? 'Scout is reading' : 'Ask scout'}
-    </button>
-  );
-}
-
-function ScoutSaid({ scout }: { scout: Scout | undefined }) {
-  if (scout?.error) {
-    return (
-      <p role="alert" className="action-error">
-        {scout.error}
-      </p>
-    );
-  }
-  return (
-    <p role="status" className="hint">
-      {scout?.why &&
-        `Suggested by the scout. Read each command before you confirm it. ${scout.why}`}
-    </p>
-  );
-}
-
-/** Errors are at the end of what a command prints, so it opens there. */
-function toEnd(box: HTMLPreElement | null) {
-  if (box) box.scrollTop = box.scrollHeight;
-}
-
-/** One "Run once", with what was run, so that a result doesn't outlive an edit. */
-interface Run {
-  command: string;
-  state: 'running' | 'passed' | 'failed';
-  output: string;
-}
-
-interface FieldProps {
-  command: Command;
-  source: string | undefined;
-  onChange: (checks: Checks) => void;
-  children?: ReactNode;
-  run?: Run;
-}
-
-function CommandField({ command, source, onChange, children, run }: FieldProps) {
-  const id = `command-${command.slot}`;
-  const result = run && run.command === command.value ? run : undefined;
-  return (
-    <div className="field">
-      <label htmlFor={id}>{command.label}</label>
-      {command.hint && <p className="hint">{command.hint}</p>}
-      <div className="command-line">
-        <input
-          id={id}
-          spellCheck={false}
-          autoComplete="off"
-          value={command.value}
-          onChange={(event) => onChange(command.change(event.target.value))}
-        />
-        {children}
-      </div>
-      <div className="command-status">
-        <p className="hint">
-          {command.found && source && (
-            <>
-              Found in <code>{source}</code>
-            </>
-          )}
-        </p>
-        <p role="status" className={`run-state ${result?.state ?? ''}`}>
-          {result?.state === 'running' && 'Running'}
-          {result?.state === 'passed' && (
-            <>
-              <Icon name="done" size={16} />
-              Passed
-            </>
-          )}
-          {result?.state === 'failed' && (
-            <>
-              <Icon name="close" size={16} />
-              Failed
-            </>
-          )}
-        </p>
-      </div>
-      {result?.state === 'failed' && (
-        <pre
-          ref={toEnd}
-          className="output"
-          tabIndex={0}
-          aria-label={`What "${command.label}" printed`}
-        >
-          {result.output}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-interface AddProps {
-  /** Without it there is nothing to go back to, and no Cancel. */
-  onCancel?: () => void;
-  onAdded: (name: string, found: Found) => void;
-  /** A folder is chosen and waits to be added. */
-  onPending?: (pending: boolean) => void;
-}
-
-const gates: { value: Gate; label: string; hint: string }[] = [
-  {
-    value: 'set_up',
-    label: 'Let the tester set up tests',
-    hint: 'The first task starts by adding a test setup.',
-  },
-  {
-    value: 'open',
-    label: 'Run without a test gate',
-    hint: 'Tasks in this project get a warning badge.',
-  },
-];
-
-/** A folder, what was found in it, and the buttons that add it. */
-export function AddProjectForm({ onCancel, onAdded, onPending }: AddProps) {
-  const [found, setFound] = useState<Found | null>(null);
-  // the commands as found, to tell them from what has been typed since
-  const [detected, setDetected] = useState<Checks | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // what to do where no test command is found
-  const [gate, setGate] = useState<Gate | null>(null);
-  const [scout, setScout] = useState<Scout>();
-
-  const ask = async () => {
-    if (!found) return;
-    const { repo, base } = found;
-    setScout({ busy: true });
-    let said: Scouted;
-    try {
-      said = await scoutProject(repo, base);
-    } catch (reason) {
-      return setScout({ busy: false, error: String(reason) });
-    }
-    setScout({ busy: false, why: said.why });
-    // another folder may have been chosen meanwhile
-    setFound(
-      (now) => now && (now.repo === repo ? { ...now, checks: merged(now.checks, said.checks) } : now),
-    );
-  };
-
-  const choose = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const chosen = await chooseProjectFolder();
-      if (chosen) {
-        setFound(chosen);
-        setDetected(chosen.checks);
-        setGate(null);
-        setScout(undefined);
-        onPending?.(true);
-      }
-    } catch (reason) {
-      setFound(null);
-      onPending?.(false);
-      setError(String(reason));
-    }
-    setBusy(false);
-  };
-
-  const add = async () => {
-    if (!found) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onAdded(await addProject(found, gate ?? 'tests'), found);
-    } catch (reason) {
-      setError(String(reason));
-      setBusy(false);
-    }
-  };
-
-  const change = (part: Partial<Found>) => setFound((now) => now && { ...now, ...part });
-  const fields = found ? commands(found.checks, detected ?? found.checks) : [];
-  const typed = Boolean(found?.checks.test.trim());
-
-  return (
-    <>
-      {found && (
-        <>
-          <div className="facts">
-            <span>Folder</span>
-            <code>{found.repo}</code>
-            <span>GitHub repo</span>
-            {found.github ? (
-              <code>{found.github}</code>
-            ) : (
-              <span>None, so tasks end as a branch in your repository</span>
-            )}
-            <label htmlFor="project-name">Name</label>
-            <input
-              id="project-name"
-              value={found.name}
-              onChange={(event) => change({ name: event.target.value })}
-            />
-            <label htmlFor="project-base">Tasks start from</label>
-            <select
-              id="project-base"
-              value={found.base}
-              onChange={(event) => change({ base: event.target.value })}
-            >
-              {found.branches.map((branch) => (
-                <option key={branch}>{branch}</option>
-              ))}
-            </select>
-          </div>
-          <section className="commands">
-            {!detected?.test ? (
-              <>
-                <h2 className="with-caution">
-                  <Icon name="caution" />
-                  No tests found
-                </h2>
-                <div className="radio-boxes" role="radiogroup" aria-label="Without tests">
-                  {gates.map((choice) => (
-                    <label key={choice.value} className="radio-box">
-                      <input
-                        type="radio"
-                        name="gate"
-                        disabled={typed}
-                        checked={!typed && gate === choice.value}
-                        onChange={() => setGate(choice.value)}
-                      />
-                      <span>
-                        <strong>{choice.label}</strong>
-                        <span>{choice.hint}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                <p>Or type the command that runs the tests. Adding the project confirms it.</p>
-              </>
-            ) : (
-              <>
-                <h2>Test commands</h2>
-                <p>Agents run these after every round. Adding the project confirms them.</p>
-              </>
-            )}
-            {fields.map((command) => (
-              <CommandField
-                key={command.slot}
-                command={command}
-                source={found.sources[command.name]}
-                onChange={(checks) => change({ checks })}
-              />
-            ))}
-            <div className="actions">
-              <ScoutButton scout={scout} onAsk={() => void ask()} />
-            </div>
-            <ScoutSaid scout={scout} />
-          </section>
-        </>
-      )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
-      <div className="actions">
-        {found && (
-          <button
-            type="button"
-            className="button light"
-            disabled={busy || !found.name.trim() || !(typed || gate)}
-            onClick={() => void add()}
-          >
-            Add project
-          </button>
-        )}
-        <button
-          type="button"
-          className={
-            found ? 'button quiet layered' : onCancel ? 'button light' : 'button outline layered'
-          }
-          disabled={busy}
-          onClick={() => void choose()}
-        >
-          {found ? 'Choose another folder' : 'Choose folder'}
-        </button>
-        {onCancel && (
-          <button type="button" className="button quiet layered" onClick={onCancel}>
-            Cancel
-          </button>
-        )}
-      </div>
-    </>
-  );
-}
-
-function AddProject(props: AddProps) {
-  return (
-    <main className="panel project">
-      <div className="panel-head">
-        <h1>Add project</h1>
-        <p className="panel-note">
-          Pick the folder. The app finds the GitHub repo and the test commands.
-        </p>
-      </div>
-      <AddProjectForm {...props} />
-    </main>
-  );
 }
 
 /** A file of test values that tasks are given a copy of. */
@@ -474,11 +83,7 @@ function EnvFile({ project, onSaved }: { project: Project; onSaved: () => Promis
             Save
           </button>
         </div>
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
       </form>
     </section>
   );
@@ -541,11 +146,7 @@ function Branches({ project, onSaved }: BranchProps) {
           </div>
         </form>
       )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </section>
   );
 }
@@ -633,11 +234,7 @@ function Remove({ name, onRemove }: { name: string; onRemove: () => Promise<void
           </button>
         </div>
       )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </section>
   );
 }
@@ -768,11 +365,7 @@ function ProjectPanel(props: PanelProps) {
           {!project.missing && <ScoutButton scout={props.scout} onAsk={props.onScout} />}
         </div>
         <ScoutSaid scout={props.scout} />
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
       </section>
 
       <Branches
@@ -829,7 +422,7 @@ function ProjectPanel(props: PanelProps) {
                 override({ finish: (event.target.value || null) as Finish | null })
               }
             >
-              <option value="">App default ({appFinish[project.app.finish]})</option>
+              <option value="">App default ({finishes.find((f) => f.value === project.app.finish)?.short})</option>
               {project.finishes.map((finish) => {
                 const why = finish.unavailable ?? (finish.value === 'auto_merge' ? refusal : null);
                 return (

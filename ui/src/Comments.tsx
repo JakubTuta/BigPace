@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { readComments, sendComments, type Comment } from './api';
+import { ErrorLine } from './ErrorLine';
 
 /** GitHub is asked this often, and when the window comes back after a while. */
 const EVERY = 2 * 60_000;
@@ -121,11 +122,7 @@ export function Comments({ id, onDone }: Props) {
           </button>
         </div>
       )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </section>
   );
 }

@@ -14,9 +14,10 @@ import {
   type Settings,
   type Tool,
 } from './api';
+import { ErrorLine } from './ErrorLine';
 import { ApiKey } from './ApiKey';
 import { Icon } from './Icon';
-import { AddProjectForm } from './Projects';
+import { AddProjectForm } from './AddProject';
 import { Switch } from './Switch';
 
 const steps = ['Tools', 'Sign-in check', 'Startup', 'First project'];
@@ -317,11 +318,7 @@ function SignIn({ step, onBack, onNext }: StepProps) {
             }}
           />
         )}
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
       </div>
     </Page>
   );
@@ -363,11 +360,7 @@ function Startup({ step, atLogin, onChoose, onBack, onNext }: StartupProps) {
           on={atLogin}
           onChange={onChoose}
         />
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
       </div>
     </Page>
   );
@@ -444,11 +437,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
             </li>
           ))}
         </ol>
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
       </div>
       {step === 0 && <Tools step={step} onNext={next} />}
       {step === 1 && <SignIn step={step} onBack={back} onNext={next} />}

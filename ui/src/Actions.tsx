@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { act, type Action, type Detail, type TaskIcon } from './api';
+import { ErrorLine } from './ErrorLine';
 
 interface Props {
   id: number;
@@ -137,11 +138,7 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
           ))}
         </div>
       )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </div>
   );
 }

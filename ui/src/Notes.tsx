@@ -10,6 +10,7 @@ import {
   type NoteEntry,
   type NoteKind,
 } from './api';
+import { ErrorLine } from './ErrorLine';
 import { moveFocus } from './TaskList';
 
 const kinds: { value: NoteKind; label: string }[] = [
@@ -225,11 +226,7 @@ export function Notes({ shown, onToast }: Props) {
         </div>
       </div>
       <main className="panel">
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
         {!open && notes && <p className="panel-note">No notes yet. Write one with a button.</p>}
         {open && asking === openKey && (
           <div className="question" role="group" aria-label="Write the note again">

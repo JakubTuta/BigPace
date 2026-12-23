@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { removeApiKey, saveApiKey } from './api';
+import { ErrorLine } from './ErrorLine';
 import type { Settings } from './api';
 import { Icon } from './Icon';
 
@@ -76,11 +77,7 @@ export function ApiKey({ saved, onSaved, onRemoved }: Props) {
         Create one in the Claude Console and buy credits there. It stays inside the sandbox, where
         agents' commands can't read it.
       </p>
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </div>
   );
 }

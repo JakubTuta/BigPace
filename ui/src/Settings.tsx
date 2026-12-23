@@ -15,8 +15,10 @@ import {
   type NoteTime,
   type Spend,
 } from './api';
+import { ErrorLine } from './ErrorLine';
 import { ApiKey } from './ApiKey';
 import { effortNames } from './effort';
+import { finishes } from './finish';
 import { Icon } from './Icon';
 import { Switch } from './Switch';
 
@@ -30,13 +32,6 @@ const sections = [
   'System check',
 ] as const;
 type Section = (typeof sections)[number];
-
-const finishes: { value: Finish; label: string }[] = [
-  { value: 'pull_request', label: 'Open a PR, I merge it' },
-  { value: 'auto_merge', label: 'Merge when checks pass' },
-  { value: 'dev_branch', label: 'Merge into my integration branch' },
-  { value: 'keep_branch', label: 'Keep the branch, no PR' },
-];
 
 interface Change {
   values: Values;
@@ -154,11 +149,7 @@ function Billing({ values, change, spent, replace }: BillingProps) {
           <p className="hint">Claude's estimate. The Claude Console has the exact figure.</p>
         </div>
       )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </>
   );
 }
@@ -462,11 +453,7 @@ function NoteSettings({ values, change, documents }: Change & { documents: strin
           </button>
         )}
       </div>
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
     </>
   );
 }
@@ -518,11 +505,7 @@ function SystemCheckSection() {
           </tbody>
         </table>
       )}
-      {error && (
-        <p role="alert" className="action-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine error={error} />
       <div className="actions">
         <button type="button" className="button outline layered" disabled={asking} onClick={run}>
           Check again
@@ -633,11 +616,7 @@ export function Settings({ shown, fixing, onShown }: Props) {
           </>
         )}
         {section === 'System check' && <SystemCheckSection />}
-        {error && (
-          <p role="alert" className="action-error">
-            {error}
-          </p>
-        )}
+        <ErrorLine error={error} />
       </main>
     </div>
   );
