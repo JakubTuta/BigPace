@@ -8,6 +8,7 @@ import {
   readIssue,
   readOverview,
   readTaskForm,
+  refreshUsage,
   reorderQueue,
   setupNeeded,
   type ActionKind,
@@ -32,6 +33,9 @@ import { TaskPanel } from './TaskPanel';
 
 const REFRESH_MS = 2000;
 const TOAST_MS = 3500;
+/** How often the plan's limits are asked for, and how soon again on coming back to the window. */
+const USAGE_EVERY_MS = 5 * 60_000;
+const USAGE_BACK_MS = 60_000;
 
 /** The latest overview, asked for again every couple of seconds and when `refresh` is called. */
 function useOverview() {
@@ -104,6 +108,27 @@ function useToast() {
   return { text: toast?.text, show };
 }
 
+/** Keeps the header's limits current. They are the account's, so they move without the app. */
+function useUsage(refresh: () => void) {
+  useEffect(() => {
+    let asked = 0;
+    const read = (after: number) => {
+      if (document.hidden || Date.now() - asked < after) return;
+      asked = Date.now();
+      // without an answer the header keeps the last one, and says how old it is
+      refreshUsage().then(refresh, () => {});
+    };
+    const back = () => read(USAGE_BACK_MS);
+    read(0);
+    const timer = window.setInterval(() => read(USAGE_EVERY_MS), USAGE_BACK_MS);
+    window.addEventListener('focus', back);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', back);
+    };
+  }, [refresh]);
+}
+
 /** What the tray asks of the window: a new task, or whether to quit. */
 function useTray(onNewTask: () => void) {
   const [quitting, setQuitting] = useState<string | null>(null);
@@ -124,6 +149,7 @@ function useTray(onNewTask: () => void) {
 export function App() {
   const { overview, error, refresh } = useOverview();
   const toast = useToast();
+  useUsage(refresh);
   const [page, setPage] = useState<Page>('tasks');
   const [chosen, setChosen] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);

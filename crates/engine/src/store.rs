@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::agent::Usage;
+use crate::claude::PlanReading;
 use crate::queue::Queue;
 use crate::settings::Settings;
 use crate::state::Event;
@@ -472,8 +473,46 @@ impl Store {
         Ok(at.unwrap_or(0) as u64)
     }
 
-    /// The last reading of the plan's limits, and when the run that gave it was recorded.
+    /// Keeps what claude.ai said the limits were at `at`.
+    pub fn save_plan_reading(&self, reading: &PlanReading, at: u64) -> Result<()> {
+        let resets_at: Option<i64> =
+            self.db
+                .query_row("SELECT unixepoch(?1)", [&reading.five_hour_resets], |row| {
+                    row.get(0)
+                })?;
+        let usage = Usage {
+            five_hour_start: reading.five_hour,
+            five_hour: reading.five_hour,
+            seven_day: reading.seven_day,
+            resets_at: resets_at.unwrap_or(0).max(0) as u64,
+        };
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES ('usage', ?1)",
+            [serde_json::to_string(&(usage, at))?],
+        )?;
+        Ok(())
+    }
+
+    /// The last reading of the plan's limits, and when it was taken: what claude.ai said, or
+    /// what an agent run reported since.
     pub fn last_usage(&self) -> Result<Option<(Usage, u64)>> {
+        let asked: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'usage'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let asked: Option<(Usage, u64)> = asked.and_then(|data| serde_json::from_str(&data).ok());
+        let ran = self.last_run_usage()?;
+        Ok(match (asked, ran) {
+            (Some(asked), Some(ran)) if ran.1 > asked.1 => Some(ran),
+            (asked, ran) => asked.or(ran),
+        })
+    }
+
+    fn last_run_usage(&self) -> Result<Option<(Usage, u64)>> {
         let mut query = self
             .db
             .prepare("SELECT data FROM runs ORDER BY rowid DESC LIMIT 20")?;

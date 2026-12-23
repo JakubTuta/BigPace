@@ -2,6 +2,7 @@
 # Installed as bigpace-task. Everything the app does with a task, besides git, goes through
 # here, so the app never builds a shell command line.
 #   auth                                 the Claude login as JSON
+#   usage                                the plan's limits, asked for on stdin
 #   create <task> <branch> <ref>         a git bundle holding <ref> on stdin
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
@@ -28,6 +29,12 @@ shift
 if [[ $sub == auth ]]; then
   cd
   exec claude auth status
+fi
+if [[ $sub == usage ]]; then
+  cd
+  # Claude answers this from its sign-in, without calling a model. It gets no tools.
+  exec claude -p --input-format stream-json --output-format stream-json --verbose \
+    --safe-mode --strict-mcp-config --restricted --no-session-persistence --tools ''
 fi
 
 name=${1:?missing task name}

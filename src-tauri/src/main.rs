@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bigpace_engine::actions;
+use bigpace_engine::claude;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
@@ -70,6 +71,20 @@ fn ask_to_quit(app: &AppHandle) {
         // nothing to lose, or no telling: don't keep someone who wants to leave
         _ => app.exit(0),
     }
+}
+
+/// Asks claude.ai how much of the plan is used, while the window is there to show it. The
+/// limits are the account's, so they move without the app doing anything.
+#[tauri::command(async)]
+fn refresh_usage(window: tauri::Window) -> Result<(), String> {
+    said((|| {
+        let visible = window.is_visible().unwrap_or(false);
+        if !visible || window.is_minimized().unwrap_or(false) {
+            return Ok(());
+        }
+        let reading = claude::read_plan_usage()?;
+        open_store()?.save_plan_reading(&reading, now())
+    })())
 }
 
 /// What the task list shows. Off the main thread, so a busy database never freezes the screens.
@@ -265,6 +280,7 @@ fn main() {
         .on_window_event(hide_on_close)
         .invoke_handler(tauri::generate_handler![
             overview,
+            refresh_usage,
             detail,
             act,
             new_task_options,

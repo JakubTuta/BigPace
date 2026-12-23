@@ -199,6 +199,50 @@ impl StreamCheck {
     }
 }
 
+/// The plan's limits as claude.ai counts them now: everything on the account, not only what
+/// the app ran.
+#[derive(Debug, PartialEq)]
+pub struct PlanReading {
+    /// Both as a part of 1.
+    pub five_hour: f64,
+    pub seven_day: f64,
+    /// When the 5-hour window ends, as ISO 8601. None while no window is open.
+    pub five_hour_resets: Option<String>,
+}
+
+const USAGE_QUESTION: &[u8] =
+    b"{\"type\":\"control_request\",\"request_id\":\"usage\",\"request\":{\"subtype\":\"get_usage\"}}\n";
+
+fn plan_reading(output: &[u8]) -> Option<PlanReading> {
+    output.split(|&byte| byte == b'\n').find_map(|line| {
+        let event: Value = serde_json::from_slice(line).ok()?;
+        if event["type"] != "control_response" {
+            return None;
+        }
+        let limits = &event["response"]["response"]["rate_limits"];
+        let used = |window: &str| Some(limits[window]["utilization"].as_f64()? / 100.0);
+        Some(PlanReading {
+            five_hour: used("five_hour")?,
+            seven_day: used("seven_day")?,
+            five_hour_resets: limits["five_hour"]["resets_at"].as_str().map(String::from),
+        })
+    })
+}
+
+/// Asks Claude in the sandbox for the plan's limits. No model is called.
+pub fn read_plan_usage() -> Result<PlanReading> {
+    let mut command = wsl("bigpace-task");
+    command.arg("usage");
+    let (finished, output) =
+        process::capture(command, USAGE_QUESTION, SETUP_LIMIT, &Cancel::default())?;
+    plan_reading(&output).with_context(|| {
+        format!(
+            "Claude did not say what the plan's limits are: {}",
+            finished.stderr.trim()
+        )
+    })
+}
+
 #[derive(Default)]
 pub struct ClaudeCli {
     /// Ends the run when its task is stopped or paused.
@@ -311,6 +355,21 @@ mod tests {
             }
         }
         check.finish("exit 1")
+    }
+
+    #[test]
+    fn the_plan_limits_are_read_from_claude_s_answer() {
+        let answer = br#"{"type":"system","subtype":"init"}
+{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"rate_limits":{"five_hour":{"utilization":7,"resets_at":"2026-12-23T04:10:00+00:00"},"seven_day":{"utilization":10,"resets_at":"2026-12-29T01:00:00+00:00"}}}}}"#;
+        let reading = plan_reading(answer).unwrap();
+        assert_eq!((reading.five_hour, reading.seven_day), (0.07, 0.1));
+        assert_eq!(
+            reading.five_hour_resets.as_deref(),
+            Some("2026-12-23T04:10:00+00:00")
+        );
+        // an account that reports no limits says nothing, rather than nothing used
+        let none = br#"{"type":"control_response","response":{"response":{"rate_limits":null}}}"#;
+        assert_eq!(plan_reading(none), None);
     }
 
     #[test]

@@ -342,8 +342,10 @@ fn usage(store: &Store, now: u64) -> Result<PlanUsage> {
     };
     // a figure from a window that has since reset says nothing about this one
     let current = usage.resets_at > now;
+    // no window was open when it was read, and that was a moment ago
+    let idle = usage.resets_at == 0 && now.saturating_sub(at) <= OLD;
     Ok(PlanUsage {
-        five_hour: current.then_some(usage.five_hour),
+        five_hour: (current || idle).then_some(usage.five_hour),
         resets: match current {
             true => Some(store.clock(usage.resets_at)?),
             false => None,
@@ -441,6 +443,29 @@ mod tests {
         assert_eq!(overview(&store, now()).unwrap().tasks.len(), 1);
         let later = now() + DONE_KEPT + 60;
         assert!(overview(&store, later).unwrap().tasks.is_empty());
+    }
+
+    #[test]
+    fn the_newest_reading_of_the_limits_is_shown() {
+        use crate::claude::PlanReading;
+
+        let (_folder, store) = store();
+        let now = now();
+        let read = |five_hour, resets: Option<&str>| PlanReading {
+            five_hour,
+            seven_day: 0.1,
+            five_hour_resets: resets.map(String::from),
+        };
+        let shown = |at| overview(&store, at).unwrap().usage;
+        store
+            .save_plan_reading(&read(0.07, Some("2100-01-01T00:00:00+00:00")), now)
+            .unwrap();
+        assert_eq!(shown(now).five_hour, Some(0.07));
+        assert_eq!(shown(now).weekly, Some(0.1));
+        // no window open: nothing is used, for as long as that is news
+        store.save_plan_reading(&read(0.0, None), now).unwrap();
+        assert_eq!(shown(now).five_hour, Some(0.0));
+        assert_eq!(shown(now + OLD + 1).five_hour, None);
     }
 
     #[test]

@@ -90,6 +90,11 @@ export interface Detail {
   comments: boolean;
 }
 
+/** Has the plan's limits read again. Does nothing while the window is out of sight. */
+export function refreshUsage(): Promise<void> {
+  return invoke('refresh_usage');
+}
+
 export function readOverview(): Promise<Overview> {
   return invoke<Overview>('overview');
 }
