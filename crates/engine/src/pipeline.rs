@@ -537,10 +537,10 @@ impl Engine<'_> {
                 .git(&task.key(), &["checkout", "-q", "--", "."])?;
         }
         if expected == Expected::Fail && result.ok {
-            task.feedback = Some(
-                "The tests passed before the change existed. Make them check what is missing."
-                    .into(),
-            );
+            task.feedback = Some(format!(
+                "The tests passed before the change existed. Make them check what is missing:\n{}",
+                result.output
+            ));
             return Ok(Event::Stuck(Need::NewTestsPass));
         }
         if expected == Expected::Pass && !result.ok {
@@ -808,12 +808,14 @@ impl Engine<'_> {
             task.feedback = Some(feedback);
         }
         if let State::Reviewing { round } = task.state {
-            let ended = if passes {
-                "passed review"
-            } else {
-                "the review found problems"
+            let unmet = review.done_when.iter().filter(|v| !v.met).count();
+            let open = unmet + review.findings.iter().filter(|f| f.blocking).count();
+            let ended = match (passes, open) {
+                (true, _) => "passed review".to_string(),
+                (false, 1) => "review found 1 change".to_string(),
+                (false, open) => format!("review found {open} changes"),
             };
-            self.record(task, round, ended)?;
+            self.record(task, round, &ended)?;
         }
         task.review = Some(review);
         Ok(if passes {

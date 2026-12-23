@@ -10,7 +10,7 @@ use crate::pipeline::Engine;
 use crate::projects;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
-use crate::task::{Alert, Finish, Gate, Project, PullRequest, Size, Task};
+use crate::task::{Alert, Finish, Gate, Project, PullRequest, Said, Size, Task};
 use crate::worker::now;
 
 /// After a push, how long before CI's answer is taken: GitHub needs a moment to start all of it.
@@ -125,6 +125,7 @@ impl Engine<'_> {
                     pushed_at: 0,
                     auto_merge: false,
                     reviewed: String::new(),
+                    said: Said::default(),
                     failed_head: None,
                     problem: None,
                     alert: None,
@@ -357,9 +358,28 @@ impl Engine<'_> {
             .chain([self.store.utc(pr.answered_at)?])
             .max()
             .unwrap_or_default();
-        let new = said.iter().any(|comment| {
-            !comment.own && comment.at > answered && !task.sent_comments.contains(&comment.id)
-        });
+        let others: Vec<_> = said.iter().filter(|comment| !comment.own).collect();
+        let mut authors: Vec<String> = Vec::new();
+        for comment in &others {
+            if !authors.contains(&comment.author) {
+                authors.push(comment.author.clone());
+            }
+        }
+        let fresh = others
+            .iter()
+            .filter(|c| c.at > answered && !task.sent_comments.contains(&c.id))
+            .count();
+        let heard = Said {
+            total: others.len() as u32,
+            fresh: fresh as u32,
+            authors,
+            latest: others
+                .iter()
+                .map(|c| c.at.clone())
+                .max()
+                .unwrap_or_default(),
+        };
+        let new = fresh > 0;
         let conflicts = match status.conflicting {
             Some(conflicting) => conflicting,
             // not worked out yet: what was last known stands
@@ -384,7 +404,8 @@ impl Engine<'_> {
         } else {
             (status.review == Some(Decision::Approved)).then_some(Alert::Approved)
         };
-        if alert == pr.alert {
+        let changed = alert != pr.alert;
+        if !changed && heard == pr.said {
             return Ok(());
         }
         let task = self.store.update_task(task.id, |stored| {
@@ -392,10 +413,11 @@ impl Engine<'_> {
                 && let Some(pr) = &mut stored.pr
             {
                 pr.alert.clone_from(&alert);
+                pr.said = heard;
             }
             Ok(())
         })?;
-        if let Some(alert) = &alert {
+        if let Some(alert) = alert.as_ref().filter(|_| changed) {
             self.note(&task, &format!("on GitHub: {}", alert.title()))?;
         }
         Ok(())

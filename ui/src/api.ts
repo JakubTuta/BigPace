@@ -86,30 +86,119 @@ export type Tone =
   | 'you'
   | 'plain';
 
+export type TabId = 'plan' | 'results' | 'pull_request' | 'task' | 'timeline';
+export type PartId =
+  | 'plan'
+  | 'results'
+  | 'pull_request'
+  | 'comments'
+  | 'done_when'
+  | 'description'
+  | 'notes'
+  | 'settings'
+  | 'timeline';
+
+/** A row in the card that goes to a box in one of the tabs. */
+export interface Link {
+  title: string;
+  note: string;
+  tab: TabId;
+  part: PartId;
+}
+
+/** One piece of the card. */
+export type Card =
+  | { kind: 'agent'; lines: string[] }
+  | { kind: 'setup'; reason: string }
+  | { kind: 'text'; heading: string; text: string }
+  | { kind: 'question'; text: string }
+  | { kind: 'files'; heading: string; files: string[] }
+  | { kind: 'command'; heading: string; command: string }
+  | { kind: 'links'; links: Link[] };
+
+export interface Criterion {
+  text: string;
+  met: boolean | null;
+  evidence: string | null;
+}
+
+export interface Round {
+  result: 'passed' | 'failed' | 'running' | 'held' | 'stopped';
+  text: string;
+}
+
+export interface Moment {
+  when: string;
+  text: string;
+  tone: Tone;
+}
+
+/** What a box in a tab holds. */
+export type Block =
+  | { kind: 'text'; text: string }
+  | { kind: 'heading'; text: string }
+  | { kind: 'steps'; steps: string[] }
+  | { kind: 'code'; text: string }
+  | { kind: 'rounds'; rounds: Round[] }
+  | { kind: 'log'; caption: string; text: string }
+  | { kind: 'findings'; findings: { file: string | null; text: string }[] }
+  | { kind: 'criteria'; criteria: Criterion[] }
+  | { kind: 'comments' }
+  | { kind: 'description'; text: string }
+  | { kind: 'notes'; notes: string[] }
+  | { kind: 'facts'; facts: { name: string; value: string }[] }
+  | { kind: 'timeline'; moments: Moment[] };
+
+export interface Part {
+  id: PartId;
+  title: string;
+  /** Says the result, for a closed box. */
+  summary: string;
+  time: string | null;
+  /** When it last changed. */
+  changed: number;
+  new: boolean;
+  /** Whether it starts open. */
+  open: boolean;
+  blocks: Block[];
+}
+
+export interface Tab {
+  id: TabId;
+  title: string;
+  new: boolean;
+  parts: Part[];
+  /** What to say where there are no boxes. */
+  empty: { title: string; text: string } | null;
+}
+
 export interface Detail {
-  /** Setup has a suggestion to confirm: the panel shows its form. */
+  /** Setup has a suggestion to confirm: the card shows it. */
   confirm_setup: boolean;
-  /** The task's own text, and what you have said about it. */
-  description: string;
-  notes: string[];
-  /** What the task was started with, and the models that have worked on it. */
-  settings: { name: string; value: string }[];
-  /** The queue a held task is in, and its place there. */
-  spot: string | null;
   seen: string;
+  /** The state in full, where the page says more than the list does. */
+  label: string | null;
+  /** How long the task has been in this state. */
+  since: string;
   sentence: string;
   cautions: string[];
+  card: Card[];
   actions: Action[];
   stage: { finished: number; current: number | null };
-  sections: { title: string; lines: string[]; code: string | null }[];
-  done_when: { text: string; met: boolean | null; evidence: string | null }[];
-  timeline: { when: string; text: string; tone: Tone }[];
+  tabs: Tab[];
+  /** The tab to open the task on. */
+  opens_on: TabId;
   /** The GitHub issue the task came from. */
   issue: number | null;
   /** Comments on its pull request can be sent to the agents. */
   comments: boolean;
   /** A change asked of its pull request can say that the tests have to change too. */
   asks_tests: boolean;
+}
+
+/** The person has looked at a tab: what is in it is no longer new. */
+export function seeTab(id: number, tab: TabId): Promise<void> {
+  return invoke('see_tab', { id, tab });
 }
 
 /** Has the plan's limits read again. Does nothing while the window is out of sight. */

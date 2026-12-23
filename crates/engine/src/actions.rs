@@ -31,6 +31,10 @@ pub struct Press<'a> {
 
 /// Does what was pressed to task `id` and says what happened.
 pub fn perform(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result<String> {
+    store.by_you(|| carry_out(store, outside, id, press))
+}
+
+fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result<String> {
     let &Press {
         kind,
         text,

@@ -78,6 +78,9 @@ function useDetail(id: number | undefined, overview: Overview | null) {
   const read = useRef(new Map<number, Detail>());
   const [, setTimes] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // the task that has been read since it was opened, and not only remembered
+  const [readFor, setReadFor] = useState<number>();
+  useEffect(() => setReadFor(undefined), [id]);
   useEffect(() => {
     if (id === undefined) return;
     let stale = false;
@@ -85,6 +88,7 @@ function useDetail(id: number | undefined, overview: Overview | null) {
       (detail) => {
         if (stale) return;
         read.current.set(id, detail);
+        setReadFor(id);
         setError(null);
         setTimes((times) => times + 1);
       },
@@ -96,7 +100,8 @@ function useDetail(id: number | undefined, overview: Overview | null) {
       stale = true;
     };
   }, [id, overview]);
-  return { detail: id === undefined ? undefined : read.current.get(id), error };
+  const detail = id === undefined ? undefined : read.current.get(id);
+  return { detail, current: readFor === id, error };
 }
 
 /** A short word on what was just done. */
@@ -262,7 +267,7 @@ export function App() {
   }, []);
   // once shown, a task stays open when the list changes around it
   const openId = open?.id;
-  const { detail, error: detailError } = useDetail(openId, overview);
+  const { detail, current, error: detailError } = useDetail(openId, overview);
   useEffect(() => {
     if (openId !== undefined) setPicked(openId);
   }, [openId]);
@@ -406,6 +411,7 @@ export function App() {
                 key={open.id}
                 task={open}
                 detail={detail}
+                current={current}
                 onForm={(mode) => fromTask(open.id, mode)}
                 onFix={fix}
                 wanted={wanted?.id === open.id ? wanted.kind : null}

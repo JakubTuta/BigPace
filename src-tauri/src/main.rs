@@ -23,6 +23,7 @@ use bigpace_engine::claude;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
+use bigpace_engine::marks::TabId;
 use bigpace_engine::newtask::{self, Confirm, Form, NewTask, Options, SetupForm};
 use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
@@ -188,6 +189,12 @@ fn detail(id: u64) -> Result<Detail, String> {
     })())
 }
 
+/// The person has looked at a tab: what is in it is no longer new.
+#[tauri::command(async)]
+fn see_tab(id: u64, tab: TabId) -> Result<(), String> {
+    said(open_store().and_then(|store| store.see(id, tab)))
+}
+
 /// A button of the main panel. Returns what to tell the person, if anything.
 #[tauri::command(async)]
 fn act(id: u64, kind: Kind, text: String, tests: bool, seen: String) -> Result<String, String> {
@@ -308,6 +315,7 @@ fn main() {
             overview,
             refresh_usage,
             detail,
+            see_tab,
             act,
             new_task_options,
             create_task,

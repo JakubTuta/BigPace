@@ -22,11 +22,15 @@ A repository that gets a GitHub remote later is noticed when you open this page.
 
 | Step | What you do |
 |---|---|
-| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. Change what you like, choose effort, fix rounds, **When it's done** and when to start (now, in a queue, at a time, or after your usage limit resets) |
+| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. Press **Confirm and start** to take it as it is, or **Change** a line: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets) |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
 | **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently |
 
 A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
+
+### A task's page
+
+The card on top says where the task is and holds what you can do about it. It is orange when the task needs you. Below are five tabs: **Plan**, **Results**, **Pull request**, **Task** and **Timeline**. A tab says **New** when it has changed since you last looked.
 
 ### When it's done
 
@@ -57,7 +61,7 @@ You get a Windows notification when this changes.
 
 - **Update** merges into the pull request what its base branch and its branch have got since. It never rebases or force-pushes. After a merge the checks and a review run again. An agent resolves conflicts; a conflict in a test file is yours to resolve on GitHub, because agents that write code may not change tests.
 - **Request changes** tells the agents what to change. Tick **Tests need to change too** if the tests should change with it.
-- **Comments** from reviewers are listed on the task. Tick the ones to act on and press **Send to agent**. Nothing is sent by itself, and agents get them as quotes.
+- **Comments** from reviewers are listed in the task's **Pull request** tab. Tick the ones to act on and press **Send to agent**. Nothing is sent by itself, and agents get them as quotes.
 - A CI failure during the task goes back to the implementer with the log.
 
 ## GitHub issues

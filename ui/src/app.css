@@ -493,7 +493,6 @@ code {
   color: var(--signal-caution);
 }
 
-.actions-block,
 .question {
   display: flex;
   flex-direction: column;
@@ -510,7 +509,8 @@ code {
   font: var(--type-label);
 }
 
-.question textarea {
+.question textarea,
+.answer textarea {
   width: 100%;
   padding: var(--space-12) 14px;
   border: 1px solid var(--line-field);
@@ -522,6 +522,7 @@ code {
 }
 
 .question textarea:focus-visible,
+.answer textarea:focus-visible,
 .output:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
@@ -593,24 +594,11 @@ code {
   font: var(--type-body);
 }
 
-/* what setup suggests, to be confirmed */
-.task-setup {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-20);
-}
-
-.setup-pairs,
 .setup-models {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
   align-items: start;
-  gap: var(--space-20);
-}
-
-.setup-models {
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: var(--space-8);
+  gap: var(--space-12) 6px;
 }
 
 /* five side by side, and "Extra high" still fits */
@@ -626,35 +614,20 @@ code {
   font: var(--type-meta);
 }
 
-.setup-confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-16);
-}
-
 .panel h2 {
   margin-bottom: var(--space-8);
   font: var(--type-label);
 }
 
-.panel section p {
+.panel:where(:not(.task)) section p {
   color: var(--text-secondary);
   font: var(--type-body);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-.panel section p + p,
-.criterion + .criterion {
+.panel:where(:not(.task)) section p + p {
   margin-top: var(--space-8);
-}
-
-.panel section .verdict {
-  display: flex;
-  gap: var(--space-8);
-  margin-top: var(--space-4);
-  font: var(--type-meta);
 }
 
 .verdict-unmet {
@@ -1354,7 +1327,7 @@ code {
 }
 
 .tick input,
-.comment-head input {
+.comments li > input {
   appearance: none;
   flex: 0 0 auto;
   width: 20px;
@@ -1366,13 +1339,13 @@ code {
 }
 
 .tick input:checked,
-.comment-head input:checked {
+.comments li > input:checked {
   border-color: var(--text-primary);
   background: var(--text-primary);
 }
 
 .tick input:checked::before,
-.comment-head input:checked::before {
+.comments li > input:checked::before {
   display: block;
   width: 11px;
   height: 7px;
@@ -1803,14 +1776,10 @@ code {
   gap: var(--space-16);
 }
 
-.comments h2 {
-  font: var(--type-section-title);
-}
-
 .comments ul {
   display: flex;
   flex-direction: column;
-  gap: var(--space-16);
+  gap: var(--space-8);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1818,8 +1787,18 @@ code {
 
 .comments li {
   display: flex;
+  gap: 14px;
+  padding: 14px var(--space-16);
+  border-radius: var(--radius-field);
+  background: var(--surface-panel);
+}
+
+.comments li > div {
+  display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-4);
+  min-width: 0;
 }
 
 .comment-head {
@@ -1839,11 +1818,9 @@ code {
 /* shown whole and as typed, so that nothing in it is hidden from the person who sends it */
 .comment-body {
   max-height: 240px;
-  padding: var(--space-12) 14px;
   overflow-y: auto;
-  border-radius: var(--radius-field);
-  box-shadow: inset 0 0 0 1px var(--line-subtle);
   color: var(--text-secondary);
+  font: var(--type-body);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1854,7 +1831,7 @@ code {
 }
 
 .tick input:focus-visible,
-.comment-head input:focus-visible {
+.comments li > input:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
@@ -1956,5 +1933,668 @@ code {
 
 .as-of {
   color: var(--text-tertiary);
+  font: var(--type-meta);
+}
+
+/* the task page: a card with what needs doing, the stages, and five tabs */
+[hidden] {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.panel.task {
+  position: relative;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.panel.task > .task-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-24);
+  min-height: 0;
+  padding: var(--space-32) clamp(20px, 3.4vw, 40px) var(--space-40);
+  overflow-y: auto;
+}
+
+.task-scroll > * {
+  flex: 0 0 auto;
+}
+
+/* what the person is reading stays still when something above it grows */
+.task-head,
+.task-card,
+.task .stages {
+  overflow-anchor: none;
+}
+
+.task-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.task-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) 18px;
+  min-height: 24px;
+  color: var(--text-secondary);
+}
+
+.task-info .issue-link {
+  height: 24px;
+}
+
+.task h1 {
+  text-wrap: balance;
+}
+
+.task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px var(--space-24) var(--space-24);
+  border-radius: var(--radius-panel);
+  background: var(--surface-window);
+}
+
+.task-card.needs {
+  background: var(--surface-attention);
+  box-shadow: inset 0 0 0 2px var(--state-needs);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.task .card-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  font: 600 20px/28px var(--font-display);
+}
+
+.card-head h2 .icon {
+  flex: 0 0 auto;
+}
+
+.card-head > span {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.task .card-sentence {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.task-card .actions {
+  gap: var(--space-8);
+}
+
+.agent-lines {
+  margin: 0;
+  padding: 0;
+  color: var(--text-tertiary);
+  font: var(--type-code);
+  list-style: none;
+}
+
+.agent-lines li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-lines li:last-child {
+  color: var(--text-primary);
+}
+
+.card-part,
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.task .card-part h3 {
+  margin: 0;
+  font: var(--type-label);
+}
+
+.task .card-part p,
+.task .card-question {
+  color: var(--text-primary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.task .card-question {
+  font: 400 16px/24px var(--font-text);
+}
+
+.answer {
+  gap: var(--space-8);
+}
+
+.answer label {
+  font: var(--type-label);
+}
+
+.answer textarea {
+  height: 84px;
+}
+
+.answer textarea[aria-invalid='true'] {
+  border-color: var(--signal-error);
+}
+
+.code-box {
+  max-height: 240px;
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  overflow: auto;
+  border-radius: var(--radius-field);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--type-code);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.task-card.needs .code-box {
+  background: var(--surface-window);
+}
+
+.code-box.command {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+.code-box:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.card-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.card-links button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--control-height);
+  padding: var(--space-8) var(--space-12) var(--space-8) 14px;
+  border-radius: var(--radius-field);
+  background-color: rgba(51, 59, 82, 0.55);
+  text-align: left;
+}
+
+.card-links button:hover {
+  background-image: linear-gradient(var(--overlay-hover), var(--overlay-hover));
+}
+
+.card-links button > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card-links strong {
+  font-weight: 600;
+}
+
+.card-links button > span > span {
+  color: var(--text-secondary);
+}
+
+.text-button {
+  align-self: flex-start;
+  height: 32px;
+  border-radius: var(--radius-field);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* what setup suggests, one choice to a line */
+.setup-summary {
+  margin-top: -8px;
+  color: var(--text-secondary);
+}
+
+.setup-suggests {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-32);
+  margin-bottom: -10px;
+}
+
+.task .setup-suggests h3 {
+  margin: 0;
+  font: var(--type-label);
+}
+
+.task .setup-suggests p {
+  flex: 1;
+  min-width: 200px;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.setup-list {
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-16);
+  border-radius: var(--radius-row);
+  background: var(--surface-window);
+}
+
+.setup-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: var(--control-height);
+}
+
+.setup-name {
+  flex: 0 0 104px;
+  color: var(--text-secondary);
+}
+
+.setup-value {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-4) 0;
+  overflow-wrap: anywhere;
+}
+
+.setup-value strong {
+  font-weight: 600;
+}
+
+.setup-value span {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+}
+
+.setup-line .text-button {
+  align-self: center;
+  height: 40px;
+  padding: 0 var(--space-12);
+}
+
+.setup-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: 6px var(--space-12) 18px 0;
+}
+
+/* the tabs stay under the bar when the page is scrolled */
+.tabbed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+
+.tabs {
+  position: sticky;
+  z-index: 2;
+  top: 36px;
+  container-type: inline-size;
+  background: var(--surface-panel);
+  box-shadow: inset 0 -1px 0 var(--line-subtle);
+}
+
+.tabs [role='tablist'] {
+  display: flex;
+  gap: var(--space-24);
+}
+
+.tabs button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 48px;
+  padding: 0 2px;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  white-space: nowrap;
+}
+
+.tabs button.empty {
+  color: var(--text-tertiary);
+}
+
+.tabs button:has(.new-pill) {
+  color: var(--text-primary);
+}
+
+.tabs button[aria-selected='true'] {
+  box-shadow: inset 0 -3px 0 var(--text-primary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tabs button:focus-visible {
+  outline-offset: -2px;
+}
+
+.new-pill {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  color: var(--text-on-light);
+  font: 600 12px/16px var(--font-text);
+}
+
+@container (max-width: 479px) {
+  .tabs [role='tablist'] {
+    justify-content: space-between;
+    gap: var(--space-8);
+  }
+
+  .tabs button {
+    gap: 5px;
+    font-size: 14px;
+  }
+
+  /* a dot; the word is still there to be read out */
+  .tabs .new-pill {
+    width: 9px;
+    height: 9px;
+    padding: 0;
+    overflow: hidden;
+    font-size: 0;
+    line-height: 0;
+  }
+}
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.tab-empty {
+  padding: var(--space-28) var(--space-24);
+  border-radius: var(--radius-row);
+  background: var(--surface-window);
+}
+
+.tab-empty strong {
+  font: var(--type-label);
+}
+
+.task .tab-empty p {
+  color: var(--text-secondary);
+}
+
+.part {
+  border-radius: var(--radius-row);
+  background: var(--surface-window);
+  /* under the bar and the tabs */
+  scroll-margin-top: 128px;
+}
+
+.part.fresh {
+  box-shadow: inset 0 0 0 1px var(--text-secondary);
+}
+
+.task .part h2 {
+  margin: 0;
+}
+
+.part-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  width: 100%;
+  min-height: var(--row-min-height);
+  padding: 10px 18px 10px 14px;
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.part-head .icon {
+  flex: 0 0 auto;
+}
+
+.part-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.part-title {
+  font: var(--type-row-title);
+}
+
+.part-summary {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-time {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+.part-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px var(--space-20) 22px 44px;
+}
+
+.task .part-body p {
+  max-width: 76ch;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.task .part-body p.hint {
+  font: var(--type-meta);
+}
+
+.task .part-body p.clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+.task .part-body h3 {
+  margin: 0;
+  padding-top: 6px;
+  font: var(--type-label);
+}
+
+.steps,
+.rounds,
+.findings,
+.criteria {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  gap: 10px;
+}
+
+.steps li > span {
+  flex: 0 0 22px;
+  font: 600 15px/22px var(--font-text);
+  text-align: right;
+}
+
+.rounds li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.round-passed .icon {
+  color: var(--state-done);
+}
+.round-failed .icon {
+  color: var(--signal-error);
+}
+.round-running .icon {
+  color: var(--state-running);
+}
+.round-held .icon {
+  color: var(--state-waiting);
+}
+.round-stopped .icon {
+  color: var(--state-queued);
+}
+
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.log-box {
+  height: 240px;
+  color: var(--text-secondary);
+}
+
+.findings,
+.criteria {
+  gap: 14px;
+}
+
+.findings li,
+.criteria li {
+  display: flex;
+  gap: var(--space-12);
+}
+
+.findings li > span,
+.criteria li > span {
+  flex: 0 0 auto;
+}
+
+.findings li > div,
+.criteria li > div {
+  min-width: 0;
+}
+
+.findings code {
+  font: var(--type-code);
+  overflow-wrap: anywhere;
+}
+
+.task .criteria p {
+  color: var(--text-primary);
+}
+
+.task .criteria p.verdict {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.task-settings > div {
+  display: contents;
+}
+
+.task .task-settings {
+  margin: 0;
+}
+
+.task .timeline li {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+/* stays at the top once the card's main button is out of sight */
+.task-bar {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  height: 68px;
+  padding: 0 clamp(20px, 3.4vw, 40px);
+  background: var(--surface-control);
+  box-shadow: 0 6px 18px rgba(20, 24, 38, 0.3);
+}
+
+.task-bar > span,
+.task-bar > button {
+  flex: 0 0 auto;
+}
+
+.task-bar > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.task-bar > div > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-bar strong {
+  font: var(--type-label);
+}
+
+.task-bar > div > span {
+  color: var(--text-secondary);
   font: var(--type-meta);
 }

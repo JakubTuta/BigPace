@@ -10,16 +10,16 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::commands;
+use crate::marks::{PartId, TabId};
 use crate::newtask;
 use crate::overview;
 use crate::publish;
 use crate::queue;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
-use crate::task::{Alert, Finding, Gate, Plan, Project, Task};
+use crate::tabs::{self, Tab};
+use crate::task::{Alert, Gate, Project, Task};
 
-/// Rounds listed under "Latest result".
-const RESULTS_SHOWN: usize = 4;
 /// Things the agent did last, shown while it works.
 const ACTIVITY_SHOWN: usize = 3;
 /// How much of the end of an agent's log is read for them.
@@ -27,34 +27,75 @@ const LOG_TAIL: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Detail {
-    /// Setup has a suggestion for the person to confirm: the panel shows its form.
+    /// Setup has a suggestion for the person to confirm: the card shows it.
     pub confirm_setup: bool,
-    /// The task's own text.
-    pub description: String,
-    /// What the person said about it when adding it, and since.
-    pub notes: Vec<String>,
-    /// What the task was started with, and the models that have worked on it.
-    pub settings: Vec<Fact>,
-    /// The queue a held task is in, and its place there.
-    pub spot: Option<String>,
     /// Which state of the task this shows. An action is refused if the task has moved on.
     pub seen: String,
+    /// The state in full, where the page says more than the list does.
+    pub label: Option<String>,
+    /// How long it has been in this state.
+    pub since: String,
+    /// Empty where it would only repeat the label.
     pub sentence: String,
     /// Risky areas and other things to look at before going on.
     pub cautions: Vec<String>,
+    /// What the card shows for this state, between the sentence and the buttons.
+    pub card: Vec<Card>,
     /// The main one first.
     pub actions: Vec<Action>,
     pub stage: Stage,
-    pub sections: Vec<Section>,
-    pub done_when: Vec<Criterion>,
-    /// Newest first.
-    pub timeline: Vec<Moment>,
+    /// Always all five, in the same order.
+    pub tabs: Vec<Tab>,
+    /// The tab to open the task on.
+    pub opens_on: TabId,
     /// The GitHub issue the task came from.
     pub issue: Option<u64>,
     /// Comments on its pull request can be sent to the agents.
     pub comments: bool,
     /// A change asked of its pull request can say that the tests have to change too.
     pub asks_tests: bool,
+}
+
+/// One piece of the card.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Card {
+    /// What the agent did last, newest last.
+    Agent {
+        lines: Vec<String>,
+    },
+    /// What setup suggests, to confirm or change.
+    Setup {
+        reason: String,
+    },
+    Text {
+        heading: String,
+        text: String,
+    },
+    /// Asked by the agent, with the answer box under it.
+    Question {
+        text: String,
+    },
+    Files {
+        heading: String,
+        files: Vec<String>,
+    },
+    Command {
+        heading: String,
+        command: String,
+    },
+    Links {
+        links: Vec<Link>,
+    },
+}
+
+/// A row that goes to a box in one of the tabs.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Link {
+    pub title: String,
+    pub note: String,
+    pub tab: TabId,
+    pub part: PartId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -119,14 +160,6 @@ pub enum Input {
 pub struct Stage {
     pub finished: usize,
     pub current: Option<usize>,
-}
-
-/// A titled block: lines of text, then output in its own scrolling box.
-#[derive(Debug, Serialize)]
-pub struct Section {
-    pub title: String,
-    pub lines: Vec<String>,
-    pub code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -251,11 +284,11 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         cautions.push(format!("Couldn't look at the pull request: {problem}"));
     }
 
-    let mut sections = sections(store, &task, &project, &history, working)?;
+    let mut card = card(&task, &project);
     if working && let Some(role) = role_of(&task.state) {
         let lines = activity(&logs.join(task.key()), role, &task.key());
         if !lines.is_empty() {
-            sections.push(section("Latest from the agent", lines));
+            card.insert(0, Card::Agent { lines });
         }
     }
 
@@ -264,40 +297,248 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         Some(held) => held.sentence.clone(),
         None => sentence(store, &task, &history, working)?,
     };
+    let tabs = tabs::tabs(&tabs::Seen {
+        store,
+        task: &task,
+        history: &history,
+        working,
+        now,
+    })?;
 
     Ok(Detail {
         confirm_setup: task.state == State::SetupReady,
-        description: task.description.clone(),
-        notes: task.notes.clone(),
-        settings: facts(store, &task, &project)?,
-        spot: held.and_then(|held| held.spot),
         seen: stamp(&task),
+        label: held.and_then(|held| held.titled),
+        since: ago(now.saturating_sub(task.since)),
         sentence,
         cautions,
+        card,
         actions: offered(store, &task)?,
         stage: stage(&task.state),
-        sections,
-        done_when: criteria(&task),
-        timeline: timeline(&history, working, now),
+        tabs,
+        opens_on: opens_on(&task.state, working),
         issue: task.issue,
         comments: commands::takes_comments(&task),
         asks_tests: task.pr.is_some() && project.gate != Gate::Open,
     })
 }
 
-fn facts(store: &Store, task: &Task, project: &Project) -> Result<Vec<Fact>> {
+/// The tab with the most to say about the state.
+fn opens_on(state: &State, working: bool) -> TabId {
+    match state {
+        State::New | State::Ready | State::SetupReady => TabId::Task,
+        State::SettingUp | State::Preparing | State::Planning if working => TabId::Task,
+        State::PlanReady | State::WritingTests => TabId::Plan,
+        State::Updating | State::Checking { .. } | State::PrOpen | State::Merged => {
+            TabId::PullRequest
+        }
+        State::NeedsYou { need, .. } => match need {
+            Need::Question { .. } => TabId::Task,
+            Need::ConfirmTests { .. } => TabId::Plan,
+            Need::Outdated { .. } | Need::PrClosed => TabId::PullRequest,
+            _ => TabId::Results,
+        },
+        _ => TabId::Results,
+    }
+}
+
+fn link(title: impl Into<String>, note: impl Into<String>, tab: TabId, part: PartId) -> Link {
+    Link {
+        title: title.into(),
+        note: note.into(),
+        tab,
+        part,
+    }
+}
+
+fn text(heading: &str, text: impl Into<String>) -> Card {
+    Card::Text {
+        heading: heading.into(),
+        text: text.into(),
+    }
+}
+
+fn command(heading: &str, command: impl Into<String>) -> Card {
+    Card::Command {
+        heading: heading.into(),
+        command: command.into(),
+    }
+}
+
+/// How the "Done when" list came out, as a row that goes to it.
+fn checked(task: &Task) -> Option<Link> {
+    let criteria = tabs::criteria(task);
+    let unmet: Vec<_> = criteria.iter().filter(|c| c.met == Some(false)).collect();
+    let all = criteria.len();
+    let (title, note) = match unmet.first() {
+        Some(first) if unmet.len() == 1 => {
+            (format!("1 of {all} checks isn't met"), first.text.clone())
+        }
+        Some(first) => (
+            format!("{} of {all} checks aren't met", unmet.len()),
+            first.text.clone(),
+        ),
+        None if criteria.iter().all(|c| c.met == Some(true)) => match all {
+            1 => ("The check is met".to_string(), String::new()),
+            _ => (format!("All {all} checks are met"), String::new()),
+        },
+        None => return None,
+    };
+    let title = title.replace("1 of 1 checks isn't", "The check isn't");
+    Some(link(title, note, TabId::Task, PartId::DoneWhen))
+}
+
+fn see_pull_request(task: &Task) -> Option<Link> {
+    let number = task.pr.as_ref()?.number;
+    let note = format!("#{number}");
+    Some(link(
+        "See the pull request",
+        note,
+        TabId::PullRequest,
+        PartId::PullRequest,
+    ))
+}
+
+fn new_comments(task: &Task) -> Option<Link> {
+    let said = &task.pr.as_ref()?.said;
+    if said.fresh == 0 {
+        return None;
+    }
+    let title = format!("Read {}", tabs::count(said.fresh as usize, "new comment"));
+    let note = format!("from {}", tabs::names(&said.authors));
+    Some(link(title, note, TabId::PullRequest, PartId::Comments))
+}
+
+/// The rows of a pull request that waits for the person.
+fn pull_request_links(task: &Task) -> Vec<Link> {
+    let links = match alert_of(task) {
+        None => [see_pull_request(task), checked(task)],
+        Some(Alert::ChangesRequested) => {
+            let unmet = checked(task).filter(|link| !link.note.is_empty());
+            [new_comments(task), unmet]
+        }
+        Some(Alert::NewComments) => [new_comments(task), None],
+        Some(Alert::Approved) => [checked(task), None],
+        Some(Alert::CiFails | Alert::Conflicts { .. } | Alert::Pushed) => {
+            [see_pull_request(task), None]
+        }
+    };
+    let links: Vec<Link> = links.into_iter().flatten().collect();
+    match links.is_empty() {
+        true => see_pull_request(task).into_iter().collect(),
+        false => links,
+    }
+}
+
+/// A link to the output of what failed, saying how much of it there is.
+fn see_output(title: &str, task: &Task) -> Option<Link> {
+    let (_, output) = tabs::output(task)?;
+    let note = format!("{} of output", tabs::count(output.lines().count(), "line"));
+    Some(link(title, note, TabId::Results, PartId::Results))
+}
+
+fn links(links: impl IntoIterator<Item = Link>) -> Vec<Card> {
+    let links: Vec<Link> = links.into_iter().collect();
+    match links.is_empty() {
+        true => Vec::new(),
+        false => vec![Card::Links { links }],
+    }
+}
+
+fn card(task: &Task, project: &Project) -> Vec<Card> {
+    let diff = |from: &str| format!("git diff {from}...{}", task.branch);
+    match &task.state {
+        State::SetupReady => {
+            let reason = task.setup.clone().unwrap_or_default().reason;
+            vec![Card::Setup { reason }]
+        }
+        State::PlanReady => {
+            let Some(plan) = &task.plan else {
+                return Vec::new();
+            };
+            let mut card = Vec::new();
+            if !plan.questions.is_empty() {
+                card.push(text("The planner asks", plan.questions.join("\n")));
+            }
+            let steps = tabs::count(plan.steps.len(), "step");
+            card.extend(links([link(
+                "Read the plan",
+                steps,
+                TabId::Plan,
+                PartId::Plan,
+            )]));
+            card
+        }
+        State::PrOpen => links(pull_request_links(task)),
+        State::Done => vec![
+            command("Branch", task.branch.clone()),
+            command("See the changes", diff(&project.base)),
+        ],
+        State::NeedsYou { need, .. } => match need {
+            Need::TestsFailing => links(see_output("See what fails", task)),
+            Need::CiFailing => links(see_output("See what CI printed", task)),
+            Need::SetupFailed { .. } => links(see_output("See the setup output", task)),
+            Need::BaselineFailing { .. } => links(see_output("See the check output", task)),
+            Need::NewTestsFail => links(see_output("See what the tests printed", task)),
+            Need::NewTestsPass => links(see_output("See the new tests", task)),
+            Need::ReviewOpen => {
+                let open = format!("{} open", tabs::still_open(task).len());
+                links([link(
+                    "See what's still open",
+                    open,
+                    TabId::Results,
+                    PartId::Results,
+                )])
+            }
+            Need::PrClosed => links(see_pull_request(task)),
+            Need::Question { text } => vec![Card::Question { text: text.clone() }],
+            Need::TestDisputed { file, reason } => {
+                vec![text("Why", format!("`{file}` {reason}"))]
+            }
+            Need::ConfirmTests {
+                command: test,
+                setup,
+            } => {
+                let mut card = vec![command("Test command", test.clone())];
+                if let Some(setup) = setup {
+                    card.push(command("Setup, with network access", setup.clone()));
+                }
+                card
+            }
+            Need::Blocked { reason } => vec![text("What's wrong", reason.clone())],
+            Need::StepFailed { reason } => vec![text("What happened", reason.clone())],
+            Need::Outdated { why } => vec![text("Why", why.clone())],
+            Need::OnlyTests { files } => vec![Card::Files {
+                heading: "Test files it tried to change".into(),
+                files: files.lines().map(Into::into).collect(),
+            }],
+            Need::CiFiles { files, .. } => {
+                let into = task.pr_base(project);
+                let see = format!(
+                    "cd {}\n{} -- .github",
+                    project.repo.display(),
+                    diff(&format!("origin/{into}"))
+                );
+                vec![
+                    Card::Files {
+                        heading: "Files that change".into(),
+                        files: files.lines().map(Into::into).collect(),
+                    },
+                    command("See the difference", see),
+                ]
+            }
+            Need::NoTestsWritten | Need::ResumeFailed => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn facts(store: &Store, task: &Task, project: &Project) -> Result<Vec<Fact>> {
     let fact = |name, value: String| Fact { name, value };
     let finish = newtask::choices(project)
         .into_iter()
         .find(|choice| choice.value == task.finish)
         .map(|choice| choice.label);
-    // before setup there is nothing chosen to speak of, and at setup the form says it
-    if matches!(
-        task.state,
-        State::New | State::SettingUp | State::SetupReady
-    ) {
-        return Ok(Vec::new());
-    }
     let mut list = vec![
         fact("Size", format!("{:?}", task.size)),
         fact(
@@ -638,7 +879,7 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         State::Checking { .. } if publish::merges_itself(task) => {
             "CI is running. The app merges the pull request when it passes, while it is open."
         }
-        State::Checking { .. } => "CI is running on the pull request.",
+        State::Checking { .. } => "CI is running on the pull request. You merge it when it passes.",
         State::PrOpen if alert_of(task).is_some() => match alert_of(task) {
             Some(Alert::Conflicts { .. }) => {
                 "It can't be merged until the conflict is resolved. Update does that."
@@ -646,8 +887,8 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
             Some(Alert::Pushed) => "Somebody has added commits to its branch on GitHub.",
             Some(Alert::CiFails) => "CI fails on the pull request now.",
             Some(Alert::ChangesRequested) => "A reviewer asked for changes on GitHub.",
-            Some(Alert::NewComments) => "Somebody has written on it since you last answered.",
-            Some(Alert::Approved) => "A reviewer approved it.",
+            Some(Alert::NewComments) => "Somebody commented on the pull request.",
+            Some(Alert::Approved) => "The pull request is approved on GitHub.",
             None => unreachable!("guarded above"),
         },
         State::PrOpen => {
@@ -659,10 +900,15 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         }
         State::Done => "The branch is in your repository. Nothing left to do.",
         State::Merged => "Merged. Nothing left to do.",
-        State::Waiting { until, .. } => {
+        State::Waiting { until, resume } => {
             let at = store.clock(*until)?;
+            let label = resume.label(rounds);
+            let mut back = label.chars();
+            let back = back.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(back).collect()
+            });
             return Ok(format!(
-                "Continues by itself when the usage limit resets at {at}."
+                "Continues by itself when the usage limit resets at {at}. It goes back to {back}."
             ));
         }
         State::Paused { .. } => "Continues when you resume it.",
@@ -679,7 +925,8 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
                 ));
             }
             Need::CiFailing => "CI still fails on the pull request.",
-            Need::Question { .. } => "The agent is waiting for your answer.",
+            // the question itself, and the label, say all there is
+            Need::Question { .. } | Need::NewTestsFail => "",
             Need::TestDisputed { .. } => "The implementer thinks a test is wrong.",
             Need::ResumeFailed => "The task didn't continue after the limit reset.",
             Need::Blocked { .. } => "Agents are stopped until this is fixed.",
@@ -692,7 +939,6 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
                 "The tester set up tests. Read the command before it is used."
             }
             Need::NewTestsPass => "The new tests already pass, so they don't prove anything yet.",
-            Need::NewTestsFail => "The new tests fail although nothing should change.",
             Need::StepFailed { .. } => "A step didn't finish.",
             Need::CiFiles { .. } => {
                 "These files run on GitHub with the repository's secrets once pushed."
@@ -712,70 +958,9 @@ fn alert_of(task: &Task) -> Option<&Alert> {
     task.pr.as_ref()?.alert.as_ref()
 }
 
-fn section(title: &str, lines: Vec<String>) -> Section {
-    Section {
-        title: title.into(),
-        lines,
-        code: None,
-    }
-}
-
-fn output(title: &str, code: &str) -> Section {
-    Section {
-        title: title.into(),
-        lines: Vec::new(),
-        code: Some(code.trim_end().into()),
-    }
-}
-
-fn plan_sections(plan: &Plan) -> Vec<Section> {
-    let mut lines = vec![plan.summary.clone()];
-    lines.extend(
-        plan.steps
-            .iter()
-            .enumerate()
-            .map(|(index, step)| format!("{}. {step}", index + 1)),
-    );
-    let mut sections = vec![section("Plan", lines)];
-    if !plan.questions.is_empty() {
-        sections.push(section("Questions for you", plan.questions.clone()));
-    }
-    if !plan.interfaces.is_empty() {
-        sections.push(section("Interfaces", plan.interfaces.clone()));
-    }
-    if !plan.test_approach.is_empty() {
-        sections.push(section("How it's tested", vec![plan.test_approach.clone()]));
-    }
-    sections
-}
-
-/// The rounds so far, or the plan while no round has ended.
-fn progress(task: &Task, working: bool) -> Vec<Section> {
-    let skip = task.results.len().saturating_sub(RESULTS_SHOWN);
-    let mut lines: Vec<String> = task.results.iter().skip(skip).cloned().collect();
-    if let State::Implementing { round } = task.state
-        && working
-    {
-        lines.push(format!("Round {round}: in progress"));
-    }
-    if !lines.is_empty() {
-        return vec![section("Latest result", lines)];
-    }
-    match &task.plan {
-        Some(plan) if task.plan_step => plan_sections(plan),
-        Some(plan) if !plan.summary.is_empty() => {
-            vec![section("Setup notes", vec![plan.summary.clone()])]
-        }
-        _ => vec![section(
-            "Latest result",
-            vec!["Nothing to report yet.".into()],
-        )],
-    }
-}
-
 /// Whether the pull request was left to the person without any CI having run for what was
 /// pushed last.
-fn no_ci(history: &[Entry]) -> bool {
+pub(crate) fn no_ci(history: &[Entry]) -> bool {
     let waiting = State::Checking { round: 1 }.label(1);
     history
         .iter()
@@ -784,193 +969,7 @@ fn no_ci(history: &[Entry]) -> bool {
         .any(|entry| entry.text == "no CI ran on the pull request")
 }
 
-fn pull_request(task: &Task, history: &[Entry]) -> Vec<Section> {
-    let Some(pr) = &task.pr else {
-        return Vec::new();
-    };
-    let checks = match task.state {
-        State::Checking { .. } => "CI checks: running",
-        State::PrOpen if alert_of(task) == Some(&Alert::CiFails) => "CI checks: failing",
-        State::PrOpen if no_ci(history) => "CI checks: none ran",
-        State::PrOpen => "CI checks: passed",
-        State::Merged => "Merged",
-        _ => "Not merged",
-    };
-    let mut lines = vec![format!("#{}", pr.number), checks.into()];
-    lines.extend(task.review.iter().map(|review| review.summary.clone()));
-    let mut sections = vec![section("Pull request", lines)];
-    sections.extend(findings(task));
-    sections
-}
-
-fn findings(task: &Task) -> Option<Section> {
-    let review = task.review.as_ref()?;
-    let lines: Vec<String> = review.findings.iter().map(finding).collect();
-    (!lines.is_empty()).then(|| section("Review findings", lines))
-}
-
-fn finding(finding: &Finding) -> String {
-    match finding.file.as_str() {
-        "" => finding.description.clone(),
-        file => format!("`{file}`: {}", finding.description),
-    }
-}
-
-/// The CI log as it was handed to the agent, without the words around it.
-fn ci_log(feedback: &str) -> &str {
-    feedback
-        .split_once("<log>\n")
-        .and_then(|(_, rest)| rest.rsplit_once("\n</log>"))
-        .map_or(feedback, |(log, _)| log)
-}
-
-fn sections(
-    store: &Store,
-    task: &Task,
-    project: &Project,
-    history: &[Entry],
-    working: bool,
-) -> Result<Vec<Section>> {
-    let feedback = task.feedback.as_deref().unwrap_or_default();
-    let said = |title: &str, text: &str| vec![section(title, vec![text.into()])];
-    Ok(match &task.state {
-        State::New => said(
-            "Setup comes first",
-            "A short read-only look at the project suggests how to work on this. You confirm \
-             it before anything is written.",
-        ),
-        State::SetupReady => {
-            let setup = task.setup.clone().unwrap_or_default();
-            let mut lines = vec![setup.reason];
-            if !setup.risky_areas.is_empty() {
-                lines.push(format!("Risky area: {}", setup.risky_areas.join(", ")));
-            }
-            lines.retain(|line| !line.is_empty());
-            vec![section("Why setup suggests this", lines)]
-        }
-        State::Ready => {
-            let base = if task.finish.opens_pr() {
-                format!("GitHub's copy of `{}`", task.pr_base(project))
-            } else {
-                format!("`{}`", project.base)
-            };
-            said("When it starts", &format!("It starts from {base}."))
-        }
-        State::PlanReady => task.plan.as_ref().map(plan_sections).unwrap_or_default(),
-        State::Checking { .. } | State::PrOpen | State::Merged if task.pr.is_some() => {
-            pull_request(task, history)
-        }
-        State::Done | State::Merged => {
-            let mut branch = section(
-                "Branch",
-                vec![
-                    format!("`{}`", task.branch),
-                    format!("In {}", project.repo.display()),
-                ],
-            );
-            branch.code = Some(format!("git diff {}...{}", project.base, task.branch));
-            let mut sections = vec![branch];
-            sections.extend(findings(task));
-            sections
-        }
-        State::Waiting { until, .. } => {
-            let at = store.clock(*until)?;
-            let mut sections = said("When it continues", &format!("At {at}, where it left off."));
-            sections.extend(progress(task, false));
-            sections
-        }
-        State::NeedsYou { need, .. } => match need {
-            Need::TestsFailing => vec![output("Still failing", feedback)],
-            Need::CiFailing => vec![output("What CI printed", ci_log(feedback))],
-            Need::ReviewOpen => {
-                let mut lines: Vec<String> = Vec::new();
-                if let Some(review) = &task.review {
-                    let unmet = task.done_when.iter().zip(&review.done_when);
-                    lines.extend(
-                        unmet
-                            .filter(|(_, verdict)| !verdict.met)
-                            .map(|(item, verdict)| format!("{item}: {}", verdict.evidence)),
-                    );
-                    let blocking = review.findings.iter().filter(|f| f.blocking);
-                    lines.extend(blocking.map(finding));
-                }
-                vec![section("Still open", lines)]
-            }
-            Need::TestDisputed { file, reason } => {
-                vec![section("Why", vec![format!("`{file}`"), reason.clone()])]
-            }
-            Need::Question { text } => said("The question", text),
-            Need::ConfirmTests { command, setup } => {
-                let mut sections = vec![output("Test command", command)];
-                if let Some(setup) = setup {
-                    sections.push(output("Setup, with network access", setup));
-                }
-                sections
-            }
-            Need::SetupFailed { output: text } => vec![output("Setup output", text)],
-            Need::BaselineFailing { output: text } => vec![output("Check output", text)],
-            Need::Blocked { reason } => vec![section(
-                "What's wrong",
-                vec![
-                    reason.clone(),
-                    "`bigpace doctor` checks the sandbox and its sign-in.".into(),
-                ],
-            )],
-            Need::StepFailed { reason } => said("What happened", reason),
-            Need::Outdated { why } => said("Why", why),
-            Need::OnlyTests { files } => vec![section(
-                "Test files it tried to change",
-                files.lines().map(Into::into).collect(),
-            )],
-            Need::CiFiles { files, .. } => {
-                let mut changed =
-                    section("Files that change", files.lines().map(Into::into).collect());
-                changed.code = Some(format!(
-                    "cd {}\ngit diff origin/{}...{} -- .github",
-                    project.repo.display(),
-                    task.pr_base(project),
-                    task.branch
-                ));
-                vec![changed]
-            }
-            Need::PrClosed => pull_request(task, history),
-            Need::NewTestsFail => vec![output("What the tests printed", feedback)],
-            Need::NoTestsWritten | Need::NewTestsPass | Need::ResumeFailed => progress(task, false),
-        },
-        _ => progress(task, working),
-    })
-}
-
-fn criteria(task: &Task) -> Vec<Criterion> {
-    // a review says nothing about work done after it
-    let holds = matches!(
-        task.state,
-        State::Finishing { .. }
-            | State::Checking { .. }
-            | State::PrOpen
-            | State::Done
-            | State::Merged
-            | State::NeedsYou {
-                need: Need::ReviewOpen | Need::CiFailing | Need::CiFiles { .. } | Need::PrClosed,
-                ..
-            }
-    );
-    let review = task.review.as_ref().filter(|_| holds);
-    task.done_when
-        .iter()
-        .enumerate()
-        .map(|(index, text)| {
-            let verdict = review.and_then(|review| review.done_when.get(index));
-            Criterion {
-                text: text.clone(),
-                met: verdict.map(|v| v.met),
-                evidence: verdict.map(|v| v.evidence.clone()),
-            }
-        })
-        .collect()
-}
-
-fn ago(seconds: u64) -> String {
+pub(crate) fn ago(seconds: u64) -> String {
     let minutes = seconds / 60;
     match minutes {
         0 => "Just now".into(),
@@ -984,7 +983,7 @@ fn ago(seconds: u64) -> String {
     }
 }
 
-fn timeline(history: &[Entry], working: bool, now: u64) -> Vec<Moment> {
+pub(crate) fn timeline(history: &[Entry], working: bool, now: u64) -> Vec<Moment> {
     history
         .iter()
         .rev()
@@ -1226,12 +1225,110 @@ mod tests {
 
         let seen = detail(&store, &logs, 1, now()).unwrap();
         assert_eq!(
-            seen.sections[0].lines,
-            ["Round 1: tests failed", "Round 2: in progress"]
+            seen.card,
+            [Card::Agent {
+                lines: vec!["Reading src/a.js".into()]
+            }]
         );
-        assert_eq!(seen.sections[1].lines, ["Reading src/a.js"]);
-        assert_eq!(seen.timeline.len(), 1, "usage lines are left out");
-        assert_eq!(seen.timeline[0].when, "Now");
-        assert_eq!(seen.timeline[0].text, "Implementer started (sonnet)");
+        assert_eq!(seen.opens_on, TabId::Results);
+        let results = &seen.tabs[1].parts[0];
+        assert_eq!(results.summary, "Round 1: tests failed");
+        let crate::tabs::Block::Rounds { rounds } = &results.blocks[0] else {
+            panic!("the rounds come first");
+        };
+        let texts: Vec<&str> = rounds.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["Round 2: in progress", "Round 1: tests failed"]);
+        let timeline = seen.tabs[4].parts[0].blocks.first();
+        let Some(crate::tabs::Block::Timeline { moments }) = timeline else {
+            panic!("the last tab holds the timeline");
+        };
+        assert_eq!(moments.len(), 1, "usage lines are left out");
+        assert_eq!(moments[0].when, "Now");
+        assert_eq!(moments[0].text, "Implementer started (sonnet)");
+    }
+
+    /// The tabs that say they hold something new.
+    fn new_tabs(store: &Store, logs: &Path) -> Vec<TabId> {
+        let seen = detail(store, logs, 1, now()).unwrap();
+        let new = seen.tabs.iter().filter(|tab| tab.new);
+        new.map(|tab| tab.id).collect()
+    }
+
+    #[test]
+    fn what_arrives_is_new_until_you_look_and_your_own_doing_never_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        store
+            .save_project(&Project {
+                repo: folder.path().into(),
+                ..Project::example("p")
+            })
+            .unwrap();
+        store
+            .add_task(|_| task(State::Implementing { round: 1 }))
+            .unwrap();
+        let logs = folder.path();
+        assert_eq!(new_tabs(&store, logs), []);
+
+        // the clock has to move for a change to be later than a look
+        let later = || std::thread::sleep(std::time::Duration::from_millis(5));
+        later();
+        store
+            .update_task(1, |task| {
+                task.results.push("Round 1: tests failed".into());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(new_tabs(&store, logs), [TabId::Results]);
+        assert!(detail(&store, logs, 1, now()).unwrap().tabs[1].parts[0].new);
+
+        later();
+        store.see(1, TabId::Results).unwrap();
+        assert_eq!(new_tabs(&store, logs), []);
+
+        // the same again is not a change, and nor is a line in the timeline
+        later();
+        store.update_task(1, |_| Ok(())).unwrap();
+        store.log(1, "implementer started (sonnet)").unwrap();
+        assert_eq!(new_tabs(&store, logs), []);
+
+        later();
+        store
+            .by_you(|| {
+                store.update_task(1, |task| {
+                    task.results.push("Round 2: tests passed".into());
+                    Ok(())
+                })
+            })
+            .unwrap();
+        assert_eq!(new_tabs(&store, logs), []);
+    }
+
+    #[test]
+    fn tasks_from_before_the_marks_count_as_looked_at() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("test.db");
+        let store = Store::open(&path).unwrap();
+        store
+            .save_project(&Project {
+                repo: folder.path().into(),
+                ..Project::example("p")
+            })
+            .unwrap();
+        store
+            .add_task(|_| {
+                let mut task = task(State::Merged);
+                task.results.push("Round 1: tests passed".into());
+                task
+            })
+            .unwrap();
+        drop(store);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE marks; DROP TABLE seen;")
+            .unwrap();
+        drop(db);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(new_tabs(&store, folder.path()), []);
     }
 }

@@ -14,6 +14,7 @@ const paths = {
   caution: 'M10 3.2 17.5 16.5h-15zM10 8v4M10 14.2v.1',
   plus: 'M10 4v12M4 10h12',
   'chevron-down': 'M5 7.5l5 5 5-5',
+  'chevron-up': 'M5 12.5l5-5 5 5',
   'chevron-right': 'M7.5 5l5 5-5 5',
   'nav-tasks': 'M3.5 5.2l1.4 1.4 2.4-2.8M3.5 13.2l1.4 1.4 2.4-2.8M10.5 5.5h6.5M10.5 13.5h6.5',
   'nav-projects': 'M3 5.5h5l1.6 2H17V16H3z',

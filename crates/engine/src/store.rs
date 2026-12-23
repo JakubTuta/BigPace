@@ -1,8 +1,9 @@
 //! Projects, tasks and their history in SQLite. Records are stored as JSON.
 
+use std::cell::Cell;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -10,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use crate::agent::Usage;
 use crate::billing::Billing;
 use crate::claude::PlanReading;
+use crate::marks::{self, PartId, TabId};
 use crate::queue::Queue;
 use crate::reviews::Draft;
 use crate::settings::Settings;
@@ -20,6 +22,15 @@ use crate::worker::now;
 
 pub struct Store {
     db: Connection,
+    /// What is being changed now is the person's own doing.
+    by_you: Cell<bool>,
+}
+
+/// Now, fine enough to tell a change from a look in the same second.
+fn millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
 }
 
 pub struct Entry {
@@ -162,7 +173,120 @@ impl Store {
                  data TEXT NOT NULL, PRIMARY KEY (project, number));
              CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);",
         )?;
-        Ok(Self { db })
+        let store = Self {
+            db,
+            by_you: Cell::new(false),
+        };
+        store.keep_marks()?;
+        Ok(store)
+    }
+
+    /// Adds what the task page needs to tell new from seen. Tasks from before it count as
+    /// seen, or every one of them would look new.
+    fn keep_marks(&self) -> Result<()> {
+        let kept: bool = self.db.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'marks'",
+            [],
+            |row| row.get(0),
+        )?;
+        if kept {
+            return Ok(());
+        }
+        self.alone(|| {
+            self.db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS marks (task_id INTEGER NOT NULL, part TEXT NOT NULL,
+                     print INTEGER NOT NULL, changed INTEGER NOT NULL,
+                     PRIMARY KEY (task_id, part));
+                 CREATE TABLE IF NOT EXISTS seen (task_id INTEGER NOT NULL, tab TEXT NOT NULL,
+                     at INTEGER NOT NULL, PRIMARY KEY (task_id, tab));",
+            )?;
+            for task in self.tasks()? {
+                for (part, print) in marks::prints(&task) {
+                    self.mark(task.id, part.name(), print, task.since * 1000)?;
+                }
+                self.saw_all(task.id)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn mark(&self, task: u64, part: &str, print: u64, changed: u64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO marks (task_id, part, print, changed) VALUES (?1, ?2, ?3, ?4)",
+            params![task as i64, part, print as i64, changed as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Notes which parts of the task a save has changed. What the person changed themself is
+    /// no news to them, and keeps the time it had.
+    fn note_changes(&self, task: &Task) -> Result<()> {
+        let at = millis();
+        for (part, print) in marks::prints(task) {
+            let before = self.marked(task.id, part)?;
+            if before.is_some_and(|(held, _)| held == print) {
+                continue;
+            }
+            let changed = match self.by_you.get() {
+                true => before.map_or(0, |(_, changed)| changed),
+                false => at,
+            };
+            self.mark(task.id, part.name(), print, changed)?;
+        }
+        Ok(())
+    }
+
+    fn marked(&self, task: u64, part: PartId) -> Result<Option<(u64, u64)>> {
+        let found = self
+            .db
+            .query_row(
+                "SELECT print, changed FROM marks WHERE task_id = ?1 AND part = ?2",
+                params![task as i64, part.name()],
+                |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+            )
+            .optional()?;
+        Ok(found)
+    }
+
+    /// Runs what the person asked for, so that what it changes isn't shown to them as new.
+    pub fn by_you<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let before = self.by_you.replace(true);
+        let done = work();
+        self.by_you.set(before);
+        done
+    }
+
+    /// When a part last changed, in milliseconds, or none if it never has.
+    pub fn changed_at(&self, task: u64, part: PartId) -> Result<Option<u64>> {
+        Ok(self
+            .marked(task, part)?
+            .map(|(_, changed)| changed)
+            .filter(|changed| *changed > 0))
+    }
+
+    /// The person has looked at a tab of the task.
+    pub fn see(&self, task: u64, tab: TabId) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO seen (task_id, tab, at) VALUES (?1, ?2, ?3)",
+            params![task as i64, tab.name(), millis() as i64],
+        )?;
+        Ok(())
+    }
+
+    fn saw_all(&self, task: u64) -> Result<()> {
+        marks::TABS.iter().try_for_each(|tab| self.see(task, *tab))
+    }
+
+    pub fn seen_at(&self, task: u64, tab: TabId) -> Result<u64> {
+        let at = self
+            .db
+            .query_row(
+                "SELECT at FROM seen WHERE task_id = ?1 AND tab = ?2",
+                params![task as i64, tab.name()],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(at.unwrap_or(0) as u64)
     }
 
     pub fn save_project(&self, project: &Project) -> Result<()> {
@@ -275,6 +399,8 @@ impl Store {
                 "INSERT INTO tasks (id, data) VALUES (?1, ?2)",
                 params![task.id as i64, serde_json::to_string(&task)?],
             )?;
+            // what there is to begin with is what the person just wrote
+            self.saw_all(task.id)?;
             Ok(task)
         })
     }
@@ -305,7 +431,7 @@ impl Store {
             "UPDATE tasks SET data = ?2 WHERE id = ?1",
             params![task.id as i64, serde_json::to_string(&saved)?],
         )?;
-        Ok(())
+        self.note_changes(&saved)
     }
 
     pub fn task(&self, id: u64) -> Result<Task> {
@@ -326,7 +452,7 @@ impl Store {
     }
 
     pub fn delete_task(&self, id: u64) -> Result<()> {
-        for table in ["events", "requests", "sessions", "runs"] {
+        for table in ["events", "requests", "sessions", "runs", "marks", "seen"] {
             self.db.execute(
                 &format!("DELETE FROM {table} WHERE task_id = ?1"),
                 [id as i64],

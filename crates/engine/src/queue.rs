@@ -89,8 +89,8 @@ pub struct Held {
     pub label: String,
     /// What has to happen before it starts.
     pub sentence: String,
-    /// Such as `Queue “ui”, 2nd`.
-    pub spot: Option<String>,
+    /// Such as `Queued, 2nd in “ui”`, for the task's own page.
+    pub titled: Option<String>,
     /// Where it sorts among the held tasks.
     pub order: (u8, String, u64),
     /// Its queue stands still until a stopped task is taken out of it.
@@ -135,7 +135,7 @@ pub fn held(store: &Store, tasks: &[Task], task: &Task) -> Result<Option<Held>> 
             short,
             label,
             sentence,
-            spot: None,
+            titled: None,
             order: (2, String::new(), at),
             paused: false,
         }));
@@ -196,7 +196,7 @@ pub fn held(store: &Store, tasks: &[Task], task: &Task) -> Result<Option<Held>> 
         short,
         label,
         sentence,
-        spot: Some(format!("Queue “{name}”, {}", ordinal(place))),
+        titled: (!paused).then(|| format!("Queued, {} in “{name}”", ordinal(place))),
         order: (1, name.clone(), place as u64),
         paused,
     }))
@@ -259,6 +259,7 @@ mod tests {
             pushed_at: 0,
             auto_merge: false,
             reviewed: String::new(),
+            said: Default::default(),
             failed_head: None,
             problem: None,
             alert: None,
@@ -285,7 +286,7 @@ mod tests {
         let tasks = store.tasks().unwrap();
         let shown = held(&store, &tasks, &tasks[1]).unwrap().unwrap();
         assert_eq!(shown.sentence, "Waiting for you to merge “first”.");
-        assert_eq!(shown.spot.as_deref(), Some("Queue “ui”, 2nd"));
+        assert_eq!(shown.titled.as_deref(), Some("Queued, 2nd in “ui”"));
 
         set(&store, first, |task| task.state = State::Merged);
         commands::release(&store, now()).unwrap();

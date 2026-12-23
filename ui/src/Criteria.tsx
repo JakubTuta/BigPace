@@ -10,13 +10,15 @@ interface Props {
   /** What makes the first field marked as wrong. */
   invalid?: Record<string, unknown>;
   problem?: ReactNode;
+  /** What is around them already says "Done when". */
+  bare?: boolean;
 }
 
 /** The "Done when" fields: at least one, each removable once there are more. */
-export function Criteria({ items, onChange, hint, invalid, problem }: Props) {
+export function Criteria({ items, onChange, hint, invalid, problem, bare }: Props) {
   return (
     <fieldset className="field">
-      <legend>Done when</legend>
+      <legend className={bare ? 'sr-only' : undefined}>Done when</legend>
       {hint}
       {items.map((item, index) => (
         <div key={index} className="criterion-field">

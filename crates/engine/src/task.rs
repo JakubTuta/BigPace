@@ -110,6 +110,17 @@ impl Finish {
     }
 }
 
+/// Comments by others on a pull request.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub total: u32,
+    /// Those written since the person last answered.
+    pub fresh: u32,
+    pub authors: Vec<String>,
+    /// When the latest was written, as GitHub says it.
+    pub latest: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
@@ -120,6 +131,9 @@ pub struct PullRequest {
     /// GitHub has been told to merge it once it may.
     #[serde(default)]
     pub auto_merge: bool,
+    /// What others have written on it, as last read.
+    #[serde(default)]
+    pub said: Said,
     /// The commit the app pushed after its review: the only one it merges by itself.
     #[serde(default)]
     pub reviewed: String,

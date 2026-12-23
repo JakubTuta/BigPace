@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { act, type Action, type Detail, type TaskIcon } from './api';
 import { ErrorLine } from './ErrorLine';
@@ -8,8 +8,10 @@ interface Props {
   id: number;
   detail: Detail;
   icon: TaskIcon;
-  /** No button stands out: the panel has a more important one. */
-  quiet: boolean;
+  /** What the card shows for this state, above the buttons. */
+  content: ReactNode;
+  /** Puts the buttons in a row of its own making, with a more important one before them. */
+  row?: (buttons: ReactNode) => ReactNode;
   onDone: (message: string) => void;
   /** Opens the form on the task. */
   onForm: (mode: 'edit' | 'copy') => void;
@@ -20,19 +22,36 @@ interface Props {
   onTaken: () => void;
 }
 
-/** The task's buttons, or the question that takes their place. */
-export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted, onTaken }: Props) {
+/** Something being asked or typed, with the state of the task it is about. */
+interface Asked {
+  action: Action;
+  seen: string;
+}
+
+/** The card's content and buttons, or the question that takes their place. */
+export function Actions(props: Props) {
+  const { id, detail, icon, content, row, onDone, onForm, onFix, wanted, onTaken } = props;
   // the question keeps the state it was asked about, so a late answer can't hit another one
-  const [asked, setAsked] = useState<{ kind: Action['kind']; seen: string } | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
   const [text, setText] = useState('');
   const [tests, setTests] = useState(false);
+  // the agent's question has its box open all along; what is typed stays if the task moves on
+  const [answer, setAnswer] = useState<(Asked & { text: string }) | null>(null);
+  const [unanswered, setUnanswered] = useState(false);
   const [sending, setSending] = useState(false);
   const [actedOn, setActedOn] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const answerBox = useRef<HTMLTextAreaElement>(null);
 
-  const question = detail.actions.find((a) => a.kind === asked?.kind && a.ask);
   // until the task is seen to move, its old buttons can't be pressed again
   const busy = sending || actedOn === detail.seen;
+
+  const offered = detail.actions.find((a) => a.kind === 'answer');
+  const answering: Asked | null = answer?.text
+    ? answer
+    : offered
+      ? { action: offered, seen: detail.seen }
+      : null;
 
   const close = () => {
     setAsked(null);
@@ -44,29 +63,43 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
   // cancelling puts the keyboard back on the button that asked, once
   const back = useRef<Action['kind'] | null>(null);
   const cancel = () => {
-    back.current = asked?.kind ?? null;
+    back.current = asked?.action.kind ?? null;
     close();
   };
 
-  const send = async (action: Action, seen: string) => {
+  const send = async ({ action, seen }: Asked, words: string) => {
     setSending(true);
     setError(null);
     try {
       const message = await act(id, {
         kind: action.kind,
-        text: action.ask ? text : '',
+        text: words,
         tests: action.kind === 'request_changes' && tests,
         seen,
       });
       // these leave the task in the state it is in, so its buttons must work again
       const stays = ['open_pr', 'move_up', 'move_down', 'continue_queue'];
       if (!stays.includes(action.kind)) setActedOn(seen);
+      if (action.kind === 'answer') setAnswer(null);
       close();
       onDone(message);
     } catch (reason) {
       setError(String(reason));
+      // having been told that the task moved on, pressing again is meant
+      setAnswer((now) => now && { ...now, seen: detail.seen });
     }
     setSending(false);
+  };
+
+  const sendAnswer = () => {
+    if (!answering || busy) return;
+    const words = answer?.text ?? '';
+    if (!words.trim()) {
+      setUnanswered(true);
+      answerBox.current?.focus();
+      return;
+    }
+    void send(answering, words);
   };
 
   const press = (action: Action) => {
@@ -74,9 +107,10 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
     if (action.kind === 'edit') return onForm('edit');
     if (action.kind === 'duplicate') return onForm('copy');
     if (action.kind === 'how_to_fix') return onFix();
-    if (!action.ask) return void send(action, detail.seen);
+    if (action.kind === 'answer') return answerBox.current?.focus();
+    if (!action.ask) return void send({ action, seen: detail.seen }, '');
     setError(null);
-    setAsked({ kind: action.kind, seen: detail.seen });
+    setAsked({ action, seen: detail.seen });
   };
 
   useEffect(() => {
@@ -90,66 +124,113 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
     if (event.key === 'Escape') cancel();
   };
 
-  if (!detail.actions.length) return null;
-
+  const ask = asked?.action.ask;
   const main = icon === 'needs' ? 'attention' : 'neutral';
+  const others = detail.actions.filter((action) => action.kind !== 'answer');
+  // one button stands out: never a second one, and never a lone "Stop"
+  const loud = (action: Action, index: number) =>
+    index === 0 && !row && !answering && !detail.confirm_setup && action.kind !== 'stop';
+  const buttons = (
+    <>
+      {answering && (
+        <button
+          type="button"
+          className={`button ${main}`}
+          data-main
+          disabled={busy}
+          onClick={sendAnswer}
+        >
+          {answering.action.ask?.confirm}
+        </button>
+      )}
+      {others.map((action, index) => (
+        <button
+          key={action.kind}
+          type="button"
+          className={loud(action, index) ? `button ${main}` : 'button quiet layered'}
+          data-main={loud(action, index) ? true : undefined}
+          disabled={busy}
+          ref={(button) => {
+            if (!button || asked || back.current !== action.kind) return;
+            back.current = null;
+            button.focus();
+          }}
+          onClick={() => press(action)}
+        >
+          {action.label}
+        </button>
+      ))}
+    </>
+  );
   return (
-    <div className="actions-block">
-      {question?.ask && asked ? (
+    <>
+      {asked && ask && (
         <div className="question" onKeyDown={escape}>
-          <label htmlFor="answer">{question.ask.question}</label>
-          {question.ask.input !== 'none' && (
+          <label htmlFor="ask">{ask.question}</label>
+          {ask.input !== 'none' && (
             <textarea
-              id="answer"
+              id="ask"
               rows={3}
               autoFocus
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
           )}
-          {question.kind === 'request_changes' && detail.asks_tests && (
+          {asked.action.kind === 'request_changes' && detail.asks_tests && (
             <TestsTick on={tests} onChange={setTests} />
           )}
           <div className="actions">
             <button
               type="button"
               className="button light"
-              disabled={busy || (question.ask.input === 'required' && !text.trim())}
-              onClick={() => void send(question, asked.seen)}
+              data-main
+              disabled={busy || (ask.input === 'required' && !text.trim())}
+              onClick={() => void send(asked, text)}
             >
-              {question.ask.confirm}
+              {ask.confirm}
             </button>
             <button
               type="button"
               className="button quiet layered"
-              autoFocus={question.ask.input === 'none'}
+              autoFocus={ask.input === 'none'}
               onClick={cancel}
             >
-              {question.ask.cancel}
+              {ask.cancel}
             </button>
           </div>
-        </div>
-      ) : (
-        <div className="actions">
-          {detail.actions.map((action, index) => (
-            <button
-              key={action.kind}
-              type="button"
-              className={index === 0 && !quiet ? `button ${main}` : 'button quiet layered'}
-              disabled={busy}
-              ref={(button) => {
-                if (!button || back.current !== action.kind) return;
-                back.current = null;
-                button.focus();
-              }}
-              onClick={() => press(action)}
-            >
-              {action.label}
-            </button>
-          ))}
+          <ErrorLine error={error} />
         </div>
       )}
-      <ErrorLine error={error} />
-    </div>
+      {/* kept while a question takes its place, so that nothing chosen in it is lost */}
+      <div className="card-body" hidden={!!(asked && ask)}>
+        {content}
+        {answering && (
+          <div className="answer">
+            <label htmlFor="answer">{answering.action.ask?.question}</label>
+            <textarea
+              id="answer"
+              ref={answerBox}
+              value={answer?.text ?? ''}
+              aria-invalid={unanswered}
+              onChange={(event) => {
+                setUnanswered(false);
+                setAnswer({ ...answering, text: event.target.value });
+              }}
+            />
+            {unanswered && (
+              <p role="alert" className="field-error">
+                Write an answer first
+              </p>
+            )}
+          </div>
+        )}
+        {row ? (
+          row(buttons)
+        ) : (
+          (answering || others.length > 0) && <div className="actions">{buttons}</div>
+        )}
+        <ErrorLine error={error} />
+      </div>
+    </>
   );
 }

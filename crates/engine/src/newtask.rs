@@ -283,6 +283,10 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
 
 /// Changes a task that hasn't started. In another project it has to be set up again.
 pub fn change(store: &Store, id: u64, new: NewTask) -> Result<Task> {
+    store.by_you(|| changed(store, id, new))
+}
+
+fn changed(store: &Store, id: u64, new: NewTask) -> Result<Task> {
     let before = store.task(id)?;
     let checked = checked(store, &new, Some(&before))?;
     let settings = store.settings()?;
@@ -448,6 +452,10 @@ pub fn as_suggested(store: &Store, id: u64) -> Result<Confirm> {
 
 /// Takes the settings the person confirmed, and starts the task or holds it as asked.
 pub fn confirm(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
+    store.by_you(|| confirmed(store, id, chosen))
+}
+
+fn confirmed(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
     let task = store.task(id)?;
     let project = store.project(&task.project)?;
     let done_when = items(&chosen.done_when);

@@ -14,9 +14,11 @@ interface Props {
   id: number;
   asksTests: boolean;
   onDone: (message: string) => void;
+  /** Told how many there are, once they have been read. */
+  onCount: (count: number) => void;
 }
 
-export function Comments({ id, asksTests, onDone }: Props) {
+export function Comments({ id, asksTests, onDone, onCount }: Props) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [tests, setTests] = useState(false);
@@ -30,6 +32,7 @@ export function Comments({ id, asksTests, onDone }: Props) {
     readComments(id).then(
       (found) => {
         setComments(found);
+        onCount(found.length);
         setProblem(null);
       },
       (reason) => setProblem(String(reason)),
@@ -71,47 +74,50 @@ export function Comments({ id, asksTests, onDone }: Props) {
   const unsent = comments.some((comment) => !comment.sent);
 
   return (
-    <section className="comments">
-      <div>
-        <h2>Comments on the pull request</h2>
-        {unsent && (
-          <p className="hint">
-            Agents see a comment only if you send it, and get it as a quote. Read it first.
-          </p>
-        )}
-      </div>
+    <div className="comments">
+      {unsent && (
+        <p className="hint">
+          Agents see a comment only if you send it, and get it as a quote. Read it first.
+        </p>
+      )}
       <ul>
-        {comments.map((comment) => (
-          <li key={comment.id}>
-            <div className="comment-head">
-              {comment.sent ? (
-                <>
-                  <strong>{comment.author}</strong>
-                  <span className="hint">Sent to the agents</span>
-                </>
-              ) : (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={chosen.includes(comment.id)}
-                    onChange={(event) =>
-                      setChosen((now) =>
-                        event.target.checked
-                          ? [...now, comment.id]
-                          : now.filter((other) => other !== comment.id),
-                      )
-                    }
-                  />
-                  <strong>{comment.author}</strong>
-                </label>
+        {comments.map((comment) => {
+          const tick = `comment-${comment.id}`;
+          return (
+            <li key={comment.id}>
+              {!comment.sent && (
+                <input
+                  id={tick}
+                  type="checkbox"
+                  checked={chosen.includes(comment.id)}
+                  onChange={(event) =>
+                    setChosen((now) =>
+                      event.target.checked
+                        ? [...now, comment.id]
+                        : now.filter((other) => other !== comment.id),
+                    )
+                  }
+                />
               )}
-              {comment.place && <code>{comment.place}</code>}
-            </div>
-            <div className="comment-body" tabIndex={0}>
-              {comment.body}
-            </div>
-          </li>
-        ))}
+              <div>
+                <div className="comment-head">
+                  {comment.sent ? (
+                    <strong>{comment.author}</strong>
+                  ) : (
+                    <label htmlFor={tick}>
+                      <strong>{comment.author}</strong>
+                    </label>
+                  )}
+                  {comment.place && <code>{comment.place}</code>}
+                  {comment.sent && <span className="hint">Sent to the agents</span>}
+                </div>
+                <div className="comment-body" tabIndex={0}>
+                  {comment.body}
+                </div>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       {unsent && asksTests && <TestsTick on={tests} onChange={setTests} />}
       {unsent && (
@@ -127,6 +133,6 @@ export function Comments({ id, asksTests, onDone }: Props) {
         </div>
       )}
       <ErrorLine error={error} />
-    </section>
+    </div>
   );
 }

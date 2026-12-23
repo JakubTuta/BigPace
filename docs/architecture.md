@@ -73,7 +73,8 @@ crates/engine/      all logic, no UI
   worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
   commands.rs       what a person can do to a task; changes the database only
   actions.rs        the app's buttons, turned into commands
-  overview.rs detail.rs   what the app shows: the list, and one task
+  overview.rs detail.rs tabs.rs   what the app shows: the list, and one task's card and tabs
+  marks.rs          which parts of a task's page changed, for the "New" label
   notices.rs        what the tray and notifications say
   queue.rs          which queued or scheduled task starts next
   newtask.rs comments.rs inbox.rs   new tasks, pull request comments, issues

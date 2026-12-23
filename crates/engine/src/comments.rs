@@ -48,7 +48,7 @@ pub fn send(
         ensure!(!found.sent, "that comment was sent already");
         comments.push(found.comment.clone());
     }
-    commands::send_comments(store, id, &comments, tests)?;
+    store.by_you(|| commands::send_comments(store, id, &comments, tests))?;
     // GitHub must not merge what is about to change
     publish::disarm(store, forge, id)
 }
