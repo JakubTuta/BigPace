@@ -2,12 +2,14 @@
 
 A personal Windows app that takes coding tasks (local or GitHub Issues), has Claude agents plan, test, implement and review them, and ends in a pull request. Rust engine, Tauri 2 shell, React + TypeScript UI.
 
-**Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Milestone 5 (desktop app, with first-run setup, queues and the project pages) built. The user runs the checkpoint in `docs/architecture.md` (about five real tasks, then tune) alongside. Meeting notes (the Notes page) are built.
+**Status:** Milestones 0 (spike), 1 (WSL2 sandbox), 2 (one task from the CLI), 3 (dependable) and 4 (GitHub: issues, pull requests, CI, finish options) done. Milestone 5 (desktop app, with first-run setup, queues and the project pages) built. The user runs the checkpoint in `docs/architecture.md` (about five real tasks, then tune) alongside. Meeting notes (the Notes page), following and updating pull requests, and review drafts are built.
 
 ## Read first
 - `docs/architecture.md`: the decisions.
 - `docs/spike-results.md`: how headless Claude Code behaves. Check it before touching how agents are launched.
 - `docs/sandbox.md`: how the sandbox is built and what the engine must respect.
+
+`README.md` is for people new to the app: keep it short, and put detail in `docs/guide.md`, `docs/cli.md` or `docs/development.md`.
 
 ## Rules that don't change without the user agreeing
 - Code decides task state and the next step. Models only do the work inside a step.

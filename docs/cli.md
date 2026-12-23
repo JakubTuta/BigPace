@@ -1,0 +1,71 @@
+# Command line
+
+Everything the app does with projects and tasks can also be done from a terminal. The app and the command line share their data.
+
+Build it once, in the Big Pace folder:
+
+```powershell
+cargo build --release -p bigpace
+```
+
+The program is `target\release\bigpace.exe`. It is not put on your `PATH`: call it by its path, or add `target\release` to `PATH` yourself. The examples below write `bigpace`.
+
+`bigpace doctor` checks that the sandbox is ready and signed in. `bigpace <command> --help` lists a command's options.
+
+## A task, start to end
+
+```powershell
+bigpace project add C:\path\to\repository   # shows the checks it found, asks you to confirm
+bigpace task add --project repository --title "Add a length limit" --done-when "A slug is at most 40 characters"
+bigpace task run 1                          # setup: suggests how to work on it, then waits
+bigpace task approve 1                      # confirms that; stops again when the plan is ready
+bigpace task approve 1                      # or: bigpace task changes 1 "keep the old signature"
+bigpace task show 1                         # history and result
+bigpace task remove 1                       # deletes its sandbox folder; the branch stays
+```
+
+On a GitHub project the second `approve` implements, opens the pull request and waits for CI. `bigpace task add --project repository --issue 12` takes the task from an issue.
+
+## Projects
+
+| Command | What it does |
+|---|---|
+| `bigpace project add <path>` | Adds a repository, or adds it again keeping your choices |
+| `bigpace project list` | Projects, their commands and the tools they will get |
+
+`project add` takes `--name`, `--base`, `--setup`, `--test`, `--check name=command`, `--when-done pr|auto-merge|dev-branch|keep-branch`, `--dev-branch` and `--yes`.
+
+## Tasks
+
+| Command | What it does |
+|---|---|
+| `bigpace task add` | `--project`, then `--title` and `--done-when` (repeatable), or `--issue`. Also `--description`, `--when-done` |
+| `bigpace task list`, `task show <id>` | Where tasks are, and one in full |
+| `bigpace task run <id>` | Sets up, starts, or tries again. `--note "..."` tells the agents something |
+| `bigpace task approve <id>` | Confirms the setup, or approves the plan |
+| `bigpace task changes <id> "..."` | A different plan, or a change to the pull request. `--tests` if the tests must change too |
+| `bigpace task answer <id> "..."` | Answers an agent's question |
+| `bigpace task update <id>` | Brings the pull request up to date with its base branch |
+| `bigpace task pause <id>` | Interrupts it; `task run` continues the conversation |
+| `bigpace task stop <id>` | Ends it, keeping the work; `task run` picks it up again |
+| `bigpace task remove <id>` | Forgets it and deletes its sandbox folder; a finished branch stays |
+
+## GitHub and reviews
+
+| Command | What it does |
+|---|---|
+| `bigpace inbox` | Open issues assigned to you that aren't tasks yet (`--project` for one) |
+| `bigpace reviews` | Pull requests that ask for your review |
+| `bigpace review <project> <number>` | Drafts a review and prints it. Nothing is posted. `--saved` prints the last draft |
+
+## Running the work
+
+| Command | What it does |
+|---|---|
+| `bigpace work` | Works on every queued task and waits out usage limits |
+| `bigpace work --watch` | The same, and stays running to pick up new tasks |
+| `bigpace stats` | Rounds, time, tokens and plan usage, per task and role |
+
+`work` runs two tasks at once unless Settings or `--parallel 1..4` says otherwise. Only one window does the work at a time, the app included: a command in a second window queues the task for the first. If that window closes or the PC restarts, the next worker continues where it was.
+
+Set `BIGPACE_HOME` to keep data somewhere other than `%USERPROFILE%\.bigpace\`, and don't keep tasks in two data folders at once.

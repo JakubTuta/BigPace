@@ -1,13 +1,13 @@
 # Big Pace: architecture and decisions
 
-**Status:** Milestones 0 to 5 done: the desktop app is built. Meeting notes are built too. Next: about five real tasks, tune, then daily use (M6).
+**Status:** the desktop app is built, with GitHub follow-up, review drafts and meeting notes. Next: about five real tasks, tune, then daily use.
 **Last updated:** 2026-12-23
 
 ## 1. Purpose
 
 A personal Windows app that takes coding tasks from boards, puts Claude agents to work on them, and reviews and tests the result until it is good enough to merge. It runs in the background. I glance at it, deal with what needs me, add a task and leave.
 
-**Version 1:** local tasks and GitHub Issues · queues and scheduled start · meeting notes · Node/TypeScript, Python and Rust projects · Claude Pro plan or API credits · company code allowed · WSL2 sandbox · auto-merge options.
+**Version 1:** local tasks and GitHub Issues · queues and scheduled start · pull request follow-up · review drafts · meeting notes · Node/TypeScript, Python and Rust projects · claude.ai plan or API credits · company code allowed · WSL2 sandbox · auto-merge options.
 
 **Later:** Jira or Linear, light theme.
 
@@ -32,6 +32,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 
 - **Projects without tests** run either with no test gate (a warning on every task, so nothing merges by itself) or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
 - **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
+- **Changes to an open PR** go through steps 6 to 8 again. With **Tests need to change too**, the tester goes first, and its tests may pass or fail at the start ([0033](decisions/0033-tests-in-change-requests.md)). Without it, a change that only touched tests stops at *Needs you*.
 - **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates step 5 is skipped, unless the planner says tests are asked for. Existing tests must keep passing. The implementer never writes tests.
 - **Rust.** Unit tests often live in source files. The tester writes in `tests/`; inline tests the implementer adds don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
@@ -59,7 +60,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-The **scout** is no step of a task: Haiku, on request, suggests a project's check commands. Neither is the **notes** agent: Haiku words a meeting note ([section 6](#6-meeting-notes)).
+Three agents are no step of a task, each run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), and the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)).
 
 ## 3. Code layout
 
@@ -67,21 +68,28 @@ The **scout** is no step of a task: Haiku, on request, suggests a project's chec
 crates/engine/      all logic, no UI
   state.rs          pure function: (state, event) -> next state
   pipeline.rs       the steps above and their checks
-  overview.rs       what the app shows: groups, short states, counts
-  commands.rs       what a person can do to a task; changes the database only
-  worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
+  update.rs         merges into an open pull request what its base and branch got since
   publish.rs        keeps the branch, or opens the pull request and follows it
+  worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
+  commands.rs       what a person can do to a task; changes the database only
+  actions.rs        the app's buttons, turned into commands
+  overview.rs detail.rs   what the app shows: the list, and one task
+  notices.rs        what the tray and notifications say
   queue.rs          which queued or scheduled task starts next
+  newtask.rs comments.rs inbox.rs   new tasks, pull request comments, issues
   projects.rs       adding, changing and removing projects; the scout
-  github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
+  reviews.rs        drafts of reviews of teammates' pull requests
   notes.rs          meeting notes: the facts, the files and when they are due
+  errand.rs         one agent run outside any task (scout, notes, review)
+  github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
+  billing.rs settings.rs system.rs   what pays, the app's settings, the system check
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
   checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `bigpace`: drives the engine without screens
 scripts/sandbox/    builds and checks the WSL2 distribution
-src-tauri/          (M5) thin shell: commands, tray, notifications; package.json is at the root
-ui/                 (M5) React + TypeScript
+src-tauri/          thin shell: commands, tray, notifications; package.json is at the root
+ui/                 React + TypeScript
 ```
 
 | Choice | Why |
@@ -93,7 +101,7 @@ ui/                 (M5) React + TypeScript
 | Ending `wsl.exe` ends the run | It hangs up the Linux side, so Claude and its commands stop ([sandbox.md](sandbox.md)). A Windows job object does the same if the app dies |
 | One worker, holding a lock | Two processes can't run the same task. Other windows queue work through the database ([0007](decisions/0007-worker-and-commands.md)) |
 
-**Data.** `bigpace.db` (projects, tasks and settings) and `logs\` live in `%USERPROFILE%\.bigpace\` on Windows, and meeting notes in `Documents\dev-notes\` unless another folder is chosen. Task repositories, one per task, live inside the sandbox.
+**Data.** `bigpace.db` (projects, tasks, settings and review drafts) and `logs\` (agent runs, and `app.log` for errors the app meets) live in `%USERPROFILE%\.bigpace\` on Windows, and meeting notes in `Documents\dev-notes\` unless another folder is chosen. Task repositories, one per task, live inside the sandbox.
 
 **Checks** (setup, build, lint, types, tests) are found from the CI workflows first, then from `package.json`, `pyproject.toml` or `Cargo.toml`, and I confirm them once per project.
 
@@ -119,7 +127,7 @@ claude -p --output-format stream-json --verbose
 
 | Role | Tools |
 |---|---|
-| Setup, planner, reviewer, scout | `Read,Grep,Glob` |
+| Setup, planner, reviewer, scout, review | `Read,Grep,Glob` |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
 
@@ -196,9 +204,27 @@ Commits and PRs made by the app carry my authorship only, with no AI co-author o
 
 Set as app default, per project or per task. Teammates' PR comments get a **Send to agent** button and are never sent automatically.
 
+### Following an open pull request
+
+The worker looks about once a minute. While CI runs, a failure costs a round. A pull request that waits for you is labelled with what stands out, most pressing first: conflicts, failing CI, commits somebody else pushed, changes requested, new comments, approved ([0032](decisions/0032-following-and-updating-pull-requests.md)).
+
+**Update** (`update.rs`) merges, inside the sandbox, what the PR branch and then the base branch have got since. It never rebases or force-pushes. A clean merge is checked and reviewed like any change. Conflicts go to the implementer and end as one merge commit; a conflict in a test file is left to you. If somebody pushed to the branch, the app doesn't push over it: it asks for an Update.
+
 GitHub's free plan has no protected branches or required reviewers on private repos.
 
-## 6. Meeting notes
+## 6. Reviews you owe
+
+Open PRs in my projects that request my review are listed with the new issues ([0034](decisions/0034-review-drafts.md)).
+
+| | |
+|---|---|
+| Reading | The PR's commits are fetched and copied into a sandbox folder. Nothing of them is run |
+| Agent | Read-only tools. Title, description and diff are passed as a quote |
+| Instructions | The project's `CLAUDE.md` as it was where the PR left the base branch, never the PR's own |
+| Result | Summary, findings by file, questions. Kept in the database, marked when the PR has changed |
+| Posting | None. I copy what I agree with |
+
+## 7. Meeting notes
 
 Daily, weekly and monthly notes on what was done, what is left and what holds work up ([0029](decisions/0029-meeting-notes.md)).
 
@@ -209,23 +235,18 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 | Files | Markdown, one per kind and day, edited in the app. Mine are never overwritten without asking |
 | When | When I ask, or at times I set. Only the app writes them, and only while it runs |
 
-## 7. Not in version 1
+## 8. What's next
 
+Built in order: a sandbox, one task from the command line, waiting and resume, GitHub, then the desktop app. Now: about five real tasks and tuning models, rounds and the parallel limit, then daily use on company repositories.
+
+**Ideas, not built and not decided:**
+- Ask a question about a project without making a task.
+- Start a task from a branch I already have.
+- Keep `dev/<me>` up to date with `main`.
+- A "Today" page: what needs me, my pull requests, reviews and issues in one place.
+- Recurring tasks, such as weekly dependency updates.
+- Jira or Linear. A light theme.
 - **Open in terminal** (resume an agent's session in its task folder): waits for my decision, as it opens a new way into task files.
-
-## 8. Milestones
-
-| | Goal |
-|---|---|
-| M0 | Foundations and spike (done) |
-| M1 | Sandbox: set up the distribution, run Claude Code inside it, repeat the safety tests (done) |
-| M2 | One task from the CLI: plan, approve, tests, implement, checks, review, branch (done) |
-| M3 | Dependable: waiting and resume, stop, pause, retry with a note, agent questions, two tasks at once, crash recovery (done) |
-| M4 | GitHub: issue inbox, PR, CI watching, finish options (done). **Then about five real tasks** and tune before building screens |
-| M5 | Desktop app: tray, notifications, Tasks, New task, Projects, Settings, first-run setup, queues (done) |
-| M6 | Daily use on company repos; tune models, rounds, parallel limit |
-
-**Later, in order:** Jira or Linear · light theme.
 
 ### Verification
 
@@ -247,3 +268,5 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 - [ ] Minimum Claude Code version with these flags (tested only on 2.1.355)
 - [ ] Tauri notification clicks and buttons on Windows
 - [ ] A successful GitHub auto-merge with required checks (only the refusal has run for real)
+- [ ] A real agent resolving a merge conflict, and a real review draft (tested with stand-ins only)
+- [ ] Review requests, review decisions and others' pushes against real GitHub (the parsing is tested on made-up answers)

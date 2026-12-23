@@ -1,0 +1,113 @@
+# Guide
+
+How to use the app. To install it, see the [README](../README.md).
+
+## Projects
+
+A project is a git repository on your computer. On **Projects**, **Add project** takes its folder and shows the commands it found to set it up, test it and check it. You confirm them. **Run once** tries one in the sandbox.
+
+- **No test command?** Either the first task sets tests up and asks you to allow the command before it is used, or tasks run with no test gate. Those carry a warning and the app never merges them by itself.
+- **Not sure of the commands?** **Ask scout** has an agent read the project and suggest them. You still confirm.
+- **Branches:** which branch tasks start from, and your integration branch if you use one.
+- **Risky paths:** a change there is pointed out to you, and is never merged by itself.
+- **Only for this project:** what happens when a task is done, plan approval and fix rounds, where they differ from Settings.
+- **Test environment file:** if tests read a file git ignores, such as `.env.test`, name it here. Each task gets a copy that is never committed. Agents can read it, so **test values only, never real secrets**.
+- **Remove project** leaves the folder and its branches alone.
+
+A repository that gets a GitHub remote later is noticed when you open this page.
+
+## Tasks
+
+**New task** (Ctrl+N) takes a project, a title, a description and a **Done when** list.
+
+| Step | What you do |
+|---|---|
+| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. Change what you like, choose effort, fix rounds, **When it's done** and when to start (now, in a queue, at a time, or after your usage limit resets) |
+| **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
+| **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently |
+
+A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
+
+### When it's done
+
+| Choice | What happens |
+|---|---|
+| Open a pull request (the usual one on GitHub) | You merge |
+| Merge when checks pass | GitHub merges once required checks pass. Needs auto-merge allowed and required checks on the branch. Never for critical or risky tasks |
+| Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. You bring that branch to `main` when you like |
+| Keep the branch, no PR | The branch is in your repository |
+
+### Queues and schedules
+
+Tasks in a queue start one after another: once the one before has merged, or once it has a pull request if you choose that. Drag to reorder. Queued and scheduled tasks start only while the app or `bigpace work` is running.
+
+## Your pull requests
+
+While a pull request waits, the app looks at it about once a minute. The task then says:
+
+| It says | Meaning |
+|---|---|
+| Conflicts with main | It can't be merged until the base branch is merged in |
+| CI fails | A check failed on GitHub |
+| New commits on GitHub | Somebody else pushed to its branch |
+| Changes requested, New comments | A reviewer answered. Your own comments don't count |
+| Approved | Ready for you to merge |
+
+You get a Windows notification when this changes.
+
+- **Update** merges into the pull request what its base branch and its branch have got since. It never rebases or force-pushes. After a merge the checks and a review run again. An agent resolves conflicts; a conflict in a test file is yours to resolve on GitHub, because agents that write code may not change tests.
+- **Request changes** tells the agents what to change. Tick **Tests need to change too** if the tests should change with it.
+- **Comments** from reviewers are listed on the task. Tick the ones to act on and press **Send to agent**. Nothing is sent by itself, and agents get them as quotes.
+- A CI failure during the task goes back to the implementer with the log.
+
+## GitHub issues
+
+**New issues**, under your tasks, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue always shows you its plan first.
+
+"Done when" is read from a list under a `Done when` or `Acceptance criteria` heading. Only the title and description are read, not the comments.
+
+## Reviews for you
+
+Lists open pull requests in your projects that ask for your review, directly or through a team. **Draft a review** has an agent read one and write a summary, findings by file and questions. It takes a few minutes.
+
+**Nothing is posted.** Read the draft, check it, and **Copy** what you agree with. None of the pull request's code is run. The row says **Changed** if the pull request has moved on since the draft.
+
+## Meeting notes
+
+**Notes** writes what was done, what is left and what holds work up, from your tasks, commits and pull requests: **Daily**, **Weekly** or **Monthly**. A note is a Markdown file in `Documents\dev-notes` that you can edit. Under **Settings > Notes** they can be written at times you set, in a folder you choose. If Windows keeps Documents in OneDrive, notes are synced there.
+
+## Settings
+
+| Section | What it holds |
+|---|---|
+| Billing | claude.ai plan or API credits, see below |
+| Task defaults | Plan approval, fix rounds, when it's done, tasks at once |
+| Models | Shows what setup suggests for each role, by task size. You change it on a task |
+| Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
+| Notes | When notes are written and where |
+| App | Start at login |
+| System check | What is installed and signed in, with the command that fixes what isn't |
+
+**Paying with API credits.** Create a key in the [Claude Console](https://platform.claude.com), buy credits there, and save the key under **Billing**. Then choose **API credits**, or stay on the plan and tick **Switch to API credits at the plan's limit**. The key stays in the sandbox, where agents' commands can't read it.
+
+## The window and the tray
+
+Closing the window hides it and work goes on. The tray icon shows whether a task needs you, waits for a usage limit or is running. Quit from its menu.
+
+## Languages and tools
+
+Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Other versions a project asks for are downloaded before its first task, then reused.
+
+| Tool | Read from |
+|---|---|
+| Another Node version | `.nvmrc`, `.node-version`, `volta.node`, or `engines.node` naming one major version |
+| pnpm, Yarn | `packageManager` in `package.json`, or the lock file |
+| Another Python version | `.python-version`, or a `requires-python` that rules out 3.12 |
+| uv, Poetry | their lock file |
+| Another Rust toolchain | `rust-toolchain` or `rust-toolchain.toml` |
+
+Check commands are suggested from the project's GitHub Actions workflows, then from `package.json`, `Cargo.toml` or `pyproject.toml`. A CI command that needs variables, a subfolder or a chain of commands is left out; add it yourself.
+
+## Where your data is
+
+Settings, the task database and logs are in `%USERPROFILE%\.bigpace\`. Errors the app meets are in `logs\app.log` there. Set `BIGPACE_HOME` to use another folder, but **don't keep tasks in two data folders at once**: their folders in the sandbox are named by task number and would overwrite each other.
