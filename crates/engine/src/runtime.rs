@@ -1,6 +1,8 @@
 //! Puts the engine together with the real sandbox, Claude and GitHub, for the command line and
 //! the app alike.
 
+use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::Result;
@@ -47,12 +49,30 @@ pub fn sandbox(data: &Path) -> WslSandbox {
     }
 }
 
+/// Above this the app's log starts over, keeping the one before.
+const LOG_KEPT: u64 = 1024 * 1024;
+
+/// Adds a line to `logs/app.log` in the data folder: the app has no console to say it on.
+pub fn log(data: &Path, text: &str) {
+    let folder = data.join("logs");
+    let file = folder.join("app.log");
+    let _ = fs::create_dir_all(&folder);
+    if fs::metadata(&file).is_ok_and(|meta| meta.len() > LOG_KEPT) {
+        let _ = fs::rename(&file, folder.join("app.old.log"));
+    }
+    // nowhere left to say that it could not be written
+    if let Ok(mut file) = fs::File::options().create(true).append(true).open(file) {
+        let _ = writeln!(file, "{} {text}", store::local_time());
+    }
+}
+
 /// Works on everything that is queued, unless another process already does: then `false`.
 pub fn drive(
     data: &Path,
     parallel: Option<usize>,
     watch: bool,
     say: &dyn Fn(&str),
+    failed: &dyn Fn(&str),
     progress: &Progress,
 ) -> Result<bool> {
     let Some(_lock) = store::try_lock(data)? else {
@@ -75,6 +95,7 @@ pub fn drive(
             })
         },
         say,
+        failed,
     }
     .run()?;
     Ok(true)

@@ -201,7 +201,7 @@ fn main() -> Result<()> {
 fn drive(data: &Path, parallel: Option<usize>, watch: bool) -> Result<bool> {
     let say = |text: &str| println!("{text}");
     let progress = |id: u64, text: &str| println!("[{id}] {text}");
-    runtime::drive(data, parallel, watch, &say, &progress)
+    runtime::drive(data, parallel, watch, &say, &say, &progress)
 }
 
 /// Continues a task that was just queued, and says where it ended up.

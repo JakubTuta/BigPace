@@ -1,7 +1,7 @@
 //! Keeps tasks moving: runs up to a few at once, waits out usage limits, passes on stop and
 //! pause, and picks up whatever was in progress when the app last ended.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::thread::{self, ScopedJoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -34,9 +34,13 @@ pub struct Worker<'a> {
     /// Works on one task until it needs a person or has to wait. Runs on its own thread; the
     /// flag ends the task's processes.
     pub advance: &'a (dyn Fn(u64, Cancel) -> Result<()> + Sync),
-    /// Follows the open pull requests; all of them when the flag is set.
-    pub follow: &'a dyn Fn(bool) -> Result<()>,
+    /// Follows the open pull requests; all of them when the flag is set. Runs on its own
+    /// thread, one at a time.
+    pub follow: &'a (dyn Fn(bool) -> Result<()> + Sync),
+    /// Says what the worker is waiting for.
     pub say: &'a dyn Fn(&str),
+    /// Says what went wrong.
+    pub failed: &'a dyn Fn(&str),
 }
 
 type Active<'scope> = BTreeMap<u64, (Cancel, ScopedJoinHandle<'scope, Result<()>>)>;
@@ -61,11 +65,13 @@ impl Worker<'_> {
         scope: &'scope thread::Scope<'scope, 'env>,
         active: &mut Active<'scope>,
     ) -> Result<()> {
-        // Tasks whose engine failed outright: starting them again would fail the same way.
-        let mut broken = HashSet::new();
+        // Tasks whose engine failed outright, as they were then: starting one again while
+        // nothing about it has changed would fail the same way.
+        let mut broken: HashMap<u64, State> = HashMap::new();
         let mut announced = 0;
         let (mut looked, mut looked_at_all) = (None::<Instant>, None::<Instant>);
         let (mut said_ci, mut follow_error) = (false, String::new());
+        let mut following: Option<ScopedJoinHandle<'scope, Result<()>>> = None;
         let mut heard = None::<Instant>;
         let mut busy = Vec::new();
         self.store.set_busy(&busy)?;
@@ -88,11 +94,9 @@ impl Worker<'_> {
                     Ok(Err(error)) => format!("{error:#}"),
                     Err(_) => "the engine crashed".into(),
                 };
-                (self.say)(&format!("task {id} could not be worked on: {failure}"));
-                // where there is no window to say it in
-                self.store
-                    .log(id, &format!("could not be worked on: {failure}"))?;
-                broken.insert(id);
+                (self.failed)(&format!("task {id} could not be worked on: {failure}"));
+                let state = commands::give_up(self.store, id, &failure)?;
+                broken.insert(id, state);
             }
 
             commands::wake(self.store, now())?;
@@ -105,20 +109,28 @@ impl Worker<'_> {
                 }
             }
 
-            let due = |last: Option<Instant>, every| last.is_none_or(|at| at.elapsed() >= every);
-            if due(looked, CI_EVERY) && self.store.tasks()?.iter().any(|t| t.pr.is_some()) {
-                let all = due(looked_at_all, PR_EVERY);
+            if let Some(handle) = following.take_if(|handle| handle.is_finished()) {
                 // GitHub being out of reach is no reason to stop working
-                match (self.follow)(all) {
-                    Ok(()) => follow_error.clear(),
-                    Err(error) => {
+                match handle.join() {
+                    Ok(Ok(())) => follow_error.clear(),
+                    Ok(Err(error)) => {
                         let error = format!("{error:#}");
                         if error != follow_error {
-                            (self.say)(&error);
+                            (self.failed)(&error);
                             follow_error = error;
                         }
                     }
+                    Err(_) => (self.failed)("looking at the pull requests crashed"),
                 }
+            }
+            let due = |last: Option<Instant>, every| last.is_none_or(|at| at.elapsed() >= every);
+            if following.is_none()
+                && due(looked, CI_EVERY)
+                && self.store.tasks()?.iter().any(|t| t.pr.is_some())
+            {
+                let all = due(looked_at_all, PR_EVERY);
+                let follow = self.follow;
+                following = Some(scope.spawn(move || follow(all)));
                 looked = Some(Instant::now());
                 if all {
                     looked_at_all = looked;
@@ -130,12 +142,14 @@ impl Worker<'_> {
                 None => self.store.settings()?.most_at_once(),
             };
             let tasks = self.store.tasks()?;
+            broken.retain(|id, state| tasks.iter().any(|t| t.id == *id && t.state == *state));
             for task in &tasks {
                 let id = task.id;
                 if active.len() >= limit {
                     break;
                 }
-                if task.state.is_running() && !active.contains_key(&id) && !broken.contains(&id) {
+                if task.state.is_running() && !active.contains_key(&id) && !broken.contains_key(&id)
+                {
                     let cancel = Cancel::default();
                     let flag = cancel.clone();
                     let advance = self.advance;
@@ -185,7 +199,10 @@ impl Worker<'_> {
                             );
                         }
                     }
-                    None if !self.watch && crate::queue::due(self.store, now())?.is_empty() => {
+                    None if !self.watch
+                        && following.is_none()
+                        && crate::queue::due(self.store, now())?.is_empty() =>
+                    {
                         return Ok(());
                     }
                     None => {}
@@ -200,11 +217,12 @@ impl Worker<'_> {
 mod tests {
     use std::path::Path;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use super::*;
+    use crate::state::Need;
     use crate::store::Request;
-    use crate::task::{Size, Task};
+    use crate::task::{PullRequest, Size, Task};
 
     fn store_with(folder: &Path, states: &[State]) -> Store {
         let store = Store::open(&folder.join("test.db")).unwrap();
@@ -238,6 +256,7 @@ mod tests {
             advance,
             follow: &|_| Ok(()),
             say: &|_| {},
+            failed: &|_| {},
         }
         .run()
         .unwrap();
@@ -316,5 +335,81 @@ mod tests {
             anyhow::bail!("broken")
         });
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let State::NeedsYou {
+            need: Need::StepFailed { reason },
+            ..
+        } = store.task(1).unwrap().state
+        else {
+            panic!("it must not stay looking as if it runs");
+        };
+        assert_eq!(reason, "broken");
+    }
+
+    #[test]
+    fn a_task_that_failed_is_started_again_once_it_has_changed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let store = store_with(path, &[State::Planning, State::Planning]);
+        let calls = AtomicUsize::new(0);
+        work(&store, &|id, _| {
+            let store = Store::open(&path.join("test.db"))?;
+            if id == 1 {
+                if calls.fetch_add(1, Ordering::SeqCst) > 0 {
+                    return finish(path, id);
+                }
+                // as when GitHub can't be told not to merge a task that was just stopped
+                store.update_task(id, |task| {
+                    task.state = State::Stopped {
+                        resume: Box::new(State::Planning),
+                    };
+                    Ok(())
+                })?;
+                anyhow::bail!("GitHub is out of reach");
+            }
+            // the other task keeps the worker going while the person tries the first again
+            thread::sleep(Duration::from_secs(1));
+            commands::start(&store, 1, None)?;
+            thread::sleep(Duration::from_secs(1));
+            finish(path, id)
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(store.task(1).unwrap().state, State::Done);
+    }
+
+    #[test]
+    fn looking_at_pull_requests_holds_nothing_up() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let store = store_with(path, &[State::Planning, State::Checking { round: 1 }]);
+        store
+            .update_task(2, |task| {
+                task.pr = Some(PullRequest {
+                    number: 5,
+                    ..PullRequest::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+        let (looked, early) = (AtomicBool::new(false), AtomicBool::new(false));
+        Worker {
+            store: &store,
+            parallel: Some(2),
+            watch: false,
+            advance: &|id, _| {
+                early.store(!looked.load(Ordering::SeqCst), Ordering::SeqCst);
+                finish(path, id)
+            },
+            // GitHub being slow
+            follow: &|_| {
+                thread::sleep(Duration::from_secs(1));
+                looked.store(true, Ordering::SeqCst);
+                finish(path, 2)
+            },
+            say: &|_| {},
+            failed: &|_| {},
+        }
+        .run()
+        .unwrap();
+        assert!(early.load(Ordering::SeqCst), "the task waited for GitHub");
     }
 }

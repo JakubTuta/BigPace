@@ -236,6 +236,13 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         cautions.push(format!("Risky area: {}", plan.risky_areas.join(", ")));
     }
     cautions.extend(task.warnings.iter().map(|w| format!("Check this: {w}")));
+    let followed = task.state.is_watched()
+        || matches!(task.state, State::NeedsYou { .. } | State::Stopped { .. });
+    if let Some(problem) = task.pr.as_ref().and_then(|pr| pr.problem.as_ref())
+        && followed
+    {
+        cautions.push(format!("Couldn't look at the pull request: {problem}"));
+    }
 
     let mut sections = sections(store, &task, &project, &history, working)?;
     if working && let Some(role) = role_of(&task.state) {

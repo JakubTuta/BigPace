@@ -49,6 +49,6 @@ pub fn show(app: &AppHandle, title: &str, body: &str) {
         })
         .show();
     if let Err(error) = shown {
-        eprintln!("notification: {error}");
+        crate::log_error(&format!("notification: {error}"));
     }
 }

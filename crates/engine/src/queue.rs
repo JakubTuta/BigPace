@@ -259,6 +259,7 @@ mod tests {
             pushed_at: 0,
             auto_merge: false,
             failed_head: None,
+            problem: None,
         }
     }
 

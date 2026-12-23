@@ -46,6 +46,13 @@ pub fn database(folder: &Path) -> PathBuf {
     folder.join("bigpace.db")
 }
 
+/// The local date and time, for a log. Empty if it can't be told.
+pub fn local_time() -> String {
+    Connection::open_in_memory()
+        .and_then(|db| db.query_row("SELECT datetime('now', 'localtime')", [], |row| row.get(0)))
+        .unwrap_or_default()
+}
+
 /// A time of day as `HH:MM`, or an error.
 pub fn clock_time(time: &str) -> Result<String> {
     let (hours, minutes) = time.split_once(':').context("give a time as HH:MM")?;

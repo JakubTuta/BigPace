@@ -147,7 +147,7 @@ pub fn start(app: &AppHandle) {
         let mut schedule = Automatic::default();
         loop {
             if let Err(error) = tick(&app, &mut schedule) {
-                eprintln!("{error:#}");
+                crate::log_error(&format!("{error:#}"));
             }
             thread::sleep(EVERY);
         }

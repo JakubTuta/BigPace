@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use anyhow::Context;
+
 use serde::{Deserialize, Serialize};
 
 use crate::state::State;
@@ -108,7 +110,7 @@ impl Finish {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
     pub url: String,
@@ -121,6 +123,9 @@ pub struct PullRequest {
     /// The commit CI last failed on.
     #[serde(default)]
     pub failed_head: Option<String>,
+    /// Why it could not be looked at on GitHub, the last time it was tried.
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /// What stands between a change and "done" where tests are concerned.
@@ -134,6 +139,19 @@ pub enum Gate {
     SetUp,
     /// There is none, and tasks run without.
     Open,
+}
+
+impl Project {
+    /// The "owner/name" of the project on GitHub.
+    pub fn on_github(&self) -> anyhow::Result<&str> {
+        self.github.as_deref().with_context(|| {
+            format!(
+                "{} isn't on GitHub. If it has a GitHub origin now, open Projects in the app, \
+                 or run bigpace project add again",
+                self.name
+            )
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

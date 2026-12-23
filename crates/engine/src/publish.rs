@@ -105,11 +105,13 @@ impl Engine<'_> {
                     pushed_at: 0,
                     auto_merge: false,
                     failed_head: None,
+                    problem: None,
                 }
             }
         };
         pr.head = head;
         pr.pushed_at = now();
+        pr.problem = None;
         // Saved before going on: the pull request exists whatever happens next.
         self.save_pr(task, pr.clone())?;
 
@@ -152,16 +154,36 @@ impl Engine<'_> {
                 State::NeedsYou { .. } | State::Stopped { .. } => all && task.pr.is_some(),
                 _ => false,
             };
-            if wanted && let Err(error) = self.follow_pr(&task) {
+            if !wanted {
+                continue;
+            }
+            let followed = self.follow_pr(&task);
+            self.keep_problem(&task, followed.as_ref().err())?;
+            if let Err(error) = followed {
                 failure = Some(error.context(format!("task {}: could not follow its PR", task.id)));
             }
         }
         failure.map_or(Ok(()), Err)
     }
 
+    /// Keeps on the task why its pull request could not be looked at, until it can be.
+    fn keep_problem(&self, seen: &Task, error: Option<&anyhow::Error>) -> Result<()> {
+        let problem = error.map(|error| format!("{error:#}"));
+        if seen.pr.as_ref().is_none_or(|pr| pr.problem == problem) {
+            return Ok(());
+        }
+        self.store.update_task(seen.id, |task| {
+            if let Some(pr) = &mut task.pr {
+                pr.problem = problem;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     fn follow_pr(&self, task: &Task) -> Result<()> {
         let project = self.store.project(&task.project)?;
-        let github = github_of(&project)?;
+        let github = project.on_github()?;
         let pr = task.pr.as_ref().context("the task has no pull request")?;
         let status = self.forge.pr(github, pr.number)?;
         match status.state {

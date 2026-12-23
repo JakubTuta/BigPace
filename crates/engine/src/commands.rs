@@ -27,6 +27,20 @@ fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
     store.log(task.id, &task.state.label(task.max_rounds))
 }
 
+/// Hands a task the engine could not work on to the person, with the reason. One that wasn't
+/// at a step keeps its state, and the reason goes in its history. Returns the state it is in.
+pub(crate) fn give_up(store: &Store, id: u64, why: &str) -> Result<State> {
+    let task = store.update_task(id, |task| {
+        store.log(id, &format!("could not be worked on: {why}"))?;
+        if task.state.is_running() {
+            let reason = why.to_string();
+            move_task(store, task, Event::Stuck(Need::StepFailed { reason }))?;
+        }
+        Ok(())
+    })?;
+    Ok(task.state)
+}
+
 /// Starts the held tasks whose turn or time has come.
 pub fn release(store: &Store, now: u64) -> Result<()> {
     for id in queue::due(store, now)? {

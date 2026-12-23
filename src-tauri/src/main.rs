@@ -238,14 +238,29 @@ fn open_in_explorer(what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Writes down what went wrong: a windowed app has no console to say it on.
+fn log_error(what: &str) {
+    if let Ok(data) = store::data_folder() {
+        runtime::log(&data, what);
+    }
+}
+
 /// Works on queued tasks while the app is open. If `bigpace work` already does, waits its turn.
 fn work() {
     thread::spawn(|| {
+        let mut said = String::new();
         loop {
-            let worked = store::data_folder()
-                .and_then(|data| runtime::drive(&data, None, true, &|_| {}, &|_, _| {}));
+            let worked = store::data_folder().and_then(|data| {
+                let failed = |what: &str| runtime::log(&data, what);
+                runtime::drive(&data, None, true, &|_| {}, &failed, &|_, _| {})
+            });
             if let Err(error) = worked {
-                eprintln!("{error:#}");
+                // it is tried again and again: once is enough to say why
+                let error = format!("{error:#}");
+                if error != said {
+                    log_error(&error);
+                    said = error;
+                }
             }
             thread::sleep(WORKER_RETRY);
         }
@@ -286,7 +301,7 @@ fn main() {
         )
         .setup(|app| {
             if let Err(error) = store::data_folder().and_then(|data| notify::register(&data)) {
-                eprintln!("{error:#}");
+                log_error(&format!("{error:#}"));
             }
             work();
             tray::start(app.handle())?;
@@ -296,7 +311,7 @@ fn main() {
                 .is_ok_and(|settings| settings.quick_add)
                 && let Err(error) = settings_page::quick_add(app.handle(), true)
             {
-                eprintln!("{error:#}");
+                log_error(&format!("{error:#}"));
             }
             // the window starts hidden; started at login, it stays so
             if !std::env::args().any(|arg| arg == startup::HIDDEN) {

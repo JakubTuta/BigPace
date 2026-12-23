@@ -141,6 +141,8 @@ struct FakeForge {
     /// Merges asked for, with whether they were left to GitHub.
     merges: RefCell<Vec<bool>>,
     cancelled: Cell<u32>,
+    /// GitHub can't be asked about the pull request.
+    unreachable: Cell<bool>,
     /// What people have written on the pull request.
     said: RefCell<Vec<Comment>>,
 }
@@ -157,6 +159,7 @@ impl Default for FakeForge {
             refusal: RefCell::default(),
             merges: RefCell::default(),
             cancelled: Cell::default(),
+            unreachable: Cell::default(),
             said: RefCell::default(),
         }
     }
@@ -194,6 +197,7 @@ impl Forge for FakeForge {
     }
 
     fn pr(&self, _repo: &str, _number: u64) -> Result<PrStatus> {
+        ensure!(!self.unreachable.get(), "could not reach github.com");
         Ok(PrStatus {
             state: self.state.get(),
             head: self.pushed.borrow().last().cloned().unwrap_or_default(),
