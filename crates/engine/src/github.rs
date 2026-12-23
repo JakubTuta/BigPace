@@ -83,6 +83,15 @@ pub struct PrStatus {
     pub review: Option<Decision>,
 }
 
+/// What became of merging one branch into another on GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchUpdate {
+    /// The branch now has all the other one has, whether or not anything had to be merged.
+    Current,
+    /// The two conflict, and nothing was changed.
+    Conflict,
+}
+
 pub struct NewPr<'a> {
     pub head: &'a str,
     pub base: &'a str,
@@ -96,6 +105,8 @@ pub trait Forge {
     fn fetch(&self, local: &Path, branch: &str) -> Result<String>;
     /// Makes `branch` on origin from `from`, unless it is already there.
     fn ensure_branch(&self, local: &Path, branch: &str, from: &str) -> Result<()>;
+    /// Merges `head` into `base`, both on GitHub. An error is any refusal but a conflict.
+    fn merge_branch(&self, repo: &str, base: &str, head: &str) -> Result<BranchUpdate>;
     /// Pushes a local branch. Never forced.
     fn push(&self, local: &Path, branch: &str) -> Result<()>;
     /// The open pull request from this branch, as number and address.
@@ -371,6 +382,19 @@ impl Forge for Gh {
         let refspec = format!("{start}:{wanted}");
         git(local, &["push", "-q", "origin", &refspec])?;
         Ok(())
+    }
+
+    fn merge_branch(&self, repo: &str, base: &str, head: &str) -> Result<BranchUpdate> {
+        let path = format!("repos/{repo}/merges");
+        let base = format!("base={base}");
+        let head = format!("head={head}");
+        let args = ["api", &path, "--method", "POST", "-f", &base, "-f", &head];
+        // 201 is a merge and 204, with no body, is nothing to merge: neither needs reading
+        match gh(&args, "") {
+            Ok(_) => Ok(BranchUpdate::Current),
+            Err(error) if error.to_string().contains("HTTP 409") => Ok(BranchUpdate::Conflict),
+            Err(error) => Err(error),
+        }
     }
 
     fn push(&self, local: &Path, branch: &str) -> Result<()> {

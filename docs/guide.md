@@ -38,7 +38,7 @@ The card on top says where the task is and holds what you can do about it. It is
 |---|---|
 | Open a pull request (the usual one on GitHub) | You merge |
 | Merge when checks pass | Merged into the base branch once CI passes. GitHub does it where auto-merge is allowed and the branch has required checks; otherwise Big Pace does, while it is running. Never for critical or risky tasks |
-| Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. You bring that branch to `main` when you like |
+| Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. The branch is kept up to date: before each such task, GitHub merges the base branch into it. On a conflict, or if GitHub refuses, the task starts from the branch as it is and says so. You bring that branch to `main` when you like |
 | Keep the branch, no PR | The branch is in your repository |
 
 ### Queues and schedules

@@ -14,7 +14,7 @@ use crate::billing::{self, Billing, Ran};
 use crate::checks;
 use crate::envfile;
 use crate::git::{Change, Repo};
-use crate::github::{Forge, plain};
+use crate::github::{BranchUpdate, Forge, plain};
 use crate::models::{self, Role};
 use crate::prompts;
 use crate::protect;
@@ -345,14 +345,33 @@ impl Engine<'_> {
         Ok(areas)
     }
 
+    /// Has GitHub merge the base branch into the integration branch, so that the task starts
+    /// from current code. Where it won't, the task goes on from the branch as it is, and what
+    /// comes back says why. Only a project that isn't on GitHub is an error.
+    fn update_branch(&self, project: &Project, branch: &str) -> Result<Option<String>> {
+        let base = &project.base;
+        let why = match self.forge.merge_branch(project.on_github()?, branch, base) {
+            Ok(BranchUpdate::Current) => return Ok(None),
+            Ok(BranchUpdate::Conflict) => "the two conflict".to_string(),
+            Err(error) => format!("{error:#}"),
+        };
+        Ok(Some(format!(
+            "{base} could not be merged into {branch}, so this task started from {branch} \
+             as it was: {why}"
+        )))
+    }
+
     fn prepare(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let key = task.key();
+        // Why the integration branch may be behind the base branch, to say on the task.
+        let mut behind = None;
         // A pull request starts from what GitHub has, not from how old the local branch is.
         let start = if task.finish.opens_pr() {
             let base = task.pr_base(project);
             if base != project.base {
                 self.forge
                     .ensure_branch(&project.repo, base, &project.base)?;
+                behind = self.update_branch(project, base)?;
             }
             self.forge.fetch(&project.repo, base)?
         } else {
@@ -369,6 +388,7 @@ impl Engine<'_> {
         task.merging = None;
         task.check_report = None;
         task.warnings.clear();
+        task.warnings.extend(behind);
         task.results.clear();
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
