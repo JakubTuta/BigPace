@@ -19,16 +19,24 @@ pub struct Outside<'a> {
     pub worker_running: bool,
 }
 
-/// Does `kind` to task `id` and says what happened. `seen` is the stamp of the state the person
-/// was looking at.
-pub fn perform(
-    store: &Store,
-    outside: &Outside,
-    id: u64,
-    kind: Kind,
-    text: &str,
-    seen: &str,
-) -> Result<String> {
+/// A button, and what was typed and ticked with it.
+pub struct Press<'a> {
+    pub kind: Kind,
+    pub text: &'a str,
+    /// "Tests need to change too", with a change that is asked for.
+    pub tests: bool,
+    /// The stamp of the state the person was looking at.
+    pub seen: &'a str,
+}
+
+/// Does what was pressed to task `id` and says what happened.
+pub fn perform(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result<String> {
+    let &Press {
+        kind,
+        text,
+        tests,
+        seen,
+    } = press;
     let &Outside {
         forge,
         sandbox,
@@ -73,7 +81,7 @@ pub fn perform(
         }
         Kind::RequestChanges => {
             let planning = task.state == State::PlanReady;
-            commands::request_changes(store, id, text)?;
+            commands::request_changes(store, id, text, tests)?;
             publish::disarm(store, forge, id)?;
             if planning {
                 "Sent to the planner.".into()
@@ -161,7 +169,15 @@ mod tests {
             sandbox: &sandbox,
             worker_running: false,
         };
-        let act = |kind, seen: &str| perform(&store, &outside, 1, kind, "", seen);
+        let act = |kind, seen: &str| {
+            let press = Press {
+                kind,
+                text: "",
+                tests: false,
+                seen,
+            };
+            perform(&store, &outside, 1, &press)
+        };
 
         let seen = detail::stamp(&store.task(1).unwrap());
         assert!(act(Kind::Approve, &seen).is_err(), "not offered");

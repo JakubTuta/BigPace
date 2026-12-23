@@ -126,7 +126,10 @@ pub enum Event {
     Approved {
         write_tests: bool,
     },
-    ChangesRequested,
+    ChangesRequested {
+        /// The tests have to change with it, so the tester goes first.
+        tests: bool,
+    },
     TestsWritten,
     ChecksPassed,
     ChecksFailed,
@@ -346,7 +349,7 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         ) => PlanReady,
         (Planning, Event::Planned { write_tests, .. }) => after_plan(write_tests),
         (PlanReady, Event::Approved { write_tests }) => after_plan(write_tests),
-        (PlanReady, Event::ChangesRequested) => Planning,
+        (PlanReady, Event::ChangesRequested { .. }) => Planning,
         (WritingTests, Event::TestsWritten) => Implementing { round: 1 },
         (Implementing { round }, Event::ChecksPassed) => Reviewing { round: *round },
         (Implementing { round }, Event::ChecksFailed) => next_round(*round, Need::TestsFailing),
@@ -358,15 +361,17 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (Checking { round }, Event::ChecksFailed) => next_round(*round, Need::CiFailing),
         // you may merge the pull request whatever the task is doing about it
         (Checking { .. } | PrOpen | NeedsYou { .. } | Stopped { .. }, Event::Merged) => Merged,
+        // an open pull request, also one that is stuck on what can be said of it
         (
             Checking { .. }
             | PrOpen
             | NeedsYou {
-                need: Need::OnlyTests { .. },
+                need:
+                    Need::CiFailing | Need::ReviewOpen | Need::TestsFailing | Need::OnlyTests { .. },
                 ..
             },
-            Event::ChangesRequested,
-        ) => Implementing { round: 1 },
+            Event::ChangesRequested { tests },
+        ) => after_plan(tests),
         (state, Event::Stuck(need)) if state.is_running() || state.is_watched() => NeedsYou {
             need,
             resume: Box::new(state.clone()),
@@ -568,10 +573,12 @@ mod tests {
         assert_eq!(step(out, Event::Retried), State::Implementing { round: 1 });
         let open = step(checking, Event::CiPassed);
         assert_eq!(step(open.clone(), Event::Merged), State::Merged);
+        let asked = |tests| Event::ChangesRequested { tests };
         assert_eq!(
-            step(open.clone(), Event::ChangesRequested),
+            step(open.clone(), asked(false)),
             State::Implementing { round: 1 }
         );
+        assert_eq!(step(open.clone(), asked(true)), State::WritingTests);
         let stopped = step(open.clone(), Event::Stop);
         assert_eq!(step(stopped, Event::Retried), open);
         assert!(transition(&State::Merged, Event::Stop, 3).is_err());

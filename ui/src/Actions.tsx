@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { act, type Action, type Detail, type TaskIcon } from './api';
 import { ErrorLine } from './ErrorLine';
+import { TestsTick } from './TestsTick';
 
 interface Props {
   id: number;
@@ -24,6 +25,7 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
   // the question keeps the state it was asked about, so a late answer can't hit another one
   const [asked, setAsked] = useState<{ kind: Action['kind']; seen: string } | null>(null);
   const [text, setText] = useState('');
+  const [tests, setTests] = useState(false);
   const [sending, setSending] = useState(false);
   const [actedOn, setActedOn] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +37,7 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
   const close = () => {
     setAsked(null);
     setText('');
+    setTests(false);
     setError(null);
   };
 
@@ -49,7 +52,12 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
     setSending(true);
     setError(null);
     try {
-      const message = await act(id, action.kind, action.ask ? text : '', seen);
+      const message = await act(id, {
+        kind: action.kind,
+        text: action.ask ? text : '',
+        tests: action.kind === 'request_changes' && tests,
+        seen,
+      });
       // these leave the task in the state it is in, so its buttons must work again
       const stays = ['open_pr', 'move_up', 'move_down', 'continue_queue'];
       if (!stays.includes(action.kind)) setActedOn(seen);
@@ -98,6 +106,9 @@ export function Actions({ id, detail, icon, quiet, onDone, onForm, onFix, wanted
               value={text}
               onChange={(event) => setText(event.target.value)}
             />
+          )}
+          {question.kind === 'request_changes' && detail.asks_tests && (
+            <TestsTick on={tests} onChange={setTests} />
           )}
           <div className="actions">
             <button

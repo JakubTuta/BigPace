@@ -15,7 +15,7 @@ use crate::overview;
 use crate::queue;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
-use crate::task::{Finding, Plan, Project, Task};
+use crate::task::{Finding, Gate, Plan, Project, Task};
 
 /// Rounds listed under "Latest result".
 const RESULTS_SHOWN: usize = 4;
@@ -52,6 +52,8 @@ pub struct Detail {
     pub issue: Option<u64>,
     /// Comments on its pull request can be sent to the agents.
     pub comments: bool,
+    /// A change asked of its pull request can say that the tests have to change too.
+    pub asks_tests: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -274,6 +276,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         timeline: timeline(&history, working, now),
         issue: task.issue,
         comments: commands::takes_comments(&task),
+        asks_tests: task.pr.is_some() && project.gate != Gate::Open,
     })
 }
 

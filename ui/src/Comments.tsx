@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { readComments, sendComments, type Comment } from './api';
 import { ErrorLine } from './ErrorLine';
+import { TestsTick } from './TestsTick';
 
 /** GitHub is asked this often, and when the window comes back after a while. */
 const EVERY = 2 * 60_000;
@@ -11,12 +12,14 @@ const STALE = 30_000;
 
 interface Props {
   id: number;
+  asksTests: boolean;
   onDone: (message: string) => void;
 }
 
-export function Comments({ id, onDone }: Props) {
+export function Comments({ id, asksTests, onDone }: Props) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [tests, setTests] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +51,7 @@ export function Comments({ id, onDone }: Props) {
     setBusy(true);
     setError(null);
     try {
-      await sendComments(id, chosen);
+      await sendComments(id, chosen, tests);
       onDone('Sent. The change is being worked on.');
     } catch (reason) {
       setError(String(reason));
@@ -110,6 +113,7 @@ export function Comments({ id, onDone }: Props) {
           </li>
         ))}
       </ul>
+      {unsent && asksTests && <TestsTick on={tests} onChange={setTests} />}
       {unsent && (
         <div className="actions">
           <button

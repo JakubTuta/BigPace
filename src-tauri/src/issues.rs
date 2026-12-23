@@ -31,6 +31,6 @@ pub fn read_comments(id: u64) -> Result<Vec<Shown>, String> {
 }
 
 #[tauri::command(async)]
-pub fn send_comments(id: u64, chosen: Vec<String>) -> Result<(), String> {
-    said(open_store().and_then(|store| comments::send(&store, &Gh, id, &chosen)))
+pub fn send_comments(id: u64, chosen: Vec<String>, tests: bool) -> Result<(), String> {
+    said(open_store().and_then(|store| comments::send(&store, &Gh, id, &chosen, tests)))
 }

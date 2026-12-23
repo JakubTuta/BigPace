@@ -107,6 +107,8 @@ export interface Detail {
   issue: number | null;
   /** Comments on its pull request can be sent to the agents. */
   comments: boolean;
+  /** A change asked of its pull request can say that the tests have to change too. */
+  asks_tests: boolean;
 }
 
 /** Has the plan's limits read again. Does nothing while the window is out of sight. */
@@ -123,8 +125,17 @@ export function readDetail(id: number): Promise<Detail> {
 }
 
 /** Does what a button says. Resolves to what to tell the person, which may be nothing. */
-export function act(id: number, kind: ActionKind, text: string, seen: string): Promise<string> {
-  return invoke<string>('act', { id, kind, text, seen });
+export interface Press {
+  kind: ActionKind;
+  text: string;
+  /** "Tests need to change too", with a change that is asked for. */
+  tests: boolean;
+  /** Which state of the task the person was looking at. */
+  seen: string;
+}
+
+export function act(id: number, press: Press): Promise<string> {
+  return invoke<string>('act', { id, ...press });
 }
 
 // The New task form, matching crates/engine/src/newtask.rs.
@@ -479,8 +490,8 @@ export function readComments(id: number): Promise<Comment[]> {
   return invoke<Comment[]>('read_comments', { id });
 }
 
-export function sendComments(id: number, chosen: string[]): Promise<void> {
-  return invoke('send_comments', { id, chosen });
+export function sendComments(id: number, chosen: string[], tests: boolean): Promise<void> {
+  return invoke('send_comments', { id, chosen, tests });
 }
 
 export function setupNeeded(): Promise<boolean> {

@@ -150,10 +150,13 @@ enum TaskCommand {
     Approve {
         id: u64,
     },
-    /// Ask for a different plan
+    /// Ask for a different plan, or for a change to an open pull request
     Changes {
         id: u64,
         comment: String,
+        /// The tests have to change too: the tester goes first
+        #[arg(long)]
+        tests: bool,
     },
     /// Answer an agent's question and continue
     Answer {
@@ -579,8 +582,8 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             }
             follow(store, data, id)?;
         }
-        TaskCommand::Changes { id, comment } => {
-            commands::request_changes(store, id, &comment)?;
+        TaskCommand::Changes { id, comment, tests } => {
+            commands::request_changes(store, id, &comment, tests)?;
             publish::disarm(store, &Gh, id)?;
             follow(store, data, id)?;
         }

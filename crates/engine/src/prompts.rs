@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::models::{self, Role};
+use crate::pipeline::Expected;
 use crate::task::{Plan, Project, Size, Task};
 
 /// Diff text put into the reviewer's prompt. A longer diff is cut; the files can still be read.
@@ -224,12 +225,18 @@ pub fn worker(task: &Task, project: &Project) -> String {
     )
 }
 
-pub fn tester(task: &Task, project: &Project, fail_first: bool, set_up: bool) -> String {
-    let expected = if fail_first {
-        "Your tests must fail now, because the change is missing."
-    } else {
-        "This change must not alter behaviour: your tests describe what the code does now and \
-         must pass."
+pub fn tester(task: &Task, project: &Project, expected: Expected, set_up: bool) -> String {
+    let expected = match expected {
+        Expected::Fail => "Your tests must fail now, because the change is missing.",
+        Expected::Pass => {
+            "This change must not alter behaviour: your tests describe what the code does now \
+             and must pass."
+        }
+        Expected::Either => {
+            "The change has an open pull request, and the code as it stands does most of the \
+             task. Add or change tests for what the person asks for now. A test of something new \
+             fails at first; more coverage of what is there passes."
+        }
     };
     let set_up = if set_up && project.checks.test.is_empty() {
         "This project has no tests yet. Set up a test runner for it: this once you may also \

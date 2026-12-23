@@ -9,7 +9,7 @@ use crate::queue;
 use crate::sandbox::Sandbox;
 use crate::state::{Event, Need, State, transition};
 use crate::store::{Request, Store};
-use crate::task::Task;
+use crate::task::{Gate, Task};
 
 /// Moves a task that nobody is working on, and records it in its history.
 fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
@@ -225,9 +225,23 @@ pub fn approve(store: &Store, id: u64) -> Result<Task> {
     })
 }
 
-/// Asks for something different: in a plan, or in an open pull request.
-pub fn request_changes(store: &Store, id: u64, comment: &str) -> Result<Task> {
+/// Refuses to ask for tests where there is nothing to run them.
+fn ensure_tests(store: &Store, task: &Task) -> Result<()> {
+    ensure!(
+        store.project(&task.project)?.gate != Gate::Open,
+        "the project has no tests to change"
+    );
+    Ok(())
+}
+
+/// Asks for something different: in a plan, or in an open pull request, where `tests` says
+/// that its tests have to change too.
+pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Result<Task> {
     store.update_task(id, |task| {
+        let tests = tests && task.pr.is_some();
+        if tests {
+            ensure_tests(store, task)?;
+        }
         let what = if task.pr.is_some() {
             "pull request"
         } else {
@@ -237,7 +251,7 @@ pub fn request_changes(store: &Store, id: u64, comment: &str) -> Result<Task> {
         task.notes.push(comment.to_string());
         task.feedback = Some(format!("Change the {what} as the person has said."));
         task.limit_hits = 0;
-        move_task(store, task, Event::ChangesRequested)
+        move_task(store, task, Event::ChangesRequested { tests })
     })
 }
 
@@ -277,10 +291,13 @@ fn quoted(comment: &Comment) -> String {
 }
 
 /// Sends comments the person chose to the agents, which then change the pull request.
-pub fn send_comments(store: &Store, id: u64, comments: &[Comment]) -> Result<Task> {
+pub fn send_comments(store: &Store, id: u64, comments: &[Comment], tests: bool) -> Result<Task> {
     store.update_task(id, |task| {
         if !takes_comments(task) {
             bail!("task {id} can't take comments now");
+        }
+        if tests {
+            ensure_tests(store, task)?;
         }
         for comment in comments {
             let line = format!("you sent the agents a comment by {}", comment.author);
@@ -291,13 +308,10 @@ pub fn send_comments(store: &Store, id: u64, comments: &[Comment]) -> Result<Tas
         task.limit_hits = 0;
         if task.state.is_watched() {
             task.feedback = Some("Change the pull request as the quoted comments ask.".into());
-            move_task(store, task, Event::ChangesRequested)
-        } else {
-            if let Some(pr) = &mut task.pr {
-                pr.failed_head = None;
-            }
-            move_task(store, task, Event::Retried)
+        } else if let Some(pr) = &mut task.pr {
+            pr.failed_head = None;
         }
+        move_task(store, task, Event::ChangesRequested { tests })
     })
 }
 
@@ -312,7 +326,7 @@ pub fn answer(store: &Store, id: u64, text: &str) -> Result<Task> {
             id,
             Some(format!("Asked \"{question}\", they answered: {text}")),
         ),
-        State::PlanReady => request_changes(store, id, text),
+        State::PlanReady => request_changes(store, id, text, false),
         _ => bail!("task {id} hasn't asked anything"),
     }
 }

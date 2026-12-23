@@ -32,7 +32,13 @@ pub fn list(store: &Store, forge: &dyn Forge, id: u64) -> Result<Vec<Shown>> {
 }
 
 /// The screens name comments; their words are read from GitHub again, not taken from a screen.
-pub fn send(store: &Store, forge: &dyn Forge, id: u64, chosen: &[String]) -> Result<()> {
+pub fn send(
+    store: &Store,
+    forge: &dyn Forge,
+    id: u64,
+    chosen: &[String],
+    tests: bool,
+) -> Result<()> {
     ensure!(!chosen.is_empty(), "no comment is chosen");
     let said = list(store, forge, id)?;
     let mut comments = Vec::new();
@@ -42,7 +48,7 @@ pub fn send(store: &Store, forge: &dyn Forge, id: u64, chosen: &[String]) -> Res
         ensure!(!found.sent, "that comment was sent already");
         comments.push(found.comment.clone());
     }
-    commands::send_comments(store, id, &comments)?;
+    commands::send_comments(store, id, &comments, tests)?;
     // GitHub must not merge what is about to change
     publish::disarm(store, forge, id)
 }

@@ -194,7 +194,7 @@ fn detail(id: u64) -> Result<Detail, String> {
 
 /// A button of the main panel. Returns what to tell the person, if anything.
 #[tauri::command(async)]
-fn act(id: u64, kind: Kind, text: String, seen: String) -> Result<String, String> {
+fn act(id: u64, kind: Kind, text: String, tests: bool, seen: String) -> Result<String, String> {
     said((|| {
         let store = open_store()?;
         if kind == Kind::OpenPr {
@@ -213,7 +213,13 @@ fn act(id: u64, kind: Kind, text: String, seen: String) -> Result<String, String
             sandbox: &sandbox,
             worker_running: lock.is_none(),
         };
-        actions::perform(&store, &outside, id, kind, &text, &seen)
+        let press = actions::Press {
+            kind,
+            text: &text,
+            tests,
+            seen: &seen,
+        };
+        actions::perform(&store, &outside, id, &press)
     })())
 }
 

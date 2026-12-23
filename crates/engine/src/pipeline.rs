@@ -471,14 +471,22 @@ impl Engine<'_> {
     }
 
     fn write_tests(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        // New behaviour is tested by tests that fail until it exists. Where behaviour isn't
-        // meant to change, tests that fail now would be asking for a change.
-        let fail_first = task
+        // What is asked of an open pull request may be a change, or only more coverage. For the
+        // rest: new behaviour is tested by tests that fail until it exists, and where behaviour
+        // isn't meant to change, tests that fail now would be asking for a change.
+        let expected = if task.pr.is_some() {
+            Expected::Either
+        } else if task
             .plan
             .as_ref()
-            .is_none_or(|plan| plan.task_type.writes_tests_first());
+            .is_none_or(|plan| plan.task_type.writes_tests_first())
+        {
+            Expected::Fail
+        } else {
+            Expected::Pass
+        };
         if !task.verify_tests
-            && let Some(stuck) = self.run_tester(task, project, fail_first)?
+            && let Some(stuck) = self.run_tester(task, project, expected)?
         {
             return Ok(stuck);
         }
@@ -522,23 +530,30 @@ impl Engine<'_> {
             self.sandbox
                 .git(&task.key(), &["checkout", "-q", "--", "."])?;
         }
-        if fail_first && result.ok {
+        if expected == Expected::Fail && result.ok {
             task.feedback = Some(
                 "The tests passed before the change existed. Make them check what is missing."
                     .into(),
             );
             return Ok(Event::Stuck(Need::NewTestsPass));
         }
-        if !fail_first && !result.ok {
+        if expected == Expected::Pass && !result.ok {
             task.feedback = Some(format!(
                 "The tests have to pass before the change, and they failed:\n{}",
                 result.output
             ));
             return Ok(Event::Stuck(Need::NewTestsFail));
         }
-        repo.commit(author(project), &format!("test: {}", plain(&task.title)))?;
+        let committed = repo.commit(author(project), &format!("test: {}", plain(&task.title)))?;
         task.tests_commit = Some(repo.head()?);
-        task.feedback = None;
+        if expected == Expected::Either {
+            // what was asked for is still the implementer's to hear
+            if !committed {
+                self.note(task, "the tester changed no tests")?;
+            }
+        } else {
+            task.feedback = None;
+        }
         Ok(Event::TestsWritten)
     }
 
@@ -548,10 +563,10 @@ impl Engine<'_> {
         &self,
         task: &mut Task,
         project: &Project,
-        fail_first: bool,
+        expected: Expected,
     ) -> Result<Option<Event>> {
         let set_up = project.gate == Gate::SetUp;
-        let prompt = prompts::tester(task, project, fail_first, set_up);
+        let prompt = prompts::tester(task, project, expected, set_up);
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(Some(stuck));
         }
@@ -761,6 +776,15 @@ impl Engine<'_> {
             Event::ReviewFailed
         })
     }
+}
+
+/// How the new tests should do before the implementer has had a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expected {
+    Fail,
+    Pass,
+    /// Either is fine.
+    Either,
 }
 
 /// What the project has decides over what anyone says about tests.

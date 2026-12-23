@@ -208,7 +208,11 @@ export function TaskPanel(props: Props) {
           <Stages stage={detail.stage} icon={task.icon} />
           <Body
             detail={detail}
-            comments={detail.comments && <Comments id={task.id} onDone={onDone} />}
+            comments={
+              detail.comments && (
+                <Comments id={task.id} asksTests={detail.asks_tests} onDone={onDone} />
+              )
+            }
             setup={
               detail.confirm_setup && (
                 <TaskSetup
