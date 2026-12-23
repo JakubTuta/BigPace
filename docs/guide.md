@@ -22,7 +22,7 @@ A repository that gets a GitHub remote later is noticed when you open this page.
 
 | Step | What you do |
 |---|---|
-| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. Press **Confirm and start** to take it as it is, or **Change** a line: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets) |
+| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. The **Setup** tab shows it. Press **Confirm and start** to take it as it is, or **Change** a line first: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets) |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
 | **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently |
 
@@ -30,7 +30,7 @@ A task can be edited until it starts, paused, stopped, duplicated, and deleted o
 
 ### A task's page
 
-The card on top says where the task is and holds what you can do about it. It is orange when the task needs you. Below are five tabs: **Plan**, **Results**, **Pull request**, **Task** and **Timeline**. A tab says **New** when it has changed since you last looked.
+The card on top says where the task is and holds what you can do about it. It is orange when the task needs you. Below are six tabs, in the order a task goes through them: **Task**, **Setup**, **Plan**, **Results**, **Pull request** and **Timeline**. A tab says **New** when it has changed since you last looked. Setup can be changed until work starts.
 
 ### When it's done
 

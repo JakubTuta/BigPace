@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   confirmSetup,
@@ -17,7 +18,6 @@ import { Criteria } from './Criteria';
 import { effortNames } from './effort';
 import { autoMergeHint } from './finish';
 import { Switch } from './Switch';
-import { Words } from './Words';
 
 const sizes: { value: Size; label: string }[] = [
   { value: 'small', label: 'Small' },
@@ -67,10 +67,12 @@ interface Props {
   /** Tasks being worked on now. */
   running: number;
   onDone: (message: string) => void;
-  /** Why setup suggests what it does. */
-  reason: string;
   /** The card's other buttons, which follow "Confirm and start". */
   others: ReactNode;
+  /** Where the choices are shown: the Setup tab. */
+  slot: HTMLElement | null;
+  /** Brings that tab up, where something in it is missing. */
+  onShow: () => void;
 }
 
 interface Values {
@@ -174,7 +176,7 @@ function Line({ name, value, changed, open, onToggle, children }: LineProps) {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function Fields(props: Props & { form: SetupForm }) {
-  const { id, seen, running, onDone, reason, others, form } = props;
+  const { id, seen, running, onDone, others, slot, onShow, form } = props;
   const [values, setValues] = useState(() => initial(form));
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
@@ -183,6 +185,11 @@ function Fields(props: Props & { form: SetupForm }) {
   // one row is open at a time
   const [row, setRow] = useState<RowId | null>(null);
   const [first] = useState(() => initial(form));
+  /** Counts the presses that something missing has stopped. */
+  const [stopped, setStopped] = useState(0);
+  useLayoutEffect(() => {
+    if (stopped) slot?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'center' });
+  }, [stopped]);
   const line = (name: RowId) => ({
     open: row === name,
     onToggle: () => setRow(row === name ? null : name),
@@ -235,7 +242,11 @@ function Fields(props: Props & { form: SetupForm }) {
     setError(null);
     if (missing.criteria) setRow('criteria');
     else if (missing.queue || missing.time) setRow('start');
-    if (!finish || Object.values(missing).some(Boolean)) return;
+    if (!finish || Object.values(missing).some(Boolean)) {
+      onShow();
+      setStopped((count) => count + 1);
+      return;
+    }
     setSending(true);
     try {
       await confirmSetup(
@@ -318,284 +329,282 @@ function Fields(props: Props & { form: SetupForm }) {
           </p>
         )}
       </div>
-      <div className="setup-suggests">
-        <h3>Setup suggests</h3>
-        <p>
-          <Words text={reason} />
-        </p>
-      </div>
-      <form
-        id="setup-form"
-        className="form setup-list"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <Line
-          name="Done when"
-          value={criteria.length === 1 ? '1 check' : `${criteria.length} checks`}
-          changed={!same(criteria, first.criteria.map((item) => item.trim()).filter(Boolean))}
-          {...line('criteria')}
+      {slot &&
+        createPortal(
+        <form
+          id="setup-form"
+          className="form setup-list"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
         >
-          <Criteria
-            bare
-            items={values.criteria}
-            onChange={(items) => change({ criteria: items })}
-            problem={problem('criteria')}
-          />
-        </Line>
-        <Line
-          name="Size"
-          value={sizes.find((size) => size.value === values.size)?.label ?? ''}
-          changed={values.size !== first.size}
-          {...line('size')}
-        >
-          <div role="group" aria-label="Size" className="choices">
-            {sizes.map((size) => (
-              <button
-                key={size.value}
-                type="button"
-                className="chip layered"
-                aria-pressed={values.size === size.value}
-                onClick={() =>
-                  change({
-                    size: size.value,
-                    models: usual(size.value).models,
-                    efforts: usual(size.value).efforts,
-                  })
-                }
-              >
-                {size.label}
-              </button>
-            ))}
-          </div>
-          <p className="hint">{sizeHint(values.models, plan)}</p>
-        </Line>
-        <Line
-          name="Plan"
-          value={planSaid}
-          changed={
-            !critical &&
-            (values.plan !== first.plan ||
-              (plan ? values.approve !== first.approve : values.testsFirst !== first.testsFirst))
-          }
-          {...line('plan')}
-        >
-          <Switch
-            name="Write a plan"
-            hint={
-              locked ??
-              (plan
-                ? 'A planner reads the code first'
-                : 'Straight to the change, from what setup saw')
-            }
-            on={plan}
-            locked={!!locked}
-            onChange={(on) => change({ plan: on })}
-          />
-          {plan ? (
-            <Switch
-              name="Approve the plan"
-              hint={locked ?? 'Nothing is written until you do'}
-              on={approve}
-              locked={!!locked}
-              onChange={(on) => change({ approve: on })}
-            />
-          ) : (
-            form.has_tests && (
-              <Switch
-                name="Write tests first"
-                hint="Failing tests before the change"
-                on={values.testsFirst}
-                onChange={(testsFirst) => change({ testsFirst })}
-              />
-            )
-          )}
-        </Line>
-        <Line
-          name="Models"
-          value={modelsSaid(values.models, plan)}
-          changed={
-            !same(values.models, usual(values.size).models) ||
-            !same(values.efforts, usual(values.size).efforts)
-          }
-          {...line('models')}
-        >
-          <div className="setup-models">
-            {phases
-              .filter((phase) => plan || phase.key !== 'planner')
-              .filter((phase) => keepFixing || phase.key !== 'last_round')
-              .map((phase) => (
-                <div key={phase.key}>
-                  <span>{phase.label}</span>
-                  <select
-                    aria-label={`${phase.label}: model`}
-                    value={values.models[phase.key]}
-                    onChange={(event) =>
-                      change({
-                        models: { ...values.models, [phase.key]: event.target.value as Model },
-                      })
-                    }
-                  >
-                    {models.map((model) => (
-                      <option key={model.value} value={model.value}>
-                        {model.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label={`${phase.label}: effort`}
-                    value={values.efforts[phase.key]}
-                    onChange={(event) =>
-                      change({
-                        efforts: { ...values.efforts, [phase.key]: event.target.value as Effort },
-                      })
-                    }
-                  >
-                    {efforts.map(([value, name]) => (
-                      <option key={value} value={value}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-          </div>
-          <p className="hint">Higher effort thinks longer and uses more of your plan.</p>
-        </Line>
-        <Line
-          name="Fix rounds"
-          value={keepFixing ? `Up to ${values.rounds} rounds` : 'One attempt'}
-          changed={values.rounds !== first.rounds}
-          {...line('rounds')}
-        >
-          <Switch
-            name="Keep fixing"
-            hint={keepFixing ? 'Until tests and review pass' : 'One attempt only'}
-            on={keepFixing}
-            onChange={(on) => change({ rounds: on ? Math.max(form.max_rounds, 3) : 1 })}
-          />
-          {keepFixing && (
-            <label className="stop-after">
-              Stop after
-              <select
-                value={values.rounds}
-                onChange={(event) => change({ rounds: Number(event.target.value) })}
-              >
-                {[2, 3, 4, 5].map((count) => (
-                  <option key={count} value={count}>
-                    {count} rounds
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </Line>
-        <Line
-          name="When it's done"
-          value={finish?.label ?? 'Nothing fits'}
-          changed={values.finish !== first.finish}
-          {...line('finish')}
-        >
-          <select
-            aria-label="When it's done"
-            value={finish?.value ?? ''}
-            onChange={(event) => change({ finish: event.target.value as Finish })}
+          <Line
+            name="Done when"
+            value={criteria.length === 1 ? '1 check' : `${criteria.length} checks`}
+            changed={!same(criteria, first.criteria.map((item) => item.trim()).filter(Boolean))}
+            {...line('criteria')}
           >
-            {finishes.map((f) => (
-              <option key={f.value} value={f.value} disabled={f.unavailable !== null}>
-                {f.unavailable ? `${f.label} (${f.unavailable})` : f.label}
-              </option>
-            ))}
-          </select>
-          {finish?.value === 'auto_merge' && <p className="hint">{autoMergeHint}</p>}
-        </Line>
-        <Line
-          name="Start"
-          value={startsAs}
-          changed={values.start !== first.start}
-          {...line('start')}
-        >
-          <div role="group" aria-label="Start" className="choices">
-            {starts.map((start) => (
-              <button
-                key={start.value}
-                type="button"
-                className="chip layered"
-                aria-pressed={values.start === start.value}
-                onClick={() => change({ start: start.value })}
-              >
-                {start.label}
-              </button>
-            ))}
-          </div>
-          {values.start === 'reset' && !form.reset && (
-            <p className="hint">No reset time is known yet. Pick a time.</p>
-          )}
-          {byTime && (
-            <div className="field">
-              <label htmlFor="time">Time</label>
-              <input
-                id="time"
-                type="time"
-                value={values.time}
-                onChange={(event) => change({ time: event.target.value })}
-              />
-              {problem('time')}
-            </div>
-          )}
-          {values.start === 'queue' && (
-            <>
-              <div className="field">
-                <label htmlFor="queue">Queue</label>
-                <select
-                  id="queue"
-                  value={existing ? values.queue : NEW_QUEUE}
-                  onChange={(event) => change({ queue: event.target.value })}
+            <Criteria
+              bare
+              items={values.criteria}
+              onChange={(items) => change({ criteria: items })}
+              problem={problem('criteria')}
+            />
+          </Line>
+          <Line
+            name="Size"
+            value={sizes.find((size) => size.value === values.size)?.label ?? ''}
+            changed={values.size !== first.size}
+            {...line('size')}
+          >
+            <div role="group" aria-label="Size" className="choices">
+              {sizes.map((size) => (
+                <button
+                  key={size.value}
+                  type="button"
+                  className="chip layered"
+                  aria-pressed={values.size === size.value}
+                  onClick={() =>
+                    change({
+                      size: size.value,
+                      models: usual(size.value).models,
+                      efforts: usual(size.value).efforts,
+                    })
+                  }
                 >
-                  {form.queues.map((q) => (
-                    <option key={q.name} value={q.name}>
-                      {q.name}
+                  {size.label}
+                </button>
+              ))}
+            </div>
+            <p className="hint">{sizeHint(values.models, plan)}</p>
+          </Line>
+          <Line
+            name="Plan"
+            value={planSaid}
+            changed={
+              !critical &&
+              (values.plan !== first.plan ||
+                (plan ? values.approve !== first.approve : values.testsFirst !== first.testsFirst))
+            }
+            {...line('plan')}
+          >
+            <Switch
+              name="Write a plan"
+              hint={
+                locked ??
+                (plan
+                  ? 'A planner reads the code first'
+                  : 'Straight to the change, from what setup saw')
+              }
+              on={plan}
+              locked={!!locked}
+              onChange={(on) => change({ plan: on })}
+            />
+            {plan ? (
+              <Switch
+                name="Approve the plan"
+                hint={locked ?? 'Nothing is written until you do'}
+                on={approve}
+                locked={!!locked}
+                onChange={(on) => change({ approve: on })}
+              />
+            ) : (
+              form.has_tests && (
+                <Switch
+                  name="Write tests first"
+                  hint="Failing tests before the change"
+                  on={values.testsFirst}
+                  onChange={(testsFirst) => change({ testsFirst })}
+                />
+              )
+            )}
+          </Line>
+          <Line
+            name="Models"
+            value={modelsSaid(values.models, plan)}
+            changed={
+              !same(values.models, usual(values.size).models) ||
+              !same(values.efforts, usual(values.size).efforts)
+            }
+            {...line('models')}
+          >
+            <div className="setup-models">
+              {phases
+                .filter((phase) => plan || phase.key !== 'planner')
+                .filter((phase) => keepFixing || phase.key !== 'last_round')
+                .map((phase) => (
+                  <div key={phase.key}>
+                    <span>{phase.label}</span>
+                    <select
+                      aria-label={`${phase.label}: model`}
+                      value={values.models[phase.key]}
+                      onChange={(event) =>
+                        change({
+                          models: { ...values.models, [phase.key]: event.target.value as Model },
+                        })
+                      }
+                    >
+                      {models.map((model) => (
+                        <option key={model.value} value={model.value}>
+                          {model.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={`${phase.label}: effort`}
+                      value={values.efforts[phase.key]}
+                      onChange={(event) =>
+                        change({
+                          efforts: { ...values.efforts, [phase.key]: event.target.value as Effort },
+                        })
+                      }
+                    >
+                      {efforts.map(([value, name]) => (
+                        <option key={value} value={value}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+            </div>
+            <p className="hint">Higher effort thinks longer and uses more of your plan.</p>
+          </Line>
+          <Line
+            name="Fix rounds"
+            value={keepFixing ? `Up to ${values.rounds} rounds` : 'One attempt'}
+            changed={values.rounds !== first.rounds}
+            {...line('rounds')}
+          >
+            <Switch
+              name="Keep fixing"
+              hint={keepFixing ? 'Until tests and review pass' : 'One attempt only'}
+              on={keepFixing}
+              onChange={(on) => change({ rounds: on ? Math.max(form.max_rounds, 3) : 1 })}
+            />
+            {keepFixing && (
+              <label className="stop-after">
+                Stop after
+                <select
+                  value={values.rounds}
+                  onChange={(event) => change({ rounds: Number(event.target.value) })}
+                >
+                  {[2, 3, 4, 5].map((count) => (
+                    <option key={count} value={count}>
+                      {count} rounds
                     </option>
                   ))}
-                  <option value={NEW_QUEUE}>New queue</option>
                 </select>
+              </label>
+            )}
+          </Line>
+          <Line
+            name="When it's done"
+            value={finish?.label ?? 'Nothing fits'}
+            changed={values.finish !== first.finish}
+            {...line('finish')}
+          >
+            <select
+              aria-label="When it's done"
+              value={finish?.value ?? ''}
+              onChange={(event) => change({ finish: event.target.value as Finish })}
+            >
+              {finishes.map((f) => (
+                <option key={f.value} value={f.value} disabled={f.unavailable !== null}>
+                  {f.unavailable ? `${f.label} (${f.unavailable})` : f.label}
+                </option>
+              ))}
+            </select>
+            {finish?.value === 'auto_merge' && <p className="hint">{autoMergeHint}</p>}
+          </Line>
+          <Line
+            name="Start"
+            value={startsAs}
+            changed={values.start !== first.start}
+            {...line('start')}
+          >
+            <div role="group" aria-label="Start" className="choices">
+              {starts.map((start) => (
+                <button
+                  key={start.value}
+                  type="button"
+                  className="chip layered"
+                  aria-pressed={values.start === start.value}
+                  onClick={() => change({ start: start.value })}
+                >
+                  {start.label}
+                </button>
+              ))}
+            </div>
+            {values.start === 'reset' && !form.reset && (
+              <p className="hint">No reset time is known yet. Pick a time.</p>
+            )}
+            {byTime && (
+              <div className="field">
+                <label htmlFor="time">Time</label>
+                <input
+                  id="time"
+                  type="time"
+                  value={values.time}
+                  onChange={(event) => change({ time: event.target.value })}
+                />
+                {problem('time')}
               </div>
-              {!existing && (
-                <>
-                  <div className="field">
-                    <label htmlFor="queue-name">Queue name</label>
-                    <input
-                      id="queue-name"
-                      maxLength={40}
-                      value={values.queueName}
-                      onChange={(event) => change({ queueName: event.target.value })}
-                    />
-                    {problem('queue')}
-                  </div>
-                  <div className="field">
-                    <label htmlFor="advance">Start the next task</label>
-                    <select
-                      id="advance"
-                      value={values.advance}
-                      onChange={(event) => change({ advance: event.target.value as Advance })}
-                    >
-                      <option value="after_merge">After merge</option>
-                      <option value="after_pr">After the PR is opened</option>
-                    </select>
-                    <p className="hint">
-                      {values.advance === 'after_merge'
-                        ? 'The next task starts from the updated base branch.'
-                        : "For unrelated tasks. The next task won't see the changes from this one."}
-                    </p>
-                  </div>
-                </>
-              )}
-            </>
-          )}
-        </Line>
-      </form>
+            )}
+            {values.start === 'queue' && (
+              <>
+                <div className="field">
+                  <label htmlFor="queue">Queue</label>
+                  <select
+                    id="queue"
+                    value={existing ? values.queue : NEW_QUEUE}
+                    onChange={(event) => change({ queue: event.target.value })}
+                  >
+                    {form.queues.map((q) => (
+                      <option key={q.name} value={q.name}>
+                        {q.name}
+                      </option>
+                    ))}
+                    <option value={NEW_QUEUE}>New queue</option>
+                  </select>
+                </div>
+                {!existing && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="queue-name">Queue name</label>
+                      <input
+                        id="queue-name"
+                        maxLength={40}
+                        value={values.queueName}
+                        onChange={(event) => change({ queueName: event.target.value })}
+                      />
+                      {problem('queue')}
+                    </div>
+                    <div className="field">
+                      <label htmlFor="advance">Start the next task</label>
+                      <select
+                        id="advance"
+                        value={values.advance}
+                        onChange={(event) => change({ advance: event.target.value as Advance })}
+                      >
+                        <option value="after_merge">After merge</option>
+                        <option value="after_pr">After the PR is opened</option>
+                      </select>
+                      <p className="hint">
+                        {values.advance === 'after_merge'
+                          ? 'The next task starts from the updated base branch.'
+                          : "For unrelated tasks. The next task won't see the changes from this one."}
+                      </p>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </Line>
+        </form>,
+          slot,
+        )}
     </>
   );
 }

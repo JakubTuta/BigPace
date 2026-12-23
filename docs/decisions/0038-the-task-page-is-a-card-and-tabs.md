@@ -1,4 +1,4 @@
-# 0038: The task page is a card and five tabs
+# 0038: The task page is a card and tabs
 
 ## Context
 
@@ -7,9 +7,11 @@ task needed you, and what had changed, meant reading all of it.
 
 ## Choice
 
-- A card on top says the state and holds what belongs to it: the buttons, a question, the setup.
-- Everything else is in five tabs that are always there: Plan, Results, Pull request, Task,
-  Timeline. The engine decides what goes where (`detail.rs`, `tabs.rs`); the screen only draws it.
+- A card on top says the state and holds what belongs to it: the buttons and a question.
+- Everything else is in six tabs that are always there, in the order a task goes through them:
+  Task, Setup, Plan, Results, Pull request, Timeline. Setup has a tab of its own, where what it
+  suggests is read and changed; "Confirm and start" stays in the card. The engine decides what
+  goes where (`detail.rs`, `tabs.rs`); the screen only draws it.
 - A tab that has changed since you looked says "New". The store keeps a fingerprint of each part
   and when it last changed, and when you last opened each tab (`marks.rs`). It notes changes
   whenever a task is saved, except while your own action is being carried out.

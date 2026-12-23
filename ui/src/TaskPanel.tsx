@@ -1,4 +1,4 @@
-// The task page: what needs doing in a card on top, and everything else in five tabs.
+// The task page: what needs doing in a card on top, and everything else in six tabs.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Actions } from './Actions';
@@ -36,7 +36,7 @@ function Stages({ stage, icon }: { stage: Detail['stage']; icon: Row['icon'] }) 
   );
 }
 
-/** What the card shows for the state. The setup list and the answer box are with the buttons. */
+/** What the card shows for the state. The answer box is with the buttons. */
 function Piece({ piece, onLink }: { piece: Card; onLink: (link: Link) => void }) {
   switch (piece.kind) {
     case 'agent':
@@ -93,8 +93,6 @@ function Piece({ piece, onLink }: { piece: Card; onLink: (link: Link) => void })
           ))}
         </div>
       );
-    case 'setup':
-      return null;
   }
 }
 
@@ -177,6 +175,7 @@ export function TaskPanel(props: Props) {
   const [wantedPart, setWantedPart] = useState<PartId | null>(null);
   /** Shown once the card's main button is out of sight: what that button says, if it has one. */
   const [bar, setBar] = useState<{ button: string | null } | null>(null);
+  const [setupSlot, setSetupSlot] = useState<HTMLDivElement | null>(null);
 
   const mainButton = () =>
     [...(card.current?.querySelectorAll<HTMLButtonElement>('[data-main]') ?? [])].find(
@@ -229,7 +228,6 @@ export function TaskPanel(props: Props) {
 
   const label = detail?.label ?? task.label;
   const needs = task.icon === 'needs';
-  const setupPiece = detail?.card.find((piece) => piece.kind === 'setup');
 
   return (
     <main className="panel task">
@@ -276,20 +274,26 @@ export function TaskPanel(props: Props) {
                 <Piece key={index} piece={piece} onLink={follow} />
               ))}
               row={
-                setupPiece &&
-                ((buttons) => (
-                  <TaskSetup
-                    key={detail.seen}
-                    id={task.id}
-                    seen={detail.seen}
-                    running={running}
-                    reason={setupPiece.reason}
-                    others={buttons}
-                    onDone={onDone}
-                  />
-                ))
+                detail.confirm_setup
+                  ? (buttons) => (
+                      <TaskSetup
+                        key={detail.seen}
+                        id={task.id}
+                        seen={detail.seen}
+                        running={running}
+                        others={buttons}
+                        slot={setupSlot}
+                        onShow={() => select('setup')}
+                        onDone={onDone}
+                      />
+                    )
+                  : undefined
               }
               onDone={onDone}
+              onActed={(kind) => {
+                // the person asked for setup, so showing it to them is no surprise
+                if (kind === 'set_up' || kind === 'change_setup') select('setup');
+              }}
               onForm={onForm}
               onFix={onFix}
               wanted={wanted}
@@ -308,6 +312,7 @@ export function TaskPanel(props: Props) {
               onToggle={(part, open) => setOpened((now) => ({ ...now, [part]: open }))}
               isFresh={isFresh}
               sending={{ id: task.id, asksTests: detail.asks_tests, onDone }}
+              setupSlot={setSetupSlot}
              
             />
           </>

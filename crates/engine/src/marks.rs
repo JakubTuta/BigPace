@@ -6,28 +6,31 @@ use serde::{Deserialize, Serialize};
 use crate::state::{Need, State};
 use crate::task::{Alert, Task};
 
-/// The tabs of the task page, in the order they are shown.
+/// The tabs of the task page, in the order they are shown: the order a task goes through them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TabId {
+    Task,
+    Setup,
     Plan,
     Results,
     PullRequest,
-    Task,
     Timeline,
 }
 
-pub const TABS: [TabId; 5] = [
+pub const TABS: [TabId; 6] = [
+    TabId::Task,
+    TabId::Setup,
     TabId::Plan,
     TabId::Results,
     TabId::PullRequest,
-    TabId::Task,
     TabId::Timeline,
 ];
 
 impl TabId {
     pub fn name(self) -> &'static str {
         match self {
+            TabId::Setup => "setup",
             TabId::Plan => "plan",
             TabId::Results => "results",
             TabId::PullRequest => "pull_request",
@@ -67,15 +70,15 @@ impl PartId {
         }
     }
 
-    /// The tab that says "New" when this part changes. The settings only ever change by the
-    /// person's own hand, and the timeline changes with everything.
+    /// The tab that says "New" when this part changes. The timeline changes with everything.
     pub fn tells(self) -> Option<TabId> {
         match self {
             PartId::Plan => Some(TabId::Plan),
             PartId::Results => Some(TabId::Results),
             PartId::PullRequest | PartId::Comments => Some(TabId::PullRequest),
             PartId::DoneWhen => Some(TabId::Task),
-            PartId::Description | PartId::Notes | PartId::Settings | PartId::Timeline => None,
+            PartId::Settings => Some(TabId::Setup),
+            PartId::Description | PartId::Notes | PartId::Timeline => None,
         }
     }
 }
@@ -165,16 +168,19 @@ pub fn prints(task: &Task) -> Vec<(PartId, u64)> {
         add(PartId::DoneWhen, held);
     }
 
-    if !matches!(
-        task.state,
-        State::New | State::SettingUp | State::SetupReady
-    ) {
+    // what setup suggests, and then what was chosen of it
+    if !matches!(task.state, State::New | State::SettingUp) {
+        let reason = task.setup.as_ref().map(|setup| setup.reason.clone());
         add(
             PartId::Settings,
-            vec![format!(
-                "{:?} {} {} {} {:?}",
-                task.size, task.plan_step, task.plan_first, task.max_rounds, task.finish
-            )],
+            vec![
+                format!(
+                    "{:?} {} {} {} {:?}",
+                    task.size, task.plan_step, task.plan_first, task.max_rounds, task.finish
+                ),
+                reason.unwrap_or_default(),
+                task.done_when.join("\n"),
+            ],
         );
     }
     parts

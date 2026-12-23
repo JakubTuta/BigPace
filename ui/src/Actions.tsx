@@ -13,6 +13,8 @@ interface Props {
   /** Puts the buttons in a row of its own making, with a more important one before them. */
   row?: (buttons: ReactNode) => ReactNode;
   onDone: (message: string) => void;
+  /** Told what a button has done. */
+  onActed: (kind: Action['kind']) => void;
   /** Opens the form on the task. */
   onForm: (mode: 'edit' | 'copy') => void;
   /** Shows what is wrong with the setup. */
@@ -30,7 +32,7 @@ interface Asked {
 
 /** The card's content and buttons, or the question that takes their place. */
 export function Actions(props: Props) {
-  const { id, detail, icon, content, row, onDone, onForm, onFix, wanted, onTaken } = props;
+  const { id, detail, icon, content, row, onDone, onActed, onForm, onFix, wanted, onTaken } = props;
   // the question keeps the state it was asked about, so a late answer can't hit another one
   const [asked, setAsked] = useState<Asked | null>(null);
   const [text, setText] = useState('');
@@ -82,6 +84,7 @@ export function Actions(props: Props) {
       if (!stays.includes(action.kind)) setActedOn(seen);
       if (action.kind === 'answer') setAnswer(null);
       close();
+      onActed(action.kind);
       onDone(message);
     } catch (reason) {
       setError(String(reason));

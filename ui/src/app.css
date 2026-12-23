@@ -2185,10 +2185,22 @@ code {
   text-underline-offset: 3px;
 }
 
-/* what setup suggests, one choice to a line */
+/* what setup suggests, one choice to a line, in its own tab */
 .setup-summary {
   margin-top: -8px;
   color: var(--text-secondary);
+}
+
+.setup-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  border-radius: var(--radius-row);
+  scroll-margin-top: 128px;
+}
+
+.setup-part.fresh .setup-list {
+  box-shadow: inset 0 0 0 1px var(--text-secondary);
 }
 
 .setup-suggests {
@@ -2196,10 +2208,9 @@ code {
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-4) var(--space-32);
-  margin-bottom: -10px;
 }
 
-.task .setup-suggests h3 {
+.task .setup-suggests h2 {
   margin: 0;
   font: var(--type-label);
 }

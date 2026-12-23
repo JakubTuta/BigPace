@@ -190,7 +190,7 @@ impl Store {
             |row| row.get(0),
         )?;
         if kept {
-            return Ok(());
+            return self.see_new_tab(TabId::Setup);
         }
         self.alone(|| {
             self.db.execute_batch(
@@ -205,6 +205,31 @@ impl Store {
                     self.mark(task.id, part.name(), print, task.since * 1000)?;
                 }
                 self.saw_all(task.id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// A tab added since the marks began: what tasks already have in it counts as looked at.
+    fn see_new_tab(&self, tab: TabId) -> Result<()> {
+        let known: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM seen WHERE tab = ?1)",
+            [tab.name()],
+            |row| row.get(0),
+        )?;
+        if known {
+            return Ok(());
+        }
+        self.alone(|| {
+            for task in self.tasks()? {
+                // what a part of it is made of may have changed along with the tab
+                let parts = marks::prints(&task).into_iter();
+                for (part, print) in parts.filter(|(part, _)| part.tells() == Some(tab)) {
+                    let before = self.marked(task.id, part)?;
+                    let changed = before.map_or(task.since * 1000, |(_, changed)| changed);
+                    self.mark(task.id, part.name(), print, changed)?;
+                }
+                self.see(task.id, tab)?;
             }
             Ok(())
         })
@@ -400,6 +425,7 @@ impl Store {
                 params![task.id as i64, serde_json::to_string(&task)?],
             )?;
             // what there is to begin with is what the person just wrote
+            self.note_changes(&task)?;
             self.saw_all(task.id)?;
             Ok(task)
         })

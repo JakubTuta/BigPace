@@ -64,10 +64,6 @@ pub enum Card {
     Agent {
         lines: Vec<String>,
     },
-    /// What setup suggests, to confirm or change.
-    Setup {
-        reason: String,
-    },
     Text {
         heading: String,
         text: String,
@@ -326,8 +322,8 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
 /// The tab with the most to say about the state.
 fn opens_on(state: &State) -> TabId {
     match state {
-        State::New | State::Ready | State::SetupReady => TabId::Task,
-        State::SettingUp | State::Preparing | State::Planning => TabId::Task,
+        State::SettingUp | State::SetupReady | State::Ready => TabId::Setup,
+        State::New | State::Preparing | State::Planning => TabId::Task,
         State::PlanReady | State::WritingTests => TabId::Plan,
         State::Updating | State::Checking { .. } | State::PrOpen | State::Merged => {
             TabId::PullRequest
@@ -448,10 +444,6 @@ fn links(links: impl IntoIterator<Item = Link>) -> Vec<Card> {
 fn card(task: &Task, project: &Project) -> Vec<Card> {
     let diff = |from: &str| format!("git diff {from}...{}", task.branch);
     match &task.state {
-        State::SetupReady => {
-            let reason = task.setup.clone().unwrap_or_default().reason;
-            vec![Card::Setup { reason }]
-        }
         State::PlanReady => {
             let Some(plan) = &task.plan else {
                 return Vec::new();
@@ -1233,20 +1225,26 @@ mod tests {
             }]
         );
         assert_eq!(seen.opens_on, TabId::Results);
-        let results = &seen.tabs[1].parts[0];
+        let results = &part_in(&seen, TabId::Results);
         assert_eq!(results.summary, "Round 1: tests failed");
         let crate::tabs::Block::Rounds { rounds } = &results.blocks[0] else {
             panic!("the rounds come first");
         };
         let texts: Vec<&str> = rounds.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(texts, ["Round 2: in progress", "Round 1: tests failed"]);
-        let timeline = seen.tabs[4].parts[0].blocks.first();
+        let timeline = part_in(&seen, TabId::Timeline).blocks.first();
         let Some(crate::tabs::Block::Timeline { moments }) = timeline else {
             panic!("the last tab holds the timeline");
         };
         assert_eq!(moments.len(), 1, "usage lines are left out");
         assert_eq!(moments[0].when, "Now");
         assert_eq!(moments[0].text, "Implementer started (sonnet)");
+    }
+
+    /// The first box of a tab.
+    fn part_in(seen: &Detail, tab: TabId) -> &crate::tabs::Part {
+        let found = seen.tabs.iter().find(|held| held.id == tab);
+        &found.expect("every tab is there").parts[0]
     }
 
     /// The tabs that say they hold something new.
@@ -1282,7 +1280,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(new_tabs(&store, logs), [TabId::Results]);
-        assert!(detail(&store, logs, 1, now()).unwrap().tabs[1].parts[0].new);
+        assert!(part_in(&detail(&store, logs, 1, now()).unwrap(), TabId::Results).new);
 
         later();
         store.see(1, TabId::Results).unwrap();
@@ -1304,6 +1302,72 @@ mod tests {
             })
             .unwrap();
         assert_eq!(new_tabs(&store, logs), []);
+    }
+
+    #[test]
+    fn what_setup_suggests_has_its_own_tab_and_is_new_when_it_arrives() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("test.db")).unwrap();
+        store
+            .save_project(&Project {
+                repo: folder.path().into(),
+                ..Project::example("p")
+            })
+            .unwrap();
+        store.add_task(|_| task(State::SettingUp)).unwrap();
+        let logs = folder.path();
+        let seen = detail(&store, logs, 1, now()).unwrap();
+        assert_eq!(seen.opens_on, TabId::Setup);
+        let setup = seen.tabs.iter().find(|tab| tab.id == TabId::Setup);
+        assert!(setup.is_some_and(|tab| tab.parts.is_empty()));
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store
+            .update_task(1, |task| {
+                task.state = State::SetupReady;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(new_tabs(&store, logs), [TabId::Setup]);
+        let seen = detail(&store, logs, 1, now()).unwrap();
+        let blocks = &part_in(&seen, TabId::Setup).blocks;
+        assert!(matches!(blocks[..], [crate::tabs::Block::Setup { .. }]));
+        assert!(seen.card.is_empty(), "the card only holds the buttons");
+    }
+
+    #[test]
+    fn a_tab_added_later_shows_nothing_old_as_new() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("test.db");
+        let store = Store::open(&path).unwrap();
+        store
+            .save_project(&Project {
+                repo: folder.path().into(),
+                ..Project::example("p")
+            })
+            .unwrap();
+        store.add_task(|_| task(State::SettingUp)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store
+            .update_task(1, |task| {
+                task.state = State::Merged;
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        // as an earlier build left it: no look at the tab, and the settings made of less
+        db.execute_batch(
+            "DELETE FROM seen WHERE tab = 'setup';
+             UPDATE marks SET print = 0 WHERE part = 'settings';",
+        )
+        .unwrap();
+        drop(db);
+
+        let store = Store::open(&path).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store.update_task(1, |_| Ok(())).unwrap();
+        assert_eq!(new_tabs(&store, folder.path()), []);
     }
 
     #[test]

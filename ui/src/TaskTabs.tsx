@@ -1,4 +1,4 @@
-// The five tabs of the task page and what their boxes hold.
+// The six tabs of the task page and what their boxes hold.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import type { Block, Part, PartId, Round, Tab, TabId } from './api';
@@ -129,7 +129,7 @@ export interface Sending {
   onDone: (message: string) => void;
 }
 
-function Content({ block }: { block: Exclude<Block, { kind: 'comments' }> }) {
+function Content({ block }: { block: Exclude<Block, { kind: 'comments' | 'setup' }> }) {
   switch (block.kind) {
     case 'text':
       return (
@@ -254,7 +254,7 @@ function Box({ part, open, fresh, onToggle, sending }: BoxProps) {
         {part.blocks.map((block, index) =>
           block.kind === 'comments' ? (
             <Comments key={index} {...sending} onCount={setComments} />
-          ) : (
+          ) : block.kind === 'setup' ? null : (
             <Content key={index} block={block} />
           ),
         )}
@@ -262,6 +262,25 @@ function Box({ part, open, fresh, onToggle, sending }: BoxProps) {
     </section>
   );
 }
+
+/** What setup suggests, in the open: it is there to be read and changed. */
+function Suggestion({ reason, fresh, slot }: { reason: string; fresh: boolean; slot: Slot }) {
+  return (
+    <section className={fresh ? 'setup-part fresh' : 'setup-part'} data-part="settings">
+      <div className="setup-suggests">
+        <h2>Setup suggests</h2>
+        <p>
+          <Words text={reason} />
+        </p>
+      </div>
+      {/* the choices are put here by the form, whose button is in the card */}
+      <div ref={slot} />
+    </section>
+  );
+}
+
+/** Told where the setup choices go. */
+type Slot = (element: HTMLDivElement | null) => void;
 
 interface Props {
   tabs: Tab[];
@@ -273,10 +292,11 @@ interface Props {
   /** Whether a box holds something the person has not seen. */
   isFresh: (tab: TabId, part: Part) => boolean;
   sending: Sending;
+  setupSlot: Slot;
 }
 
 export function TaskTabs(props: Props) {
-  const { tabs, selected, onSelect, opened, onToggle, isFresh, sending } = props;
+  const { tabs, selected, onSelect, opened, onToggle, isFresh, sending, setupSlot } = props;
 
   const arrows = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
@@ -331,7 +351,18 @@ export function TaskTabs(props: Props) {
             </div>
           )}
           {tab.parts.map((part) => {
-            const open = opened[part.id] ?? part.open;
+            const [first] = part.blocks;
+            if (first?.kind === 'setup') {
+              return (
+                <Suggestion
+                  key={part.id}
+                  reason={first.reason}
+                  fresh={isFresh(tab.id, part)}
+                  slot={setupSlot}
+                />
+              );
+            }
+            const open = opened[part.id] ?? true;
             return (
               <Box
                 key={part.id}

@@ -86,7 +86,7 @@ export type Tone =
   | 'you'
   | 'plain';
 
-export type TabId = 'plan' | 'results' | 'pull_request' | 'task' | 'timeline';
+export type TabId = 'task' | 'setup' | 'plan' | 'results' | 'pull_request' | 'timeline';
 export type PartId =
   | 'plan'
   | 'results'
@@ -109,7 +109,6 @@ export interface Link {
 /** One piece of the card. */
 export type Card =
   | { kind: 'agent'; lines: string[] }
-  | { kind: 'setup'; reason: string }
   | { kind: 'text'; heading: string; text: string }
   | { kind: 'question'; text: string }
   | { kind: 'files'; heading: string; files: string[] }
@@ -136,6 +135,8 @@ export interface Moment {
 /** What a box in a tab holds. */
 export type Block =
   | { kind: 'text'; text: string }
+  /** What setup suggests, to confirm or change. The choices are read apart. */
+  | { kind: 'setup'; reason: string }
   | { kind: 'heading'; text: string }
   | { kind: 'steps'; steps: string[] }
   | { kind: 'code'; text: string }
@@ -158,8 +159,6 @@ export interface Part {
   /** When it last changed. */
   changed: number;
   new: boolean;
-  /** Whether it starts open. */
-  open: boolean;
   blocks: Block[];
 }
 

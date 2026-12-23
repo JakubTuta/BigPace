@@ -1,4 +1,4 @@
-//! The five tabs of the task page: what the task has to show, sorted by where it is looked for.
+//! The six tabs of the task page: what the task has to show, sorted by where it is looked for.
 //! They stay put whatever state the task is in.
 
 use anyhow::Result;
@@ -39,8 +39,6 @@ pub struct Part {
     /// When it last changed, so that a screen can tell a change from the one it has shown.
     pub changed: u64,
     pub new: bool,
-    /// Whether it starts open.
-    pub open: bool,
     pub blocks: Vec<Block>,
 }
 
@@ -49,6 +47,10 @@ pub struct Part {
 pub enum Block {
     Text {
         text: String,
+    },
+    /// What setup suggests, for the person to confirm or change. The screens read the choices.
+    Setup {
+        reason: String,
     },
     Heading {
         text: String,
@@ -175,16 +177,18 @@ pub fn tabs(seen: &Seen) -> Result<Vec<Tab>> {
 
 fn tab_of(part: PartId) -> TabId {
     match part {
+        PartId::Settings => TabId::Setup,
         PartId::Plan => TabId::Plan,
         PartId::Results => TabId::Results,
         PartId::PullRequest | PartId::Comments => TabId::PullRequest,
-        PartId::DoneWhen | PartId::Description | PartId::Notes | PartId::Settings => TabId::Task,
+        PartId::DoneWhen | PartId::Description | PartId::Notes => TabId::Task,
         PartId::Timeline => TabId::Timeline,
     }
 }
 
 fn title(tab: TabId) -> &'static str {
     match tab {
+        TabId::Setup => "Setup",
         TabId::Plan => "Plan",
         TabId::Results => "Results",
         TabId::PullRequest => "Pull request",
@@ -195,6 +199,11 @@ fn title(tab: TabId) -> &'static str {
 
 fn empty(tab: TabId, task: &Task) -> Option<Empty> {
     let (title, text) = match tab {
+        TabId::Setup if task.state == State::New => (
+            "No setup yet",
+            "Run setup, and what it suggests shows up here.",
+        ),
+        TabId::Setup => ("No setup yet", "It shows up here once setup is done."),
         TabId::Plan if !task.plan_step => ("This task has no plan", ""),
         TabId::Plan => ("No plan yet", "The plan shows up here once it's written."),
         TabId::Results => (
@@ -215,7 +224,6 @@ fn part(id: PartId, title: &'static str, summary: String, blocks: Vec<Block>) ->
         time: None,
         changed: 0,
         new: false,
-        open: id != PartId::Settings,
         blocks,
     }
 }
@@ -586,12 +594,19 @@ fn notes(task: &Task) -> Option<Part> {
 }
 
 fn settings(store: &Store, task: &Task) -> Result<Option<Part>> {
-    // before setup there is nothing chosen to speak of, and at setup the card says it
-    if matches!(
-        task.state,
-        State::New | State::SettingUp | State::SetupReady
-    ) {
+    // before setup there is nothing to speak of
+    if matches!(task.state, State::New | State::SettingUp) {
         return Ok(None);
+    }
+    if task.state == State::SetupReady {
+        let reason = task.setup.clone().unwrap_or_default().reason;
+        let blocks = vec![Block::Setup { reason }];
+        return Ok(Some(part(
+            PartId::Settings,
+            "Setup suggests",
+            String::new(),
+            blocks,
+        )));
     }
     let project = store.project(&task.project)?;
     let plan = match (task.plan_step, task.plan_first) {
@@ -607,12 +622,7 @@ fn settings(store: &Store, task: &Task) -> Result<Option<Part>> {
     let blocks = vec![Block::Facts {
         facts: detail::facts(store, task, &project)?,
     }];
-    Ok(Some(part(
-        PartId::Settings,
-        "Task settings",
-        summary,
-        blocks,
-    )))
+    Ok(Some(part(PartId::Settings, "Setup", summary, blocks)))
 }
 
 fn timeline(history: &[Entry], working: bool, now: u64) -> Option<Part> {
