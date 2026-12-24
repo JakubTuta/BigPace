@@ -145,6 +145,10 @@ enum TaskCommand {
         /// Overrides the project's choice
         #[arg(long, value_enum)]
         when_done: Option<FinishArg>,
+        /// Start from the last commit of this branch of yours, which is never changed; the
+        /// project's base branch if not given
+        #[arg(long, value_name = "BRANCH")]
+        from: Option<String>,
     },
     List,
     Show {
@@ -561,6 +565,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             description,
             mut done_when,
             when_done,
+            from,
         } => {
             let found = store.project(&project)?;
             let finish = when_done.map(Finish::from);
@@ -595,6 +600,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                     issue: issue.map(|issue| issue.number),
                     note,
                     copy_of: None,
+                    from_branch: from,
                 },
             )?;
             if let Some(finish) = finish {
@@ -623,6 +629,9 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             }
             if let Some(issue) = task.issue {
                 println!("From issue {issue}");
+            }
+            if let Some(branch) = &task.from_branch {
+                println!("Starts from your branch {branch}");
             }
             println!("\nHistory:");
             for entry in store.history(id)? {

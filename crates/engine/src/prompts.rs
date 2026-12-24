@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::models::{self, Role};
 use crate::pipeline::Expected;
+use crate::state::State;
 use crate::task::{Plan, Project, Size, Task};
 
 /// Diff text put into a reviewer's prompt. A longer diff is cut; the files can still be read.
@@ -130,6 +131,12 @@ fn task_text(task: &Task) -> String {
     }
     text.push_str(&notes_text(task));
     text.push_str("</task>\n");
+    if let Some(branch) = &task.from_branch {
+        text.push_str(&format!(
+            "\nThe folder starts from the person's branch `{branch}`. It holds work they started \
+             and want finished, not thrown away.\n"
+        ));
+    }
     text
 }
 
@@ -170,10 +177,19 @@ fn notes_text(task: &Task) -> String {
 }
 
 fn feedback_text(task: &Task) -> String {
-    match &task.feedback {
-        Some(feedback) => format!("\nFix this first:\n{feedback}\n"),
-        None => String::new(),
+    let mut text = String::new();
+    // later rounds go by what the round before them came to
+    let later = matches!(task.state, State::Implementing { round } if round > 1);
+    if let Some(report) = task.start_report.as_ref().filter(|_| !later) {
+        text.push_str(&format!(
+            "\nThese checks failed on the work as the person left it, before any change. They \
+             have to pass in the end:\n{report}\n"
+        ));
     }
+    if let Some(feedback) = &task.feedback {
+        text.push_str(&format!("\nFix this first:\n{feedback}\n"));
+    }
+    text
 }
 
 /// Sent to a session that was cut off: it already has the task.

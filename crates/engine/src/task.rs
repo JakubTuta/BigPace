@@ -316,6 +316,18 @@ pub struct Task {
     #[serde(default)]
     pub since: u64,
     pub branch: String,
+    /// The person's own branch the work starts from. It is only ever read. None for the
+    /// project's base branch.
+    #[serde(default)]
+    pub from_branch: Option<String>,
+    /// That branch's last commit when the work started. Unlike `base_commit`, bringing the pull
+    /// request up to date doesn't move it.
+    #[serde(default)]
+    pub from_commit: Option<String>,
+    /// What the checks printed where they failed on that branch before any change, until they
+    /// pass. Not in `feedback`, which each step clears.
+    #[serde(default)]
+    pub start_report: Option<String>,
     pub base_commit: Option<String>,
     pub tests_commit: Option<String>,
     /// The person chose to go on without new tests; used up where the tester would run.
@@ -438,6 +450,9 @@ impl Task {
             max_rounds: 3,
             state: State::New,
             since: 0,
+            from_branch: None,
+            from_commit: None,
+            start_report: None,
             base_commit: None,
             tests_commit: None,
             skip_tests: false,

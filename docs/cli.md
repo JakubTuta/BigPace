@@ -26,6 +26,20 @@ bigpace task remove 1                       # deletes its sandbox folder; the br
 
 On a GitHub project the second `approve` implements, opens the pull request and waits for CI. `bigpace task add --project repository --issue 12` takes the task from an issue.
 
+## Finish something you started
+
+`--from` starts a task from a branch of yours instead of the project's base branch:
+
+```powershell
+bigpace task add --project repository --from half-done-limit --title "Finish the length limit" --done-when "A slug is at most 40 characters"
+```
+
+- **Your branch is never changed.** The work goes on a new branch that starts at your branch's last commit, and a pull request holds your commits and the agents'.
+- **Only commits count.** Changes you haven't committed are not included.
+- The branch is read when the task starts, so what you commit before that is included. It has to be a branch in your repository, not one that is only on GitHub.
+- If checks already fail on your branch, the task goes on: the agents get the output, and the task gets a warning. "Merge when checks pass" then leaves the merge to you.
+- If your own commits change files in `.github/`, you are asked before they are pushed.
+
 ## Projects
 
 | Command | What it does |
@@ -39,7 +53,7 @@ On a GitHub project the second `approve` implements, opens the pull request and 
 
 | Command | What it does |
 |---|---|
-| `bigpace task add` | `--project`, then `--title` and `--done-when` (repeatable), or `--issue`. Also `--description`, `--when-done` |
+| `bigpace task add` | `--project`, then `--title` and `--done-when` (repeatable), or `--issue`. Also `--description`, `--when-done`, `--from <branch>` |
 | `bigpace task list`, `task show <id>` | Where tasks are, and one in full |
 | `bigpace task run <id>` | Sets up, starts, or tries again. `--note "..."` tells the agents something |
 | `bigpace task approve <id>` | Confirms the setup, or approves the plan |

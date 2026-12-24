@@ -2483,3 +2483,514 @@ fn setup_cannot_drop_the_plan_where_it_is_advised() {
     assert_eq!(task.finish, Finish::AutoMerge, "yours to change");
     assert_eq!(task.max_rounds, 3);
 }
+
+// Starting a task from a branch the person already has.
+
+/// A branch of the person's own, one commit ahead of main. Returns that commit.
+fn started(fixture: &Fixture, branch: &str, file: &str, content: &str) -> String {
+    let head = commit_on(fixture, "main", file, content);
+    fixture.project(&["branch", branch, &head]);
+    head
+}
+
+fn from_branch(fixture: &Fixture, branch: &str) {
+    fixture.change(|task| task.from_branch = Some(branch.into()));
+}
+
+/// A branch with a test the code doesn't meet yet, so the checks fail on it.
+fn unfinished(fixture: &Fixture) -> String {
+    let head = started(fixture, "half-done-greeting", "tests/expected.txt", "hello");
+    from_branch(fixture, "half-done-greeting");
+    head
+}
+
+/// A tester that adds to the tests an unfinished branch already has.
+fn another_test() -> Turn {
+    Turn {
+        files: vec![("tests/more.txt", "more")],
+        ..tester()
+    }
+}
+
+/// A plan for a change of no behaviour that asks for tests all the same.
+fn refactor_with_tests() -> Turn {
+    Turn {
+        end: AgentEnd::Ok(json!({"summary": "", "task_type": "refactor", "steps": [],
+            "risky_areas": [], "questions": [], "add_tests": true})),
+        ..plan("refactor")
+    }
+}
+
+fn last_prompt(fixture: &Fixture) -> String {
+    fixture.agent.prompts.borrow().last().unwrap().clone()
+}
+
+#[test]
+fn a_task_with_a_branch_starts_from_its_last_commit_and_leaves_it_alone() {
+    let fixture = Fixture::new(
+        false,
+        vec![
+            plan("feature"),
+            tester(),
+            good_implementer(),
+            reviewer(true),
+        ],
+    );
+    let theirs = started(&fixture, "mine", "started.txt", "what I had done");
+    let main = head_of(&fixture, "main");
+    from_branch(&fixture, "mine");
+    // only commits count
+    fixture.project(&["checkout", "-q", "mine"]);
+    let uncommitted = fixture.folder.path().join("project/notes.txt");
+    fs::write(&uncommitted, "not committed").unwrap();
+
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(task.base_commit.as_deref(), Some(theirs.as_str()));
+    assert_eq!(task.from_commit.as_deref(), Some(theirs.as_str()));
+    assert_eq!(task.start_report, None);
+    assert!(task.warnings.is_empty(), "{:?}", task.warnings);
+
+    assert_ne!(task.branch, "mine");
+    assert_eq!(
+        head_of(&fixture, "mine"),
+        theirs,
+        "my branch is not changed"
+    );
+    assert_eq!(head_of(&fixture, "main"), main);
+    assert_ne!(head_of(&fixture, &task.branch), theirs, "new commits");
+    fixture.project(&["merge-base", "--is-ancestor", &theirs, &task.branch]);
+    let files = fixture.project(&["ls-tree", "-r", "--name-only", &task.branch]);
+    assert!(files.contains("started.txt"), "{files}");
+    assert!(!files.contains("notes.txt"), "{files}");
+    assert_eq!(fs::read_to_string(uncommitted).unwrap(), "not committed");
+}
+
+#[test]
+fn the_agents_are_told_the_person_started_the_work_and_wants_it_finished() {
+    let turns = || {
+        vec![
+            plan("feature"),
+            tester(),
+            good_implementer(),
+            reviewer(true),
+        ]
+    };
+    let fixture = Fixture::new(false, turns());
+    started(&fixture, "half-done-greeting", "started.txt", "half");
+    from_branch(&fixture, "half-done-greeting");
+    assert_eq!(fixture.run().state, State::Done);
+    for prompt in &fixture.agent.prompts.borrow()[..3] {
+        assert!(prompt.contains("half-done-greeting"), "{prompt}");
+        assert!(prompt.contains("thrown away"), "{prompt}");
+    }
+
+    let fixture = Fixture::new(false, turns());
+    assert_eq!(fixture.run().state, State::Done);
+    for prompt in fixture.agent.prompts.borrow().iter() {
+        assert!(!prompt.contains("thrown away"), "{prompt}");
+    }
+}
+
+#[test]
+fn setup_looks_at_the_work_on_the_branch() {
+    let fixture = Fixture::new(false, vec![setup_turn("small", false, &[])]);
+    started(&fixture, "mine", "started.txt", "half");
+    from_branch(&fixture, "mine");
+    fixture.change(|task| task.state = State::New);
+    assert_eq!(fixture.run().state, State::SetupReady);
+    // the fake sandbox leaves the folder behind
+    let seen = fixture.sandbox.root.join("t-1/started.txt");
+    assert!(seen.exists());
+}
+
+#[test]
+fn the_review_gets_only_what_the_agents_changed() {
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let theirs = started(&fixture, "mine", "started.txt", "what I had done");
+    from_branch(&fixture, "mine");
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(task.base_commit, Some(theirs));
+    let prompt = last_prompt(&fixture);
+    assert!(prompt.contains("+hello"), "{prompt}");
+    assert!(!prompt.contains("started.txt"), "{prompt}");
+    assert!(!prompt.contains("what I had done"), "{prompt}");
+}
+
+#[test]
+fn a_pull_request_from_a_branch_holds_my_commits_and_says_where_it_started() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    let theirs = started(&fixture, "half-done-greeting", "started.txt", "half");
+    from_branch(&fixture, "half-done-greeting");
+    let task = fixture.run();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    assert_eq!(task.base_commit.as_deref(), Some(theirs.as_str()));
+    let (base, _, body) = fixture.forge.opened.borrow()[0].clone();
+    assert_eq!(base, "main");
+    assert!(body.contains("half-done-greeting"), "{body}");
+    let pushed = fixture.forge.pushed.borrow().last().unwrap().clone();
+    fixture.project(&["merge-base", "--is-ancestor", &theirs, &pushed]);
+    assert_eq!(head_of(&fixture, "half-done-greeting"), theirs);
+}
+
+#[test]
+fn a_review_after_an_update_still_leaves_out_what_was_on_my_branch() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    let theirs = started(&fixture, "mine", "started.txt", "what I had done");
+    from_branch(&fixture, "mine");
+    fixture.run();
+    let newer = commit_to_main(&fixture, "elsewhere.txt", "main has moved on");
+
+    commands::update(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+    assert_eq!(
+        task.state,
+        State::Checking { round: 1 },
+        "{:?}",
+        task.results
+    );
+    assert!(fixture.all_turns_used());
+    assert_eq!(task.from_commit.as_deref(), Some(theirs.as_str()));
+    fixture.project(&["merge-base", "--is-ancestor", &newer, &task.branch]);
+    let prompt = last_prompt(&fixture);
+    assert!(prompt.contains("+hello"), "{prompt}");
+    assert!(!prompt.contains("started.txt"), "{prompt}");
+    assert!(!prompt.contains("elsewhere.txt"), "{prompt}");
+    assert_eq!(head_of(&fixture, "mine"), theirs);
+}
+
+#[test]
+fn a_review_after_a_resolved_conflict_leaves_out_what_neither_agent_changed() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    let first = commit_on(&fixture, "main", "started.txt", "what I had done");
+    let theirs = commit_on(&fixture, &first, "readme.txt", "my project");
+    fixture.project(&["branch", "mine", &theirs]);
+    from_branch(&fixture, "mine");
+    fixture.run();
+    commit_to_main(&fixture, "elsewhere.txt", "main has moved on");
+    commit_to_main(&fixture, "readme.txt", "a newer project");
+
+    commands::update(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![
+        implementer(vec![("readme.txt", "both projects")]),
+        reviewer(true),
+    ]);
+    let task = fixture.advance();
+    assert!(
+        matches!(task.state, State::Checking { .. }),
+        "{:?}",
+        task.state
+    );
+    assert!(fixture.all_turns_used());
+    let prompt = last_prompt(&fixture);
+    assert!(prompt.contains("+both projects"), "{prompt}");
+    assert!(!prompt.contains("started.txt"), "{prompt}");
+    assert!(!prompt.contains("elsewhere.txt"), "{prompt}");
+}
+
+#[test]
+fn with_a_branch_checks_that_fail_at_the_start_are_a_warning_and_the_agents_get_them() {
+    let fixture = Fixture::new(
+        false,
+        vec![
+            plan("feature"),
+            another_test(),
+            good_implementer(),
+            reviewer(true),
+        ],
+    );
+    let theirs = unfinished(&fixture);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done, "{:?}", task.results);
+    assert!(fixture.all_turns_used());
+    assert!(
+        task.warnings
+            .iter()
+            .any(|warning| warning.contains("half-done-greeting")),
+        "{:?}",
+        task.warnings
+    );
+    // planner, tester and implementer, although each step before clears the feedback
+    for prompt in &fixture.agent.prompts.borrow()[..3] {
+        assert!(prompt.contains("expected text missing"), "{prompt}");
+    }
+    assert_eq!(
+        task.start_report, None,
+        "the implementer's checks took over"
+    );
+    assert_eq!(head_of(&fixture, "half-done-greeting"), theirs);
+}
+
+#[test]
+fn without_a_plan_the_first_agent_is_given_the_failing_output_too() {
+    for tests_first in [true, false] {
+        let mut turns = vec![good_implementer(), reviewer(true)];
+        if tests_first {
+            turns.insert(0, another_test());
+        }
+        let fixture = Fixture::new(false, turns);
+        unfinished(&fixture);
+        fixture.change(|task| {
+            task.plan_step = false;
+            task.tests_first = tests_first;
+        });
+        assert_eq!(fixture.run().state, State::Done, "{tests_first}");
+        assert!(fixture.all_turns_used(), "{tests_first}");
+        let prompt = fixture.agent.prompts.borrow()[0].clone();
+        assert!(prompt.contains("expected text missing"), "{prompt}");
+    }
+}
+
+#[test]
+fn a_question_does_not_lose_what_failed_at_the_start() {
+    let asking = Turn {
+        end: AgentEnd::Ok(json!({"summary": "", "question": "Which greeting?"})),
+        ..implementer(vec![])
+    };
+    let fixture = Fixture::new(false, vec![plan("docs"), asking]);
+    unfinished(&fixture);
+    let task = fixture.run();
+    assert!(matches!(need(&task), Need::Question { .. }));
+    let report = task.start_report.unwrap();
+    assert!(report.contains("expected text missing"), "{report}");
+}
+
+#[test]
+fn tests_that_must_pass_may_fail_on_a_branch_that_already_did() {
+    let fixture = Fixture::new(
+        false,
+        vec![
+            refactor_with_tests(),
+            another_test(),
+            good_implementer(),
+            reviewer(true),
+        ],
+    );
+    let theirs = unfinished(&fixture);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done, "{:?}", task.results);
+    assert!(fixture.all_turns_used());
+    assert_eq!(task.base_commit, Some(theirs));
+}
+
+#[test]
+fn without_a_branch_checks_that_fail_at_the_start_stop_the_task() {
+    let fixture = Fixture::new(false, vec![]);
+    commit_to_main(&fixture, "tests/expected.txt", "hello");
+    let task = fixture.run();
+    let Need::BaselineFailing { output } = need(&task) else {
+        panic!("{:?}", task.state);
+    };
+    assert!(output.contains("expected text missing"), "{output}");
+    assert_eq!(task.from_branch, None);
+    assert_eq!(task.start_report, None);
+}
+
+#[test]
+fn a_setup_command_that_fails_stops_a_task_with_a_branch() {
+    let fixture = Fixture::new(false, vec![]);
+    unfinished(&fixture);
+    let mut project = fixture.store.project("demo").unwrap();
+    project.checks.setup = Some("test".into());
+    fixture.store.save_project(&project).unwrap();
+    let task = fixture.run();
+    assert!(
+        matches!(need(&task), Need::SetupFailed { .. }),
+        "{:?}",
+        task.state
+    );
+}
+
+#[test]
+fn a_branch_that_is_gone_when_the_task_starts_is_named() {
+    let fixture = Fixture::new(false, vec![]);
+    from_branch(&fixture, "nowhere");
+    let task = fixture.run();
+    let Need::StepFailed { reason } = need(&task) else {
+        panic!("{:?}", task.state);
+    };
+    assert!(
+        reason.contains("there is no branch called nowhere"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_task_cannot_start_from_the_branch_its_own_work_goes_on() {
+    let fixture = Fixture::new(false, vec![]);
+    let own = fixture.store.task(fixture.task).unwrap().branch;
+    let theirs = started(&fixture, &own, "started.txt", "half");
+    from_branch(&fixture, &own);
+    let task = fixture.run();
+    assert!(
+        matches!(need(&task), Need::StepFailed { .. }),
+        "{:?}",
+        task.state
+    );
+    assert_eq!(head_of(&fixture, &own), theirs);
+}
+
+#[test]
+fn ci_files_in_my_own_commits_are_not_pushed_until_you_allow_it() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    started(&fixture, "mine", ".github/workflows/ci.yml", "on: push");
+    from_branch(&fixture, "mine");
+    let task = fixture.run();
+    let Need::CiFiles { files, .. } = need(&task) else {
+        panic!("{:?}", task.state);
+    };
+    assert_eq!(files, ".github/workflows/ci.yml");
+    assert!(fixture.forge.pushed.borrow().is_empty());
+
+    commands::approve(&fixture.store, fixture.task).unwrap();
+    assert_eq!(fixture.advance().state, State::Checking { round: 1 });
+    assert_eq!(fixture.forge.pushed.borrow().len(), 1);
+}
+
+#[test]
+fn ci_files_the_base_branch_got_since_are_not_counted_as_the_tasks() {
+    let fixture = Fixture::on_github(
+        Finish::PullRequest,
+        vec![good_implementer(), reviewer(true)],
+    );
+    let theirs = started(&fixture, "mine", "started.txt", "half");
+    from_branch(&fixture, "mine");
+    commit_to_main(&fixture, ".github/workflows/lint.yml", "on: push");
+    let task = fixture.run();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    assert_eq!(task.base_commit.as_deref(), Some(theirs.as_str()));
+}
+
+#[test]
+fn a_task_from_a_branch_still_keeps_the_integration_branch_up_to_date() {
+    let (fixture, _, newer) = behind_the_base();
+    let theirs = started(&fixture, "mine", "started.txt", "half");
+    from_branch(&fixture, "mine");
+    let task = fixture.run();
+    assert_eq!(task.state, State::Checking { round: 1 });
+    merged_the_base_in(&fixture);
+    fixture.project(&["merge-base", "--is-ancestor", &newer, "dev/me"]);
+    assert_eq!(task.base_commit.as_deref(), Some(theirs.as_str()));
+    assert_eq!(fixture.forge.opened.borrow()[0].0, "dev/me");
+
+    let (fixture, ours, _) = behind_the_base();
+    fixture.forge.branch_conflict.set(true);
+    started(&fixture, "mine", "started.txt", "half");
+    from_branch(&fixture, "mine");
+    let task = fixture.run();
+    assert_eq!(head_of(&fixture, "dev/me"), ours);
+    let warning = task
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("dev/me"))
+        .unwrap_or_else(|| panic!("{:?}", task.warnings));
+    assert!(!warning.contains("started from dev/me"), "{warning}");
+}
+
+/// What the New task form says, with or without a branch to start from.
+fn new_task(from: Option<&str>) -> newtask::NewTask {
+    newtask::NewTask {
+        project: "demo".into(),
+        title: "Finish it".into(),
+        description: "Finish what I started.".into(),
+        done_when: vec!["feature.txt says hello".into()],
+        issue: None,
+        note: String::new(),
+        copy_of: None,
+        from_branch: from.map(Into::into),
+    }
+}
+
+#[test]
+fn a_branch_that_does_not_exist_is_refused_when_the_task_is_added() {
+    let fixture = Fixture::new(false, vec![]);
+    // so that main~1 is a commit, though not a branch
+    commit_to_main(&fixture, "readme.txt", "a newer project");
+    for name in ["nowhere", "main~1", "HEAD"] {
+        let error = newtask::create(&fixture.store, new_task(Some(name))).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains(name), "{error}");
+    }
+    assert_eq!(fixture.store.tasks().unwrap().len(), 1, "none was added");
+}
+
+#[test]
+fn a_new_task_keeps_the_branch_it_is_given() {
+    let fixture = Fixture::new(false, vec![]);
+    started(&fixture, "mine", "started.txt", "half");
+    let task = newtask::create(&fixture.store, new_task(Some(" mine "))).unwrap();
+    assert_eq!(task.from_branch.as_deref(), Some("mine"));
+    assert_ne!(task.branch, "mine");
+    for none in [None, Some(""), Some("  ")] {
+        let task = newtask::create(&fixture.store, new_task(none)).unwrap();
+        assert_eq!(task.from_branch, None, "{none:?}");
+    }
+}
+
+#[test]
+fn changing_and_duplicating_a_task_keep_its_branch() {
+    let fixture = Fixture::new(false, vec![]);
+    started(&fixture, "mine", "started.txt", "half");
+    let store = &fixture.store;
+    let id = newtask::create(store, new_task(Some("mine"))).unwrap().id;
+    assert_eq!(
+        newtask::form(store, id).unwrap().from_branch.as_deref(),
+        Some("mine")
+    );
+
+    // the app's form doesn't send a branch
+    let changed = newtask::change(store, id, new_task(None)).unwrap();
+    assert_eq!(changed.from_branch.as_deref(), Some("mine"));
+    let copy = newtask::NewTask {
+        copy_of: Some(id),
+        ..new_task(None)
+    };
+    let copy = newtask::create(store, copy).unwrap();
+    assert_eq!(copy.from_branch.as_deref(), Some("mine"));
+
+    let cleared = newtask::change(store, id, new_task(Some(""))).unwrap();
+    assert_eq!(cleared.from_branch, None);
+
+    // a branch belongs to its project
+    let mut other = store.project("demo").unwrap();
+    other.name = "other".into();
+    store.save_project(&other).unwrap();
+    let moved = newtask::NewTask {
+        project: "other".into(),
+        ..new_task(None)
+    };
+    let moved = newtask::change(store, copy.id, moved).unwrap();
+    assert_eq!(moved.from_branch, None);
+}
+
+#[test]
+fn a_task_saved_before_branches_could_be_chosen_is_still_read() {
+    let fixture = Fixture::new(false, vec![]);
+    let task = fixture.store.task(fixture.task).unwrap();
+    let mut saved = serde_json::to_value(task).unwrap();
+    for field in ["from_branch", "from_commit", "start_report"] {
+        let removed = saved.as_object_mut().unwrap().remove(field);
+        assert!(removed.is_some(), "{field}");
+    }
+    let task: Task = serde_json::from_value(saved).unwrap();
+    assert_eq!(task.from_branch, None);
+    assert_eq!(task.from_commit, None);
+    assert_eq!(task.start_report, None);
+}

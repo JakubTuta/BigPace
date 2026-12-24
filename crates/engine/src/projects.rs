@@ -313,6 +313,18 @@ fn branches(repo: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Refuses a name that isn't exactly one of the folder's own branches. `rev-parse` would take
+/// `main~1` for one.
+pub(crate) fn ensure_branch(repo: &Path, branch: &str) -> Result<()> {
+    let wanted = format!("refs/heads/{branch}");
+    let list = git(repo, &["for-each-ref", "--format=%(refname)", "refs/heads"])?;
+    ensure!(
+        list.lines().any(|name| name == wanted),
+        "there is no branch called {branch}"
+    );
+    Ok(())
+}
+
 pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
     let settings = store.settings()?;
     Ok(store

@@ -4,7 +4,7 @@
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -16,6 +16,7 @@ use crate::envfile;
 use crate::git::{Change, Repo};
 use crate::github::{BranchUpdate, Forge, plain};
 use crate::models::{self, Role};
+use crate::projects;
 use crate::prompts;
 use crate::protect;
 use crate::publish;
@@ -319,7 +320,7 @@ impl Engine<'_> {
     /// only: the person confirms them before anything else happens.
     fn set_up(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let key = task.key();
-        let start = format!("refs/heads/{}", project.base);
+        let start = local_start(task, project)?;
         self.sandbox
             .create(&key, &project.repo, &start, &task.branch)?;
         // the folder is new: there is no conversation to go on with
@@ -354,18 +355,26 @@ impl Engine<'_> {
     }
 
     /// Has GitHub merge the base branch into the integration branch, so that the task starts
-    /// from current code. Where it won't, the task goes on from the branch as it is, and what
-    /// comes back says why. Only a project that isn't on GitHub is an error.
-    fn update_branch(&self, project: &Project, branch: &str) -> Result<Option<String>> {
+    /// from current code, or goes into it. Where it won't, the task goes on with the branch as
+    /// it is, and what comes back says why. Only a project that isn't on GitHub is an error.
+    fn update_branch(
+        &self,
+        task: &Task,
+        project: &Project,
+        branch: &str,
+    ) -> Result<Option<String>> {
         let base = &project.base;
         let why = match self.forge.merge_branch(project.on_github()?, branch, base) {
             Ok(BranchUpdate::Current) => return Ok(None),
             Ok(BranchUpdate::Conflict) => "the two conflict".to_string(),
             Err(error) => format!("{error:#}"),
         };
+        let so = match task.from_branch {
+            Some(_) => format!("{branch} is behind {base}"),
+            None => format!("this task started from {branch} as it was"),
+        };
         Ok(Some(format!(
-            "{base} could not be merged into {branch}, so this task started from {branch} \
-             as it was: {why}"
+            "{base} could not be merged into {branch}, so {so}: {why}"
         )))
     }
 
@@ -373,22 +382,30 @@ impl Engine<'_> {
         let key = task.key();
         // Why the integration branch may be behind the base branch, to say on the task.
         let mut behind = None;
+        let local = local_start(task, project)?;
         // A pull request starts from what GitHub has, not from how old the local branch is.
         let start = if task.finish.opens_pr() {
             let base = task.pr_base(project);
             if base != project.base {
                 self.forge
                     .ensure_branch(&project.repo, base, &project.base)?;
-                behind = self.update_branch(project, base)?;
+                behind = self.update_branch(task, project, base)?;
             }
-            self.forge.fetch(&project.repo, base)?
+            match task.from_branch {
+                // the person's branch is wanted as they have it here
+                Some(_) => local,
+                None => self.forge.fetch(&project.repo, base)?,
+            }
         } else {
-            format!("refs/heads/{}", project.base)
+            local
         };
         self.sandbox
             .create(&key, &project.repo, &start, &task.branch)?;
         let repo = self.repo(task);
-        task.base_commit = Some(repo.head()?);
+        let head = repo.head()?;
+        task.from_commit = task.from_branch.is_some().then(|| head.clone());
+        task.start_report = None;
+        task.base_commit = Some(head);
         task.tests_commit = None;
         task.plan = None;
         task.review = None;
@@ -438,9 +455,19 @@ impl Engine<'_> {
         self.exclude_leftovers(task, &repo, |_| false)?;
         self.sandbox.git(&key, &["checkout", "-q", "--", "."])?;
         if !outcome.passed {
-            return Ok(Event::Stuck(Need::BaselineFailing {
-                output: outcome.report,
-            }));
+            let Some(branch) = &task.from_branch else {
+                return Ok(Event::Stuck(Need::BaselineFailing {
+                    output: outcome.report,
+                }));
+            };
+            // unfinished work often fails its checks: making them pass is part of the task
+            let warning = format!(
+                "{} already failed on {branch}, before any change",
+                outcome.failed.join(" and ")
+            );
+            self.note(task, &warning)?;
+            task.warnings.push(warning);
+            task.start_report = Some(outcome.report);
         }
         if task.plan_step {
             return Ok(Event::Prepared);
@@ -584,7 +611,12 @@ impl Engine<'_> {
             ));
             return Ok(Event::Stuck(Need::NewTestsPass));
         }
-        if expected == Expected::Pass && !result.ok {
+        // where the tests failed before the tester began, a failure says nothing about its own
+        let failed_before = task
+            .start_report
+            .as_deref()
+            .is_some_and(checks::tests_failed);
+        if expected == Expected::Pass && !result.ok && !failed_before {
             task.feedback = Some(format!(
                 "The tests have to pass before the change, and they failed:\n{}",
                 result.output
@@ -851,15 +883,31 @@ impl Engine<'_> {
             return Ok(Event::ChecksFailed);
         }
         task.check_report = Some(outcome.report);
+        // not sooner: until this is committed, a disputed test puts the folder back to the start
+        task.start_report = None;
         task.feedback = None;
         task.merging = None;
         self.record(task, round, "checks passed")?;
         Ok(Event::ChecksPassed)
     }
 
-    fn review(&self, task: &mut Task, _project: &Project) -> Result<Event> {
+    /// What the reviewer's diff starts from, so that it holds only what the agents changed.
+    fn reviewed_from(&self, task: &Task) -> Result<String> {
         let base = task.base_commit.clone().context("the task has no base")?;
-        let prompt = prompts::reviewer(task, &self.repo(task).diff(&base)?);
+        match &task.from_commit {
+            // After an update the base is the pull request's, which doesn't have what the person
+            // had committed. Both together are what the agents' work stands on. Where git can't
+            // combine them, the reviewer gets the person's commits too rather than too little.
+            Some(from) if *from != base => {
+                Ok(self.repo(task).merged_tree(from, &base).unwrap_or(base))
+            }
+            _ => Ok(base),
+        }
+    }
+
+    fn review(&self, task: &mut Task, _project: &Project) -> Result<Event> {
+        let from = self.reviewed_from(task)?;
+        let prompt = prompts::reviewer(task, &self.repo(task).diff(&from)?);
         let review: Review = match self.ask(task, Role::Reviewer, prompt, false)? {
             Answer::Got(review) => review,
             Answer::Stop(event) => return Ok(event),
@@ -897,6 +945,22 @@ impl Engine<'_> {
             Event::ReviewFailed
         })
     }
+}
+
+/// The ref of the user's repository a task starts from: the branch the person named, or the
+/// project's base branch.
+fn local_start(task: &Task, project: &Project) -> Result<String> {
+    let Some(branch) = &task.from_branch else {
+        return Ok(format!("refs/heads/{}", project.base));
+    };
+    projects::ensure_branch(&project.repo, branch)?;
+    // The finished work would move the person's branch. Windows doesn't tell names apart by case.
+    ensure!(
+        !branch.eq_ignore_ascii_case(&task.branch),
+        "this task's own work goes on a branch called {branch}, so it can't start from it: \
+         rename one of the two"
+    );
+    Ok(format!("refs/heads/{branch}"))
 }
 
 /// How the new tests should do before the implementer has had a turn.
