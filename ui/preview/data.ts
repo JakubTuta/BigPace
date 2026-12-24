@@ -124,12 +124,18 @@ const settings: SettingsPage = {
       },
     ],
     instructions: '- Keep functions small\n- Ask before adding a dependency',
+    models: { planner: null, tester: null, implementer: 'opus', reviewer: null },
     credits_off: true,
     billing: 'plan',
     switch_at_limit: false,
     notes: { automatic: false, folder: null, daily: when, weekly: when, monthly: when },
   },
-  models: [],
+  models: ['Setup', 'Planner', 'Tester', 'Implementer', 'Implementer, last round', 'Reviewer'].map(
+    (role) => {
+      const choice = (model: 'sonnet' | 'opus') => ({ model, effort: 'high' as const });
+      return { role, small: choice('sonnet'), normal: choice('sonnet'), critical: choice('opus') };
+    },
+  ),
   start_at_login: false,
   documents_notes: 'C:\\Users\\me\\Documents\\dev-notes',
   spent: { today: 0, month: 0 },

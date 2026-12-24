@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::task::{Effort, Efforts, Model, Models, Phases, Size, Task};
 
@@ -120,6 +120,30 @@ impl<T: Copy> Phases<T> {
     }
 }
 
+/// The model the person chose to always use for a step. None goes by the size of the task.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnModels {
+    pub planner: Option<Model>,
+    pub tester: Option<Model>,
+    /// In every round, the last one too.
+    pub implementer: Option<Model>,
+    pub reviewer: Option<Model>,
+}
+
+impl OwnModels {
+    /// `usual`, or a suggestion, with what the person chose put over it.
+    pub fn over(&self, usual: Models) -> Models {
+        Models {
+            planner: self.planner.unwrap_or(usual.planner),
+            tester: self.tester.unwrap_or(usual.tester),
+            implementer: self.implementer.unwrap_or(usual.implementer),
+            last_round: self.implementer.unwrap_or(usual.last_round),
+            reviewer: self.reviewer.unwrap_or(usual.reviewer),
+        }
+    }
+}
+
 /// The usual choice for a size.
 pub fn for_size(size: Size) -> Models {
     let usual = |role: Role, last_round| match role.model(size, last_round) {
@@ -147,9 +171,11 @@ pub fn efforts_for(size: Size) -> Efforts {
     }
 }
 
-/// The model this task's `role` runs on: what was chosen for it, or else by its size.
-pub fn of_task(task: &Task, role: Role, last_round: bool) -> &'static str {
-    match task.models.and_then(|chosen| chosen.of(role, last_round)) {
+/// The model this task's `role` runs on: what was chosen for it, then what the person always
+/// uses for that step, or else by its size.
+pub fn of_task(task: &Task, own: &OwnModels, role: Role, last_round: bool) -> &'static str {
+    let models = task.models.unwrap_or_else(|| own.over(for_size(task.size)));
+    match models.of(role, last_round) {
         Some(model) => model.name(),
         None => role.model(task.size, last_round),
     }
@@ -242,5 +268,23 @@ mod tests {
         assert_eq!(effort_of_task(&task, Implementer, true), Max);
         // setup decides the size, so it can't go by it or by an earlier choice
         assert_eq!(effort_of_task(&task, Setup, false), Medium);
+    }
+
+    #[test]
+    fn a_model_you_always_use_goes_over_the_usual_one() {
+        use Role::*;
+        let own = OwnModels {
+            implementer: Some(Model::Opus),
+            ..OwnModels::default()
+        };
+        let task = Task::new(1, "p".into(), "t".into(), vec![], Size::Small);
+        assert_eq!(of_task(&task, &own, Implementer, false), "opus");
+        assert_eq!(of_task(&task, &own, Implementer, true), "opus");
+        assert_eq!(of_task(&task, &own, Planner, false), "sonnet");
+        assert_eq!(of_task(&task, &own, Setup, false), "sonnet");
+        let mut chosen = task.clone();
+        chosen.models = Some(for_size(Size::Small));
+        // what was chosen for the task itself comes first
+        assert_eq!(of_task(&chosen, &own, Implementer, false), "sonnet");
     }
 }

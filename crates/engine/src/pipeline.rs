@@ -17,7 +17,7 @@ use crate::format;
 use crate::git::{Change, Repo};
 use crate::github::{BranchUpdate, Forge, plain};
 use crate::guidelines;
-use crate::models::{self, Role};
+use crate::models::{self, OwnModels, Role};
 use crate::projects;
 use crate::prompts;
 use crate::protect;
@@ -247,7 +247,7 @@ impl Engine<'_> {
         if role.looks_things_up() {
             reach.skills = skills::read(&self.repo(task), base)?;
         }
-        let model = models::of_task(task, role, last_round);
+        let model = models::of_task(task, &self.store.settings()?.models, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         let mut request = |billing| -> Result<AgentRequest> {
             let number = self.store.history(task.id)?.len();
@@ -360,7 +360,8 @@ impl Engine<'_> {
         // the folder is new: there is no conversation to go on with
         self.store.clear_session(task.id)?;
         task.base_commit = Some(self.repo(task).head()?);
-        let prompt = prompts::setup(task, project, &self.risky_areas(project)?);
+        let own = self.store.settings()?.models;
+        let prompt = prompts::setup(task, project, &self.risky_areas(project)?, &own);
         let answer = self.ask(task, Role::Setup, prompt, false);
         task.base_commit = None;
         // the folder was only there to be read
@@ -372,7 +373,7 @@ impl Engine<'_> {
         if let Err(error) = removed {
             self.note(task, &format!("could not delete its folder: {error:#}"))?;
         }
-        suggest(task, answer);
+        suggest(task, answer, &self.store.settings()?.models);
         Ok(Event::SetUpDone)
     }
 
@@ -1076,9 +1077,9 @@ fn allow_for_gate(plan: &mut Plan, project: &Project) {
 
 /// Puts a suggestion on the task, within what the rules allow. "When it's done" and the number
 /// of rounds stay the person's: a task's text may be anyone's.
-fn suggest(task: &mut Task, answer: SetupAnswer) {
+fn suggest(task: &mut Task, answer: SetupAnswer, own: &OwnModels) {
     task.size = answer.size;
-    task.models = Some(answer.models);
+    task.models = Some(own.over(answer.models));
     // a new suggestion starts again from what is usual for its size
     task.efforts = None;
     task.tests_first = answer.tests_first;

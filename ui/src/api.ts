@@ -510,6 +510,8 @@ export interface Settings {
   mcp_servers: McpServer[];
   /** What you wrote for the agents of every project. */
   instructions: string;
+  /** The model always used for a step; null goes by the size of the task. */
+  models: OwnModels;
   credits_off: boolean;
   billing: Billing;
   /** While the plan is at its limit, go on with API credits instead of waiting. */
@@ -547,6 +549,13 @@ export interface NoteSettings {
 export interface ModelChoice {
   model: Model;
   effort: Effort;
+}
+
+export interface OwnModels {
+  planner: Model | null;
+  tester: Model | null;
+  implementer: Model | null;
+  reviewer: Model | null;
 }
 
 export interface ModelRow {

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands;
 use crate::inbox;
-use crate::models;
+use crate::models::{self, OwnModels};
 use crate::projects;
 use crate::queue::{self, Advance, LONGEST_NAME, Queue};
 use crate::settings::{self, MOST_ROUNDS};
@@ -379,9 +379,9 @@ pub struct Choices {
     pub efforts: Efforts,
 }
 
-fn usual(size: Size) -> Choices {
+fn usual(size: Size, own: &OwnModels) -> Choices {
     Choices {
-        models: models::for_size(size),
+        models: own.over(models::for_size(size)),
         efforts: models::efforts_for(size),
     }
 }
@@ -435,7 +435,9 @@ pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
         plan: task.plan_step,
         approve_plan: task.plan_first,
         tests_first: task.tests_first,
-        models: task.models.unwrap_or_else(|| models::for_size(task.size)),
+        models: task
+            .models
+            .unwrap_or_else(|| settings.models.over(models::for_size(task.size))),
         efforts: task
             .efforts
             .unwrap_or_else(|| models::efforts_for(task.size)),
@@ -443,9 +445,9 @@ pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
         finish: task.finish,
         has_tests: project.gate == Gate::Tests,
         usual: Usual {
-            small: usual(Size::Small),
-            normal: usual(Size::Normal),
-            critical: usual(Size::Critical),
+            small: usual(Size::Small, &settings.models),
+            normal: usual(Size::Normal, &settings.models),
+            critical: usual(Size::Critical, &settings.models),
         },
         finishes: choices(&project),
         queues,

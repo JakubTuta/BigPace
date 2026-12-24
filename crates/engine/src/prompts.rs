@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::agent::Reach;
-use crate::models::{self, Role};
+use crate::models::{self, OwnModels, Role};
 use crate::pipeline::Expected;
 use crate::state::State;
 use crate::task::{Plan, Project, Size, Task};
@@ -314,11 +314,11 @@ fn areas_text(risky_areas: &[String]) -> String {
     }
 }
 
-pub fn setup(task: &Task, project: &Project, risky_areas: &[String]) -> String {
+pub fn setup(task: &Task, project: &Project, risky_areas: &[String], own: &OwnModels) -> String {
     let usual: String = [Size::Small, Size::Normal, Size::Critical]
         .into_iter()
         .map(|size| {
-            let models = models::for_size(size);
+            let models = own.over(models::for_size(size));
             format!(
                 "- {size:?}: planner {}, tester {}, implementer {}, last round {}, reviewer {}\n",
                 models.planner.name(),

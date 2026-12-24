@@ -165,7 +165,7 @@ Today lists open pull requests in your projects that ask for your review, direct
 | Billing | claude.ai plan or API credits, see below |
 | Task defaults | Plan approval, fix rounds, when it's done, tasks at once |
 | Your instructions | What you want of the agents of every project |
-| Models | Shows what setup suggests for each role, by task size. You change it on a task |
+| Models | Which model each role gets, by task size. Choose one to always use it for a step; you can still change it on a task |
 | Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
 | Documentation | The sites whose pages agents can read, where a project lets them look things up |
 | Connected tools | Remote MCP servers, and the tools of each that agents may use |

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::billing::Billing;
 use crate::lookup;
+use crate::models::OwnModels;
 use crate::newtask;
 use crate::notes::Kind;
 use crate::skills;
@@ -41,6 +42,8 @@ pub struct Settings {
     pub mcp_servers: Vec<McpServer>,
     /// What the person wrote for the agents of every project.
     pub instructions: String,
+    /// The models the person always uses, where they don't want the usual one.
+    pub models: OwnModels,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
     pub credits_off: bool,
     /// What agents are paid with.
@@ -238,6 +241,7 @@ impl Default for Settings {
                 .collect(),
             mcp_servers: Vec::new(),
             instructions: String::new(),
+            models: OwnModels::default(),
             credits_off: false,
             billing: Billing::Plan,
             switch_at_limit: false,

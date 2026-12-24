@@ -42,7 +42,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 
 ### Models and effort by task size
 
-The usual choice. Setup suggests a model for each phase, going by this, and I can change them per task. Setup itself runs on Sonnet.
+The usual choice. Setup suggests a model for each phase, going by this, and I can change them per task. Setup itself runs on Sonnet. A model I set for a step in Settings replaces the usual one and the suggestion ([0053](decisions/0053-models-you-always-use.md)).
 
 | Role | Small | Normal | Critical |
 |---|---|---|---|
