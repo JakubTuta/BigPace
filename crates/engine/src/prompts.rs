@@ -87,8 +87,8 @@ pub fn instructions(
              search for one the project already has and use it. Don't add a dependency for what \
              the project or its libraries already do. Run the tests and checks yourself until they \
              pass. Don't edit test files or check configuration: such changes are undone. Don't \
-             commit. Your commands have no network: to add a dependency, edit the manifest and \
-             say so. Where your change shows on a screen, look at it before you call it done: \
+             commit. Your commands have no network: to add a dependency, edit the manifest, \
+             install it with the install tool if you have one, and say so. Where your change shows on a screen, look at it before you call it done: \
              `screenshot <address or html file> <name> --serve '<command that starts the app>'` \
              saves a picture that you open with Read. If \
              a test is wrong, don't work around it: report it in disputed_test."

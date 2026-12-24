@@ -29,6 +29,21 @@ pub trait Tools {
     fn answer(&self, message: &Value) -> Reply;
 }
 
+/// So that tools made elsewhere can be served beside the ones made for a run.
+impl<T: Tools + ?Sized> Tools for &T {
+    fn server(&self) -> &str {
+        (**self).server()
+    }
+
+    fn names(&self) -> Vec<String> {
+        (**self).names()
+    }
+
+    fn answer(&self, message: &Value) -> Reply {
+        (**self).answer(message)
+    }
+}
+
 /// The protocol's side of serving tools: `list` describes them, `call` runs one and gives the
 /// result and what to note.
 pub fn serve(

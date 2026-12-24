@@ -108,6 +108,7 @@ fn ask<T: DeserializeOwned>(
             log: errand.log.clone(),
             resume: None,
             billing,
+            install: None,
         })
     };
     let report = match billing::run(store, agent, 0, now, &mut request, &mut |_| Ok(()))? {

@@ -54,12 +54,12 @@ pub enum Ran {
 ///
 /// `request` is asked for each attempt, so that the second can continue the first one's
 /// conversation. `started` gets each session's id.
-pub fn run(
+pub fn run<'a>(
     store: &Store,
     agent: &dyn AgentRunner,
     task: u64,
     now: u64,
-    request: &mut dyn FnMut(Billing) -> Result<AgentRequest>,
+    request: &mut dyn FnMut(Billing) -> Result<AgentRequest<'a>>,
     started: &mut dyn FnMut(&str) -> Result<()>,
 ) -> Result<Ran> {
     loop {
@@ -189,6 +189,7 @@ mod tests {
                 resume: None,
                 billing,
                 reach: Default::default(),
+                install: None,
             })
         };
         run(&store, &Limited, 1, started, &mut request, &mut |_| Ok(())).unwrap();

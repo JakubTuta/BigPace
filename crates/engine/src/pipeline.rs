@@ -17,6 +17,8 @@ use crate::format;
 use crate::git::{Change, Repo};
 use crate::github::{BranchUpdate, Forge, plain};
 use crate::guidelines;
+use crate::install::Install;
+use crate::mcp::Tools;
 use crate::models::{self, OwnModels, Role};
 use crate::projects;
 use crate::prompts;
@@ -269,8 +271,18 @@ impl Engine<'_> {
         }
         let model = models::of_task(task, &self.store.settings()?.models, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
+        // for the one role that adds dependencies, where the project has a way to install them
+        let install = match effective(&project, task).checks.setup {
+            Some(setup) if role == Role::Implementer => {
+                let repo = self.repo(task);
+                let scripts_at = scripts_compared_with(task, &repo.head()?);
+                Some(Install::new(repo, unlocked(&setup), scripts_at))
+            }
+            _ => None,
+        };
+        let tool = install.as_ref().map(|install| install as &dyn Tools);
         let mut continued = false;
-        let mut request = |billing| -> Result<AgentRequest> {
+        let mut request = |billing| {
             let number = self.store.history(task.id)?.len();
             // a run that was cut off comes before an earlier round's
             let (resume, prompt) = match (self.store.session(task.id, &step)?, &again) {
@@ -313,6 +325,7 @@ impl Engine<'_> {
                     .join(format!("{number:03}-{}.jsonl", role.name())),
                 resume,
                 billing,
+                install: tool,
             })
         };
         let mut session = None;
@@ -327,6 +340,9 @@ impl Engine<'_> {
                 self.store.set_session(task.id, &step, id)
             },
         )?;
+        for line in install.iter().flat_map(|install| install.done.take()) {
+            self.note(task, &format!("{}: {line}", role.name()))?;
+        }
         let (billing, report) = match ran {
             // the limit is the account's: one task hitting it holds back the others
             Ran::Wait { until, why } => {
@@ -945,15 +961,7 @@ impl Engine<'_> {
             self.note(task, &format!("undid changes to test files: {list}"))?;
             problems.push_str(&format!("Your changes to test files were undone: {list}\n"));
         }
-        // a package.json with a conflict in it has no scripts to compare with
-        let unreadable = merging
-            .as_ref()
-            .is_some_and(|merge| merge.conflicts.iter().any(|path| path == "package.json"));
-        let scripts_at = match &task.base_commit {
-            Some(base) if unreadable => base,
-            _ => &gate,
-        };
-        if scripts_changed(&repo, scripts_at) {
+        if scripts_changed(&repo, &scripts_compared_with(task, &head)) {
             task.feedback = Some(
                 "You changed a script in package.json that was there already, or added one npm \
                  runs by itself. Put \"scripts\" back as it was. A new script of another name is \
@@ -1271,9 +1279,22 @@ const INSTALL_SCRIPTS: &[&str] = &[
     "dependencies",
 ];
 
+/// The commit or tree whose package.json scripts the implementer's are compared with. In a
+/// merge, what git made of it, unless a conflict left no scripts there to compare with.
+fn scripts_compared_with(task: &Task, head: &str) -> String {
+    let Some(merge) = &task.merging else {
+        return head.into();
+    };
+    let unreadable = merge.conflicts.iter().any(|path| path == "package.json");
+    match &task.base_commit {
+        Some(base) if unreadable => base.clone(),
+        _ => merge.tree.clone(),
+    }
+}
+
 /// The check commands run package.json scripts, so the implementer can't change those, or add
 /// one that runs without being asked for. Other new scripts are part of the work.
-fn scripts_changed(repo: &Repo, commit: &str) -> bool {
+pub(crate) fn scripts_changed(repo: &Repo, commit: &str) -> bool {
     let scripts = |text: Option<String>| {
         let package: Value = serde_json::from_str(&text?).ok()?;
         Some(package["scripts"].as_object().cloned().unwrap_or_default())

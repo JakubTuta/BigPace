@@ -523,6 +523,9 @@ impl AgentRunner for ClaudeCli {
         if !request.reach.skills.is_empty() {
             served.push(Box::new(skills::Server(&request.reach.skills)));
         }
+        if let Some(install) = request.install {
+            served.push(Box::new(install));
+        }
         let mut unreached = Vec::new();
         let mut room = MOST_TOOLS;
         for server in &request.reach.servers {
@@ -637,7 +640,7 @@ mod tests {
         arguments(request, &Expected::default())
     }
 
-    fn request(role: Role) -> AgentRequest {
+    fn request(role: Role) -> AgentRequest<'static> {
         AgentRequest {
             task: "t-1".into(),
             role,
@@ -650,6 +653,7 @@ mod tests {
             resume: None,
             billing: Billing::Plan,
             reach: Reach::default(),
+            install: None,
         }
     }
 

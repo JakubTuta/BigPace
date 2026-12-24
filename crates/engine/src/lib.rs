@@ -17,6 +17,7 @@ pub mod git;
 pub mod github;
 pub mod guidelines;
 pub mod inbox;
+pub mod install;
 pub mod lookup;
 pub mod marks;
 pub mod mcp;

@@ -7,13 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::billing::Billing;
+use crate::mcp::Tools;
 use crate::models::Role;
 use crate::settings::McpServer;
 use crate::skills::Skill;
 use crate::store::Store;
 use crate::task::{Effort, Project};
 
-pub struct AgentRequest {
+pub struct AgentRequest<'a> {
     pub task: String,
     pub role: Role,
     pub model: &'static str,
@@ -30,6 +31,8 @@ pub struct AgentRequest {
     pub resume: Option<String>,
     pub billing: Billing,
     pub reach: Reach,
+    /// The tool that installs dependencies, for a run that may add some.
+    pub install: Option<&'a dyn Tools>,
 }
 
 /// What a run may reach outside the sandbox. The app serves all of it.

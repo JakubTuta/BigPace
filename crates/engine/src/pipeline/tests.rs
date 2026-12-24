@@ -396,6 +396,8 @@ struct FakeAgent {
     paid: RefCell<Vec<Billing>>,
     /// The sites each run was allowed to read, where it could look things up.
     lookups: RefCell<Vec<Option<Vec<String>>>>,
+    /// Whether each run was given the tool that installs dependencies.
+    installs: RefCell<Vec<bool>>,
     /// A request a person makes while the next run is going.
     interrupt: RefCell<Option<(PathBuf, Request)>>,
 }
@@ -416,6 +418,7 @@ impl AgentRunner for FakeAgent {
         self.resumed.borrow_mut().push(request.resume.clone());
         self.paid.borrow_mut().push(request.billing);
         self.lookups.borrow_mut().push(request.reach.lookup.clone());
+        self.installs.borrow_mut().push(request.install.is_some());
         let looked_up = match request.reach.lookup {
             Some(_) => vec!["page https://docs.rs/ureq".to_string()],
             None => Vec::new(),
@@ -550,6 +553,7 @@ impl Fixture {
             resumed: RefCell::default(),
             paid: RefCell::default(),
             lookups: RefCell::default(),
+            installs: RefCell::default(),
             interrupt: RefCell::default(),
         };
         Self {
@@ -1244,6 +1248,21 @@ fn what_a_planner_or_a_reviewer_leaves_in_the_folder_is_gone() {
     assert!(!folder.join("tried.txt").exists() && !folder.join("probe.sh").exists());
     let kept = fixture.project(&["ls-tree", "--name-only", &task.branch]);
     assert!(!kept.contains("tried.txt"), "{kept}");
+}
+
+#[test]
+fn only_the_implementer_of_a_project_with_setup_can_install() {
+    let turns = || vec![plan("docs"), good_implementer(), reviewer(true)];
+    let without = Fixture::new(false, turns());
+    assert_eq!(without.run().state, State::Done);
+    assert_eq!(*without.agent.installs.borrow(), [false; 3]);
+
+    let with = Fixture::new(false, turns());
+    let mut project = with.store.project("demo").unwrap();
+    project.checks.setup = Some("setup".into());
+    with.store.save_project(&project).unwrap();
+    assert_eq!(with.run().state, State::Done);
+    assert_eq!(*with.agent.installs.borrow(), [false, true, false]);
 }
 
 #[test]
