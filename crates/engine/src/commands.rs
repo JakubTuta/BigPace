@@ -335,7 +335,7 @@ pub fn takes_comments(task: &Task) -> bool {
                 task.state,
                 State::NeedsYou {
                     need: Need::CiFailing
-                        | Need::ReviewOpen
+                        | Need::ReviewOpen { .. }
                         | Need::TestsFailing
                         | Need::OnlyTests { .. },
                     ..

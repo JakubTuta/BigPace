@@ -331,7 +331,7 @@ fn opens_on(state: &State) -> TabId {
     match state {
         State::SettingUp | State::SetupReady | State::Ready => TabId::Setup,
         State::New | State::Preparing | State::Planning => TabId::Task,
-        State::PlanReady | State::WritingTests => TabId::Plan,
+        State::PlanReady | State::WritingTests { .. } => TabId::Plan,
         State::Updating | State::Checking { .. } | State::PrOpen | State::Merged => {
             TabId::PullRequest
         }
@@ -484,7 +484,7 @@ fn card(task: &Task, project: &Project) -> Vec<Card> {
             Need::BaselineFailing { .. } => links(see_output("See the check output", task)),
             Need::NewTestsFail => links(see_output("See what the tests printed", task)),
             Need::NewTestsPass => links(see_output("See the new tests", task)),
-            Need::ReviewOpen => {
+            Need::ReviewOpen { .. } => {
                 let open = format!("{} open", tabs::still_open(task).len());
                 links([link(
                     "See what's still open",
@@ -760,7 +760,7 @@ fn actions(task: &Task) -> Vec<Action> {
                 )
             };
             match need {
-                Need::TestsFailing | Need::ReviewOpen | Need::CiFailing => {
+                Need::TestsFailing | Need::ReviewOpen { .. } | Need::CiFailing => {
                     let confirm = format!("Start {} new rounds", task.max_rounds);
                     list.push(with_note("What should it try differently?", &confirm));
                     list.extend(open_pr());
@@ -836,7 +836,7 @@ fn actions(task: &Task) -> Vec<Action> {
         State::SettingUp
         | State::Preparing
         | State::Planning
-        | State::WritingTests
+        | State::WritingTests { .. }
         | State::Implementing { .. }
         | State::Reviewing { .. }
         | State::Finishing { .. }
@@ -854,7 +854,7 @@ fn step_of(state: &State) -> Option<usize> {
         State::New | State::Ready | State::Done | State::Merged => None,
         State::SettingUp | State::SetupReady => Some(0),
         State::Preparing | State::Planning | State::PlanReady => Some(1),
-        State::WritingTests => Some(2),
+        State::WritingTests { .. } => Some(2),
         State::Implementing { .. } | State::Updating => Some(3),
         State::Reviewing { .. } => Some(4),
         State::Finishing { .. } | State::Checking { .. } | State::PrOpen => Some(5),
@@ -899,7 +899,7 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         State::SettingUp
         | State::Preparing
         | State::Planning
-        | State::WritingTests
+        | State::WritingTests { .. }
         | State::Implementing { .. }
         | State::Reviewing { .. }
         | State::Finishing { .. }
@@ -961,7 +961,7 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
                     "All {rounds} rounds are used. A note from you starts a new set."
                 ));
             }
-            Need::ReviewOpen => {
+            Need::ReviewOpen { .. } => {
                 return Ok(format!(
                     "All {rounds} rounds are used and the review still has open comments."
                 ));
@@ -1058,7 +1058,7 @@ fn role_of(state: &State) -> Option<&'static str> {
     match state {
         State::SettingUp => Some("setup"),
         State::Planning => Some("planner"),
-        State::WritingTests => Some("tester"),
+        State::WritingTests { .. } => Some("tester"),
         State::Implementing { .. } => Some("implementer"),
         State::Reviewing { .. } => Some("reviewer"),
         _ => None,
@@ -1212,7 +1212,7 @@ mod tests {
                 reason: "why".into(),
                 expected,
             };
-            offered(stuck(need, State::WritingTests))
+            offered(stuck(need, State::WritingTests { round: 1 }))
         };
         use Kind::{Retry, SkipTests, Stop, TakeOver};
         assert_eq!(none(true), [SkipTests, Retry, TakeOver, Stop]);

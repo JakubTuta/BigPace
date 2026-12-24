@@ -277,7 +277,7 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         State::SetupReady => (Needs, Icon::Needs, "Setup ready".into()),
         State::Preparing => running("Preparing"),
         State::Planning => running("Planning"),
-        State::WritingTests => running("Writing tests"),
+        State::WritingTests { .. } => running("Writing tests"),
         State::Implementing { round } => running(&format!("Round {round} of {}", task.max_rounds)),
         State::Reviewing { .. } => running("In review"),
         State::Finishing { .. } => running("Finishing"),

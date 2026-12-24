@@ -615,6 +615,16 @@ pub struct Finding {
     #[serde(default)]
     pub file: String,
     pub description: String,
+    /// About a test that is missing or wrong, which only the tester may write.
+    #[serde(default)]
+    pub tests: bool,
+}
+
+impl Finding {
+    /// The file alone: a reviewer may add the line.
+    pub fn path(&self) -> &str {
+        self.file.split(':').next().unwrap_or_default().trim()
+    }
 }
 
 impl Review {
@@ -656,6 +666,7 @@ mod tests {
             blocking: true,
             file: String::new(),
             description: "bug".into(),
+            tests: false,
         });
         assert!(!review.passes(1));
     }

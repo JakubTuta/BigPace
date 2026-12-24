@@ -18,7 +18,11 @@ pub enum State {
     Preparing,
     Planning,
     PlanReady,
-    WritingTests,
+    WritingTests {
+        /// Past the first where a review asked for tests: rounds are shared and stay counted.
+        #[serde(default = "first_round")]
+        round: u32,
+    },
     Implementing {
         round: u32,
     },
@@ -98,7 +102,11 @@ pub enum Need {
         reason: String,
     },
     TestsFailing,
-    ReviewOpen,
+    ReviewOpen {
+        /// What is open includes tests, which the tester writes.
+        #[serde(default)]
+        tests: bool,
+    },
     Question {
         text: String,
     },
@@ -155,7 +163,10 @@ pub enum Event {
     ChecksPassed,
     ChecksFailed,
     ReviewPassed,
-    ReviewFailed,
+    ReviewFailed {
+        /// A test is missing or wrong, so the tester goes first.
+        tests: bool,
+    },
     Exported,
     /// The person asked for the pull request to be brought up to date.
     Update,
@@ -212,7 +223,7 @@ impl State {
         matches!(
             self.stopped_at(),
             Some(
-                State::WritingTests
+                State::WritingTests { .. }
                     | State::Implementing { .. }
                     | State::Reviewing { .. }
                     | State::Finishing { .. }
@@ -250,7 +261,7 @@ impl State {
             State::Preparing => "Preparing".into(),
             State::Planning => "Planning".into(),
             State::PlanReady => "Plan ready for you".into(),
-            State::WritingTests => "Writing tests".into(),
+            State::WritingTests { .. } => "Writing tests".into(),
             State::Implementing { round } => {
                 format!("Implementing, round {round} of {max_rounds}")
             }
@@ -288,7 +299,7 @@ impl Need {
             Need::NewTestsFail => "New tests fail although nothing should change".into(),
             Need::TestDisputed { .. } => "Implementer says a test is wrong".into(),
             Need::TestsFailing => format!("Tests still fail after {max_rounds} rounds"),
-            Need::ReviewOpen => "Review changes open, no rounds left".into(),
+            Need::ReviewOpen { .. } => "Review changes open, no rounds left".into(),
             Need::Question { .. } => "Agent has a question".into(),
             Need::ResumeFailed => "Didn't resume after the limit".into(),
             Need::Blocked { .. } => "Blocked".into(),
@@ -325,7 +336,7 @@ impl Need {
             Need::NewTestsFail => "New tests fail",
             Need::TestDisputed { .. } => "Test disputed",
             Need::TestsFailing => "Tests still fail",
-            Need::ReviewOpen => "Review still open",
+            Need::ReviewOpen { .. } => "Review still open",
             Need::Question { .. } => "Has a question",
             Need::ResumeFailed => "Didn't resume",
             Need::Blocked { .. } => "Blocked",
@@ -360,11 +371,13 @@ fn retried(need: &Need, resume: &State) -> State {
     match need {
         Need::SetupFailed { .. } | Need::BaselineFailing { .. } => State::Preparing,
         // a new set of rounds
-        Need::TestsFailing | Need::ReviewOpen | Need::CiFailing | Need::OnlyTests { .. } => {
+        Need::ReviewOpen { tests: true } | Need::TestDisputed { .. } => {
+            State::WritingTests { round: 1 }
+        }
+        Need::TestsFailing | Need::ReviewOpen { .. } | Need::CiFailing | Need::OnlyTests { .. } => {
             State::Implementing { round: 1 }
         }
         Need::PrClosed => State::Finishing { round: 1 },
-        Need::TestDisputed { .. } => State::WritingTests,
         _ => resume.clone(),
     }
 }
@@ -385,7 +398,7 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
     };
     let after_plan = |write_tests: bool| {
         if write_tests {
-            WritingTests
+            WritingTests { round: 1 }
         } else {
             Implementing { round: 1 }
         }
@@ -409,11 +422,18 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (Planning, Event::Planned { write_tests, .. }) => after_plan(write_tests),
         (PlanReady, Event::Approved { write_tests }) => after_plan(write_tests),
         (PlanReady, Event::ChangesRequested { .. }) => Planning,
-        (WritingTests, Event::TestsWritten | Event::TestsSkipped) => Implementing { round: 1 },
+        (WritingTests { round }, Event::TestsWritten | Event::TestsSkipped) => {
+            Implementing { round: *round }
+        }
         (Implementing { round }, Event::ChecksPassed) => Reviewing { round: *round },
         (Implementing { round }, Event::ChecksFailed) => next_round(*round, Need::TestsFailing),
         (Reviewing { round }, Event::ReviewPassed) => Finishing { round: *round },
-        (Reviewing { round }, Event::ReviewFailed) => next_round(*round, Need::ReviewOpen),
+        (Reviewing { round }, Event::ReviewFailed { tests }) => {
+            match next_round(*round, Need::ReviewOpen { tests }) {
+                Implementing { round } if tests => WritingTests { round },
+                next => next,
+            }
+        }
         (Finishing { .. }, Event::Exported) => Done,
         (Finishing { round }, Event::Published) => Checking { round: *round },
         (Checking { .. }, Event::CiPassed) => PrOpen,
@@ -443,7 +463,10 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
             | PrOpen
             | NeedsYou {
                 need:
-                    Need::CiFailing | Need::ReviewOpen | Need::TestsFailing | Need::OnlyTests { .. },
+                    Need::CiFailing
+                    | Need::ReviewOpen { .. }
+                    | Need::TestsFailing
+                    | Need::OnlyTests { .. },
                 ..
             },
             Event::ChangesRequested { tests },
@@ -518,7 +541,7 @@ mod tests {
     #[test]
     fn tests_are_written_first_unless_the_task_type_skips_them() {
         for (write_tests, next) in [
-            (true, State::WritingTests),
+            (true, State::WritingTests { round: 1 }),
             (false, State::Implementing { round: 1 }),
         ] {
             let planned = Event::Planned {
@@ -560,7 +583,8 @@ mod tests {
     fn check_failures_and_review_failures_share_the_rounds() {
         let second = step(State::Implementing { round: 1 }, Event::ChecksFailed);
         assert_eq!(second, State::Implementing { round: 2 });
-        let third = step(State::Reviewing { round: 2 }, Event::ReviewFailed);
+        let failed = Event::ReviewFailed { tests: false };
+        let third = step(State::Reviewing { round: 2 }, failed.clone());
         assert_eq!(third, State::Implementing { round: 3 });
         assert_eq!(
             step(third.clone(), Event::ChecksFailed),
@@ -568,9 +592,26 @@ mod tests {
         );
         let reviewing = State::Reviewing { round: 3 };
         assert_eq!(
-            step(reviewing.clone(), Event::ReviewFailed),
-            stuck(Need::ReviewOpen, reviewing)
+            step(reviewing.clone(), failed),
+            stuck(Need::ReviewOpen { tests: false }, reviewing)
         );
+    }
+
+    #[test]
+    fn a_review_that_asks_for_tests_goes_to_the_tester_and_keeps_the_rounds() {
+        let failed = Event::ReviewFailed { tests: true };
+        let writing = step(State::Reviewing { round: 1 }, failed.clone());
+        assert_eq!(writing, State::WritingTests { round: 2 });
+        let implementing = step(writing, Event::TestsWritten);
+        assert_eq!(implementing, State::Implementing { round: 2 });
+        // out of rounds, a new set starts with the tests
+        let reviewing = State::Reviewing { round: 3 };
+        let out = step(reviewing.clone(), failed);
+        assert_eq!(out, stuck(Need::ReviewOpen { tests: true }, reviewing));
+        assert_eq!(step(out, Event::Retried), State::WritingTests { round: 1 });
+        // a task saved before rounds were kept there
+        let old: State = serde_json::from_str(r#"{"name":"writing_tests"}"#).unwrap();
+        assert_eq!(old, State::WritingTests { round: 1 });
     }
 
     #[test]
@@ -603,7 +644,10 @@ mod tests {
             },
             State::Implementing { round: 1 },
         );
-        assert_eq!(step(disputed, Event::Retried), State::WritingTests);
+        assert_eq!(
+            step(disputed, Event::Retried),
+            State::WritingTests { round: 1 }
+        );
     }
 
     #[test]
@@ -661,7 +705,10 @@ mod tests {
             step(open.clone(), asked(false)),
             State::Implementing { round: 1 }
         );
-        assert_eq!(step(open.clone(), asked(true)), State::WritingTests);
+        assert_eq!(
+            step(open.clone(), asked(true)),
+            State::WritingTests { round: 1 }
+        );
         let stopped = step(open.clone(), Event::Stop);
         assert_eq!(step(stopped, Event::Retried), open);
         assert!(transition(&State::Merged, Event::Stop, 3).is_err());
@@ -699,7 +746,7 @@ mod tests {
     #[test]
     fn a_task_without_a_plan_step_goes_straight_on() {
         for (write_tests, next) in [
-            (true, State::WritingTests),
+            (true, State::WritingTests { round: 1 }),
             (false, State::Implementing { round: 1 }),
         ] {
             let event = Event::PreparedUnplanned { write_tests };

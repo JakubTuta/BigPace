@@ -121,7 +121,7 @@ fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result
         Kind::Approve => {
             let task = commands::approve(store, id)?;
             match task.state {
-                State::WritingTests => "Plan approved. Tests are being written.",
+                State::WritingTests { .. } => "Plan approved. Tests are being written.",
                 State::Finishing { .. } => "Pushing the change.",
                 _ => "Plan approved. The change is being written.",
             }
@@ -151,7 +151,7 @@ fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result
                     ..
                 } => "Resumed.".into(),
                 State::NeedsYou {
-                    need: Need::TestsFailing | Need::ReviewOpen | Need::CiFailing,
+                    need: Need::TestsFailing | Need::ReviewOpen { .. } | Need::CiFailing,
                     ..
                 } => format!("{} new rounds started.", task.max_rounds),
                 _ => "Trying again.".into(),

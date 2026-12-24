@@ -184,7 +184,7 @@ impl Engine<'_> {
             State::SettingUp => self.set_up(task, project),
             State::Preparing => self.prepare(task, project),
             State::Planning => self.plan(task, project),
-            State::WritingTests => self.write_tests(task, project),
+            State::WritingTests { .. } => self.write_tests(task, project),
             State::Implementing { round } => self.implement(task, project, round),
             State::Reviewing { .. } => self.review(task, project),
             State::Finishing { .. } => self.finish(task, project),
@@ -618,10 +618,10 @@ impl Engine<'_> {
     }
 
     fn write_tests(&self, task: &mut Task, project: &Project) -> Result<Event> {
-        // What is asked of an open pull request may be a change, or only more coverage. For the
-        // rest: new behaviour is tested by tests that fail until it exists, and where behaviour
+        // What is asked of an open pull request may be a change, or only more coverage, and so
+        // may what a review asks of code that is already committed. For the rest: new behaviour is tested by tests that fail until it exists, and where behaviour
         // isn't meant to change, tests that fail now would be asking for a change.
-        let expected = if task.pr.is_some() {
+        let expected = if task.pr.is_some() || task.check_report.is_some() {
             Expected::Either
         } else if task
             .plan
@@ -999,11 +999,11 @@ impl Engine<'_> {
         }
     }
 
-    fn review(&self, task: &mut Task, _project: &Project) -> Result<Event> {
+    fn review(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let from = self.reviewed_from(task)?;
         let diff = self.repo(task).diff(&from)?;
         let prompt = prompts::reviewer(task, &from, &diff, &self.files_for(task, For::Reviewer));
-        let review: Review = match self.ask(task, Role::Reviewer, prompt, false)? {
+        let mut review: Review = match self.ask(task, Role::Reviewer, prompt, false)? {
             Answer::Got(review) => review,
             Answer::Stop(event) => return Ok(event),
         };
@@ -1012,6 +1012,12 @@ impl Engine<'_> {
             task.answered = None;
             bail!("the reviewer didn't judge every \"Done when\" item");
         }
+        for finding in &mut review.findings {
+            finding.tests |= protect::is_test_file(finding.path());
+        }
+        // where there are no tests of the project's to protect, the implementer writes them
+        let gated = project.gate != Gate::Open;
+        let tests = gated && review.findings.iter().any(|f| f.blocking && f.tests);
         let passes = review.passes(task.done_when.len());
         if !passes {
             let mut feedback = String::from("The review found:\n");
@@ -1021,7 +1027,14 @@ impl Engine<'_> {
                 }
             }
             for finding in review.findings.iter().filter(|f| f.blocking) {
-                feedback.push_str(&format!("- {} {}\n", finding.file, finding.description));
+                let whose = match gated && finding.tests {
+                    true => " (a test: the tester's to fix)",
+                    false => "",
+                };
+                feedback.push_str(&format!(
+                    "- {} {}{whose}\n",
+                    finding.file, finding.description
+                ));
             }
             task.feedback = Some(feedback);
         }
@@ -1039,7 +1052,7 @@ impl Engine<'_> {
         Ok(if passes {
             Event::ReviewPassed
         } else {
-            Event::ReviewFailed
+            Event::ReviewFailed { tests }
         })
     }
 }

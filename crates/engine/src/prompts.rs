@@ -130,7 +130,8 @@ pub fn instructions(
              problem, a weakened test or check, or a change the task didn't ask for that could \
              cause harm. Blocking too: breaking a rule that the instructions below state, and \
              writing again what the project already has. Look for that. Your own style \
-             preferences are not blocking."
+             preferences are not blocking. Set tests true on a finding that a test is \
+             missing, wrong or weakened: a tester writes those, not the implementer."
         }
     };
     let mut text = format!("{role_text}{ask}");
@@ -364,6 +365,12 @@ pub fn worker(task: &Task, project: &Project, files: &str) -> String {
     )
 }
 
+/// Whether the last review left tests to write.
+fn review_asks_for_tests(task: &Task) -> bool {
+    let findings = task.review.iter().flat_map(|review| &review.findings);
+    findings.into_iter().any(|f| f.blocking && f.tests)
+}
+
 pub fn tester(
     task: &Task,
     project: &Project,
@@ -376,6 +383,10 @@ pub fn tester(
         Expected::Pass => {
             "This change must not alter behaviour: your tests describe what the code does now \
              and must pass."
+        }
+        Expected::Either if review_asks_for_tests(task) => {
+            "The change is implemented, and the review found tests missing or wrong. Add or fix \
+             those tests: the other findings are the implementer's."
         }
         Expected::Either => {
             "The change has an open pull request, and the code as it stands does most of the \
@@ -525,7 +536,8 @@ pub fn schema(role: Role) -> Value {
                     json!(["met", "evidence"]),
                 )},
                 "findings": {"type": "array", "items": object(
-                    json!({"blocking": {"type": "boolean"}, "file": text, "description": text}),
+                    json!({"blocking": {"type": "boolean"}, "file": text, "description": text,
+                        "tests": {"type": "boolean"}}),
                     json!(["blocking", "description"]),
                 )},
             }),

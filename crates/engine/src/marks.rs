@@ -110,7 +110,10 @@ pub fn verdicts_hold(task: &Task) -> bool {
             | State::Done
             | State::Merged
             | State::NeedsYou {
-                need: Need::ReviewOpen | Need::CiFailing | Need::CiFiles { .. } | Need::PrClosed,
+                need: Need::ReviewOpen { .. }
+                    | Need::CiFailing
+                    | Need::CiFiles { .. }
+                    | Need::PrClosed,
                 ..
             }
     )

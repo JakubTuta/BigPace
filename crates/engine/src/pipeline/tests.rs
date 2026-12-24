@@ -1093,6 +1093,47 @@ fn reset_passes(fixture: &Fixture) -> Task {
     fixture.advance()
 }
 
+/// A review that passes every item and still asks for something.
+fn finding(file: &str, blocking: bool) -> Turn {
+    let finding = json!({"blocking": blocking, "file": file, "description": "look here"});
+    ending(
+        Role::Reviewer,
+        AgentEnd::Ok(json!({
+            "summary": "s",
+            "done_when": [{"met": true, "evidence": "e"}],
+            "findings": [finding],
+        })),
+    )
+}
+
+#[test]
+fn a_finding_about_a_test_goes_to_the_tester_and_keeps_the_round() {
+    let turns = vec![
+        plan("feature"),
+        tester(),
+        good_implementer(),
+        finding("tests/expected.txt:1", true),
+    ];
+    let fixture = Fixture::new(false, turns);
+    fixture.more(vec![tester(), good_implementer(), reviewer(true)]);
+    assert_eq!(fixture.run().state, State::Done);
+
+    let prompts = fixture.agent.prompts.borrow();
+    // the tester is told the code is there, so tests that pass at once are fine
+    assert!(
+        prompts[4].contains("The change is implemented"),
+        "{}",
+        prompts[4]
+    );
+    assert!(prompts[5].contains("(a test: the tester's to fix)"));
+    let history = fixture.store.history(fixture.task).unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|entry| entry.text.contains("Implementing, round 2 of")),
+    );
+}
+
 #[test]
 fn a_usage_limit_waits_and_continues_the_same_session() {
     let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
@@ -1450,7 +1491,7 @@ fn a_change_can_ask_for_tests_and_the_tester_goes_first() {
     );
     fixture.run();
     commands::request_changes(&fixture.store, fixture.task, "greet Sam", true).unwrap();
-    assert_eq!(fixture.state(), State::WritingTests);
+    assert_eq!(fixture.state(), State::WritingTests { round: 1 });
     fixture.more(vec![
         testing("tests/expected.txt", "hello Sam"),
         implementer(vec![("feature.txt", "hello Sam")]),
@@ -1500,7 +1541,7 @@ fn a_comment_can_ask_for_tests_too() {
     }];
     let chosen = ["1".to_string()];
     comments::send(&fixture.store, &fixture.forge, fixture.task, &chosen, true).unwrap();
-    assert_eq!(fixture.state(), State::WritingTests);
+    assert_eq!(fixture.state(), State::WritingTests { round: 1 });
 }
 
 #[test]
@@ -3397,7 +3438,7 @@ fn what_a_review_left_open_stays_on_a_taken_over_task() {
         turns.extend([good_implementer(), reviewer(false)]);
     }
     let fixture = Fixture::new(false, turns);
-    assert_eq!(*need(&fixture.run()), Need::ReviewOpen);
+    assert_eq!(*need(&fixture.run()), Need::ReviewOpen { tests: false });
 
     take_over(&fixture).unwrap();
     let task = fixture.store.task(fixture.task).unwrap();

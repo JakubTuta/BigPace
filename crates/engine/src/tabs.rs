@@ -413,7 +413,14 @@ fn results(task: &Task, working: bool) -> Option<Part> {
     let output = output(task);
     let needs =
         |wanted: &Need| matches!(&task.state, State::NeedsYou { need, .. } if need == wanted);
-    let open = match needs(&Need::ReviewOpen) || marks::left_by_a_review(task) {
+    let out_of_rounds = matches!(
+        &task.state,
+        State::NeedsYou {
+            need: Need::ReviewOpen { .. },
+            ..
+        }
+    );
+    let open = match out_of_rounds || marks::left_by_a_review(task) {
         true => still_open(task),
         false => Vec::new(),
     };
