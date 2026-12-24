@@ -741,8 +741,9 @@ impl Engine<'_> {
 
     fn write_tests(&self, task: &mut Task, project: &Project) -> Result<Event> {
         // What is asked of an open pull request may be a change, or only more coverage, and so
-        // may what a review asks of code that is already committed. For the rest: new behaviour is tested by tests that fail until it exists, and where behaviour
-        // isn't meant to change, tests that fail now would be asking for a change.
+        // may what a review asks of code that is already committed. For the rest: new behaviour
+        // is tested by tests that fail until it exists, and where behaviour isn't meant to
+        // change, tests that fail now would be asking for a change.
         let expected = if task.pr.is_some() || task.check_report.is_some() {
             Expected::Either
         } else if task
