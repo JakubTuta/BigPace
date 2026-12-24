@@ -6,6 +6,7 @@ import {
   changeBranches,
   changeChecks,
   changeEnvFile,
+  changeInstructions,
   changeLookup,
   changeServer,
   changeOverrides,
@@ -32,6 +33,7 @@ import {
 import { ErrorLine } from './ErrorLine';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
+import { Instructions } from './Instructions';
 import { Switch } from './Switch';
 import { moveFocus } from './TaskList';
 
@@ -416,6 +418,22 @@ function ProjectPanel(props: PanelProps) {
       <EnvFile project={project} onSaved={props.onSaved} />
 
       <Lookup project={project} onSaved={props.onSaved} />
+
+      <section className="commands">
+        <div>
+          <h2>Your instructions</h2>
+          <p>
+            Told to this project's agents, along with what the repository says and your
+            instructions in Settings. "Remember this" on a task adds a line here.
+          </p>
+        </div>
+        <Instructions
+          id="project-instructions"
+          label="For this project"
+          kept={project.instructions}
+          onSave={(text) => changeInstructions(project.name, text).then(props.onSaved)}
+        />
+      </section>
 
       <section className="commands">
         <div>

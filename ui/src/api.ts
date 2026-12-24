@@ -220,6 +220,8 @@ export interface Press {
   text: string;
   /** "Tests need to change too", with a change that is asked for. */
   tests: boolean;
+  /** "Remember this for the project", with what was typed. */
+  remember: boolean;
   /** Which state of the task the person was looking at. */
   seen: string;
 }
@@ -399,6 +401,8 @@ export interface Project {
   lookup: boolean;
   /** The connected servers, and whether its agents may use each. */
   servers: { name: string; tools: number; on: boolean }[];
+  /** What you wrote for its agents. */
+  instructions: string;
   branches: string[];
   /** The integration branch. */
   dev_branch: string | null;
@@ -504,6 +508,8 @@ export interface Settings {
   doc_sites: string[];
   /** Servers whose tools agents may use, in the projects that say so. */
   mcp_servers: McpServer[];
+  /** What you wrote for the agents of every project. */
+  instructions: string;
   credits_off: boolean;
   billing: Billing;
   /** While the plan is at its limit, go on with API credits instead of waiting. */
@@ -811,6 +817,10 @@ export interface RemoteTool {
 
 export function serverTools(server: McpServer): Promise<RemoteTool[]> {
   return invoke<RemoteTool[]>('server_tools', { server });
+}
+
+export function changeInstructions(name: string, instructions: string): Promise<void> {
+  return invoke<void>('change_instructions', { name, instructions });
 }
 
 export function changeServer(name: string, server: string, on: boolean): Promise<void> {

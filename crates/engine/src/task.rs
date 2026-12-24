@@ -223,6 +223,7 @@ impl Project {
             risky_paths: Vec::new(),
             lookup: false,
             servers: Vec::new(),
+            instructions: String::new(),
         }
     }
 }
@@ -277,6 +278,9 @@ pub struct Project {
     /// Connected servers whose tools its agents may use, by name.
     #[serde(default)]
     pub servers: Vec<String>,
+    /// What the person wrote for its agents, or had them remember. It stays on this PC.
+    #[serde(default)]
+    pub instructions: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

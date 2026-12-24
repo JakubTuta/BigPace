@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentRunner, Reach};
 use crate::errand::{self, Brief, Errand};
+use crate::guidelines;
 use crate::models::Role;
 use crate::prompts;
 use crate::sandbox::Sandbox;
@@ -72,6 +73,7 @@ pub fn ask(
         start: &start,
         log: logs.join(FOLDER).join(format!("{now}.jsonl")),
         reach,
+        own: guidelines::own(&store.settings()?, &project),
     };
     let mut commit = String::new();
     let done: errand::Done<Answer> =

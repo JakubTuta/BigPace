@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::{AgentRunner, Reach};
 use crate::errand::{self, Brief, Errand};
 use crate::github::{Forge, Requested, quiet};
+use crate::guidelines;
 use crate::models::Role;
 use crate::prompts;
 use crate::sandbox::Sandbox;
@@ -161,6 +162,7 @@ pub fn draft(
         start: &head,
         log: logs.join(FOLDER).join(format!("{number}.jsonl")),
         reach,
+        own: guidelines::own(&store.settings()?, &project),
     };
     let mut read_at = String::new();
     let mut cut = false;

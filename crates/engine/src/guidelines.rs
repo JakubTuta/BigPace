@@ -10,6 +10,8 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::git::Repo;
 use crate::models::Role;
+use crate::settings::Settings;
+use crate::task::Project;
 
 const CLAUDE: [&str; 3] = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 const AGENTS: [&str; 2] = ["AGENTS.md", ".claude/AGENTS.md"];
@@ -127,6 +129,19 @@ pub fn read(repo: &Repo, commit: &str, role: Role) -> Result<Option<String>> {
         text.extend(left_out);
     }
     Ok((!text.is_empty()).then_some(text))
+}
+
+/// What the person wrote in Big Pace for the agents of every project, and of this one.
+pub fn own(settings: &Settings, project: &Project) -> Option<String> {
+    let text: String = [
+        ("For every project", &settings.instructions),
+        ("For this project", &project.instructions),
+    ]
+    .into_iter()
+    .filter(|(_, written)| !written.is_empty())
+    .map(|(which, written)| format!("\n{which}:\n\n{written}\n"))
+    .collect();
+    (!text.is_empty()).then_some(text)
 }
 
 /// The instruction files of a commit, each with the folder it is for, the top one ("") first.

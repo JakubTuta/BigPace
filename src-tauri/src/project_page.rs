@@ -78,6 +78,11 @@ pub fn change_server(name: String, server: String, on: bool) -> Result<(), Strin
 }
 
 #[tauri::command(async)]
+pub fn change_instructions(name: String, instructions: String) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_instructions(&store, &name, &instructions)))
+}
+
+#[tauri::command(async)]
 pub fn change_branches(
     name: String,
     base: String,

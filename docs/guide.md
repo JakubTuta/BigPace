@@ -47,6 +47,16 @@ Agents follow what your repository already tells coding agents. Big Pace reads i
 - **Large repositories:** instructions for subfolders and paths are included up to about 60,000 characters. Agents are given the names of the rest.
 - Files in `node_modules`, `vendor` and `third_party` are skipped.
 
+## Your own instructions
+
+What you want of agents, without committing it anywhere:
+
+- **For every project:** **Settings > Your instructions**.
+- **For one project:** **Your instructions** on its page.
+- **From a task:** tick **Remember this for the project** when you ask for a change or answer a question, and what you typed is added to the project's list.
+
+Agents follow them along with the repository's files. Where they disagree, your project's list goes first, then the repository, then your list for every project. Nothing is remembered unless you tick it. From the command line: `bigpace instructions`, and `--remember` on `task changes`, `task answer` and `task run --note`.
+
 ## Asking about a project
 
 Under the project's name on the Projects page, **Ask about this project** takes a question in your own words. An agent reads the code of the branch tasks start from and answers, naming files and lines. Nothing is changed or run. It takes a few minutes and uses your plan, one question at a time.
@@ -149,6 +159,7 @@ Today lists open pull requests in your projects that ask for your review, direct
 |---|---|
 | Billing | claude.ai plan or API credits, see below |
 | Task defaults | Plan approval, fix rounds, when it's done, tasks at once |
+| Your instructions | What you want of the agents of every project |
 | Models | Shows what setup suggests for each role, by task size. You change it on a task |
 | Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
 | Documentation | The sites whose pages agents can read, where a project lets them look things up |

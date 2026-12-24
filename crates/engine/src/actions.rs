@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::commands;
 use crate::detail::{self, Kind};
 use crate::github::Forge;
+use crate::projects;
 use crate::publish;
 use crate::sandbox::Sandbox;
 use crate::state::{Need, State};
@@ -25,13 +26,54 @@ pub struct Press<'a> {
     pub text: &'a str,
     /// "Tests need to change too", with a change that is asked for.
     pub tests: bool,
+    /// "Remember this for the project": what was typed is told to its later tasks too.
+    pub remember: bool,
     /// The stamp of the state the person was looking at.
     pub seen: &'a str,
 }
 
 /// Does what was pressed to task `id` and says what happened.
 pub fn perform(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result<String> {
-    store.by_you(|| carry_out(store, outside, id, press))
+    store.by_you(|| {
+        let lesson = asked_to_keep(store, id, press)?;
+        let done = carry_out(store, outside, id, press)?;
+        let Some((project, said)) = lesson else {
+            return Ok(done);
+        };
+        // what was pressed has been done, whether or not this works
+        Ok(match projects::remember(store, &project, &said) {
+            Ok(()) => format!("{done} Remembered for {project}."),
+            Err(error) => format!("{done} Not remembered: {error:#}."),
+        })
+    })
+}
+
+/// The line to keep for the project, and which one, where the person asked for that.
+fn asked_to_keep(store: &Store, id: u64, press: &Press) -> Result<Option<(String, String)>> {
+    let takes_one = matches!(
+        press.kind,
+        Kind::RequestChanges | Kind::Answer | Kind::Retry
+    );
+    if !press.remember || !takes_one || press.text.trim().is_empty() {
+        return Ok(None);
+    }
+    lesson(store, id, press.text).map(Some)
+}
+
+/// What there is to remember of `text`, said about task `id`, and for which project. To be
+/// asked before the text is acted on: an answer takes the question off the task.
+pub fn lesson(store: &Store, id: u64, text: &str) -> Result<(String, String)> {
+    let text = text.trim();
+    let task = store.task(id)?;
+    // an answer means little without what was asked
+    let said = match &task.state {
+        State::NeedsYou {
+            need: Need::Question { text: question },
+            ..
+        } => format!("When asked \"{question}\": {text}"),
+        _ => text.to_string(),
+    };
+    Ok((task.project, said))
 }
 
 fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result<String> {
@@ -39,6 +81,7 @@ fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result
         kind,
         text,
         tests,
+        remember: _,
         seen,
     } = press;
     let &Outside {
@@ -187,6 +230,7 @@ mod tests {
                 kind,
                 text: "",
                 tests: false,
+                remember: false,
                 seen,
             };
             perform(&store, &outside, 1, &press)

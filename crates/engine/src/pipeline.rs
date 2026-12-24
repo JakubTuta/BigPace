@@ -239,7 +239,9 @@ impl Engine<'_> {
             .context("the task has no base")?;
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
-        let reach = Reach::of(self.store, &self.store.project(&task.project)?, role)?;
+        let project = self.store.project(&task.project)?;
+        let own = guidelines::own(&self.store.settings()?, &project);
+        let reach = Reach::of(self.store, &project, role)?;
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         let mut request = |billing| -> Result<AgentRequest> {
@@ -268,7 +270,12 @@ impl Engine<'_> {
                     Some(_) => prompts::resume(task),
                     None => prompt.clone(),
                 },
-                instructions: prompts::instructions(role, project_instructions.as_deref(), &reach),
+                instructions: prompts::instructions(
+                    role,
+                    project_instructions.as_deref(),
+                    own.as_deref(),
+                    &reach,
+                ),
                 reach: reach.clone(),
                 schema: prompts::schema(role),
                 log: self

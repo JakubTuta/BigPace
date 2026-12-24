@@ -1527,6 +1527,22 @@ code {
   align-items: flex-start;
 }
 
+.instructions textarea {
+  width: 100%;
+  padding: var(--space-12) 14px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+  resize: vertical;
+}
+
+.instructions textarea:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
 .ask textarea {
   flex: 1;
   min-height: 64px;

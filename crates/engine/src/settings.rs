@@ -16,6 +16,8 @@ use crate::task::{Finish, Project};
 pub const MOST_ROUNDS: u32 = 5;
 /// Tasks share one plan's limits, so more than a few at once only fills the window sooner.
 pub const MOST_PARALLEL: usize = 4;
+/// What the person wrote for their agents goes into every prompt: a page or two, not a book.
+pub const MOST_INSTRUCTIONS: usize = 10_000;
 /// An area is a few words for the planner, not a document.
 const LONGEST_AREA: usize = 80;
 
@@ -36,6 +38,8 @@ pub struct Settings {
     pub doc_sites: Vec<String>,
     /// Servers whose tools agents may use, in the projects that say so.
     pub mcp_servers: Vec<McpServer>,
+    /// What the person wrote for the agents of every project.
+    pub instructions: String,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
     pub credits_off: bool,
     /// What agents are paid with.
@@ -231,6 +235,7 @@ impl Default for Settings {
                 .map(|site| site.to_string())
                 .collect(),
             mcp_servers: Vec::new(),
+            instructions: String::new(),
             credits_off: false,
             billing: Billing::Plan,
             switch_at_limit: false,
@@ -274,9 +279,20 @@ impl Settings {
         self.risky_areas = areas;
         self.doc_sites = sites(&self.doc_sites)?;
         self.mcp_servers = servers(&self.mcp_servers)?;
+        self.instructions = instructions(&self.instructions)?;
         self.notes = self.notes.cleaned()?;
         Ok(self)
     }
+}
+
+/// Instructions as they are kept: without the empty lines around them, and not too long.
+pub fn instructions(written: &str) -> Result<String> {
+    let kept = written.replace("\r\n", "\n").trim().to_string();
+    ensure!(
+        kept.chars().count() <= MOST_INSTRUCTIONS,
+        "instructions are at most {MOST_INSTRUCTIONS} characters"
+    );
+    Ok(kept)
 }
 
 /// Site names as they are kept: without "https://" or a path, in small letters, each once.

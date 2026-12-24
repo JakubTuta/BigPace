@@ -24,6 +24,8 @@ pub struct Errand<'a> {
     pub start: &'a str,
     pub log: PathBuf,
     pub reach: Reach,
+    /// What the person wrote for the agents, where that has a bearing.
+    pub own: Option<String>,
 }
 
 /// What the agent is told, put together once its folder is there.
@@ -93,6 +95,7 @@ fn ask<T: DeserializeOwned>(
             instructions: prompts::instructions(
                 role,
                 project_instructions.as_deref(),
+                errand.own.as_deref(),
                 &errand.reach,
             ),
             reach: errand.reach.clone(),

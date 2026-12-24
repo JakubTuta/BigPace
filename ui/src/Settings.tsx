@@ -20,12 +20,14 @@ import { ApiKey } from './ApiKey';
 import { effortNames } from './effort';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
+import { Instructions } from './Instructions';
 import { Servers } from './Servers';
 import { Switch } from './Switch';
 
 const sections = [
   'Billing',
   'Task defaults',
+  'Your instructions',
   'Models',
   'Risky areas',
   'Documentation',
@@ -642,6 +644,27 @@ export function Settings({ shown, fixing, onShown }: Props) {
         )}
         {page && section === 'Task defaults' && (
           <TaskDefaults values={page.settings} change={change} />
+        )}
+        {page && section === 'Your instructions' && (
+          <>
+            <div className="panel-head">
+              <h1>Your instructions</h1>
+              <p className="panel-note">
+                Told to the agents of every project, along with what each repository says. A
+                project can have more on its own page. They stay on this PC.
+              </p>
+            </div>
+            <Instructions
+              id="own-instructions"
+              label="For every project"
+              kept={page.settings.instructions}
+              onSave={(instructions) =>
+                saveSettings({ ...page.settings, instructions }).then((settings) =>
+                  setPage((now) => now && { ...now, settings }),
+                )
+              }
+            />
+          </>
         )}
         {page && section === 'Models' && <Models models={page.models} />}
         {page && section === 'Risky areas' && (

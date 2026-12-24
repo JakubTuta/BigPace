@@ -95,6 +95,9 @@ function project(name: string, lookup: boolean): Project {
     gate: 'tests',
     lookup,
     servers: [{ name: 'errors', tools: 1, on: lookup }],
+    instructions: lookup
+      ? '- Use the components in ui/src before adding one\n- Errors are shown under the control that failed'
+      : '',
     branches: ['main'],
     dev_branch: 'dev/me',
   };
@@ -120,6 +123,7 @@ const settings: SettingsPage = {
         tools: ['get_error'],
       },
     ],
+    instructions: '- Keep functions small\n- Ask before adding a dependency',
     credits_off: true,
     billing: 'plan',
     switch_at_limit: false,

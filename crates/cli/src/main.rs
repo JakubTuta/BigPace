@@ -1,12 +1,14 @@
 //! `bigpace`: drives the engine from the command line.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 
+use bigpace_engine::actions;
 use bigpace_engine::billing::Billing;
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
@@ -55,6 +57,17 @@ enum Top {
         /// Forget an earlier question, by its number
         #[arg(long, value_name = "NUMBER", conflicts_with_all = ["question", "list"])]
         delete: Option<u64>,
+    },
+    /// Show or change what you tell agents: in every project, or with --project in one
+    Instructions {
+        #[arg(long)]
+        project: Option<String>,
+        /// Add a line to them
+        #[arg(long, value_name = "TEXT", conflicts_with = "file")]
+        add: Option<String>,
+        /// Replace them with what is in this file
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
     /// What waits for you: tasks, your pull requests, reviews and new issues, in all projects
     Today,
@@ -185,6 +198,9 @@ enum TaskCommand {
         /// Passed on to the next agent
         #[arg(long)]
         note: Option<String>,
+        /// Tell the project's later tasks the note too
+        #[arg(long, requires = "note")]
+        remember: bool,
     },
     /// Confirm a setup as suggested, or approve a plan, and continue
     Approve {
@@ -205,11 +221,17 @@ enum TaskCommand {
         /// The tests have to change too: the tester goes first
         #[arg(long)]
         tests: bool,
+        /// Tell the project's later tasks this too
+        #[arg(long)]
+        remember: bool,
     },
     /// Answer an agent's question and continue
     Answer {
         id: u64,
         text: String,
+        /// Tell the project's later tasks this too
+        #[arg(long)]
+        remember: bool,
     },
     /// Interrupt a task, keeping the agent's conversation
     Pause {
@@ -243,6 +265,7 @@ fn main() -> Result<()> {
             list,
             delete,
         } => ask(&store, &data, &project, question, list, delete),
+        Top::Instructions { project, add, file } => instructions(&store, project, add, file),
         Top::Today => what_waits(&store),
         Top::Inbox { project } => inbox(&store, project),
         Top::Reviews => waiting_reviews(&store),
@@ -824,7 +847,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             }
             report(store, &task)?;
         }
-        TaskCommand::Run { id, note } => {
+        TaskCommand::Run { id, note, remember } => {
             // a task that is already queued or running needs no change, only a worker
             if !store.task(id)?.state.is_running() {
                 let task = store.task(id)?;
@@ -838,7 +861,9 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 ) {
                     return report(store, &task);
                 }
+                let lesson = lesson(store, id, note.as_deref().filter(|_| remember))?;
                 commands::start(store, id, note)?;
+                keep(store, lesson)?;
             }
             follow(store, data, id)?;
         }
@@ -860,13 +885,22 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             publish::disarm(store, &Gh, id)?;
             follow(store, data, id)?;
         }
-        TaskCommand::Changes { id, comment, tests } => {
+        TaskCommand::Changes {
+            id,
+            comment,
+            tests,
+            remember,
+        } => {
+            let lesson = lesson(store, id, remember.then_some(comment.as_str()))?;
             commands::request_changes(store, id, &comment, tests)?;
+            keep(store, lesson)?;
             publish::disarm(store, &Gh, id)?;
             follow(store, data, id)?;
         }
-        TaskCommand::Answer { id, text } => {
+        TaskCommand::Answer { id, text, remember } => {
+            let lesson = lesson(store, id, remember.then_some(text.as_str()))?;
             commands::answer(store, id, &text)?;
+            keep(store, lesson)?;
             follow(store, data, id)?;
         }
         TaskCommand::Pause { id } => interrupt(store, data, id, Request::Pause)?,
@@ -887,6 +921,54 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             }
         }
     }
+    Ok(())
+}
+
+/// What to remember of `text`, asked before it is acted on.
+fn lesson(store: &Store, id: u64, text: Option<&str>) -> Result<Option<(String, String)>> {
+    text.map(|text| actions::lesson(store, id, text))
+        .transpose()
+}
+
+fn keep(store: &Store, lesson: Option<(String, String)>) -> Result<()> {
+    if let Some((project, said)) = lesson {
+        projects::remember(store, &project, &said)?;
+        println!("Remembered for {project}.");
+    }
+    Ok(())
+}
+
+fn instructions(
+    store: &Store,
+    project: Option<String>,
+    add: Option<String>,
+    file: Option<PathBuf>,
+) -> Result<()> {
+    let kept = match &project {
+        Some(name) => store.project(name)?.instructions,
+        None => store.settings()?.instructions,
+    };
+    let new = match (add, file) {
+        (Some(line), _) => format!("{kept}\n- {line}"),
+        (None, Some(path)) => fs::read_to_string(&path)
+            .with_context(|| format!("could not read {}", path.display()))?,
+        (None, None) => {
+            match kept.is_empty() {
+                true => println!("Nothing yet."),
+                false => println!("{kept}"),
+            }
+            return Ok(());
+        }
+    };
+    match &project {
+        Some(name) => projects::change_instructions(store, name, &new)?,
+        None => {
+            let mut settings = store.settings()?;
+            settings.instructions = settings::instructions(&new)?;
+            store.save_settings(&settings)?;
+        }
+    }
+    println!("Saved.");
     Ok(())
 }
 

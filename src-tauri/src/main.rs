@@ -199,7 +199,14 @@ fn see_tab(id: u64, tab: TabId) -> Result<(), String> {
 
 /// A button of the main panel. Returns what to tell the person, if anything.
 #[tauri::command(async)]
-fn act(id: u64, kind: Kind, text: String, tests: bool, seen: String) -> Result<String, String> {
+fn act(
+    id: u64,
+    kind: Kind,
+    text: String,
+    tests: bool,
+    remember: bool,
+    seen: String,
+) -> Result<String, String> {
     said((|| {
         let store = open_store()?;
         if kind == Kind::OpenPr {
@@ -222,6 +229,7 @@ fn act(id: u64, kind: Kind, text: String, tests: bool, seen: String) -> Result<S
             kind,
             text: &text,
             tests,
+            remember,
             seen: &seen,
         };
         actions::perform(&store, &outside, id, &press)
@@ -339,6 +347,7 @@ fn main() {
             project_page::change_env_file,
             project_page::change_lookup,
             project_page::change_server,
+            project_page::change_instructions,
             project_page::try_command,
             settings_page::read_settings,
             settings_page::setup_needed,

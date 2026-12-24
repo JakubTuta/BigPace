@@ -189,6 +189,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         risky_paths: Vec::new(),
         lookup: false,
         servers: Vec::new(),
+        instructions: String::new(),
         repo,
     })
 }
@@ -249,6 +250,7 @@ pub fn keeping(project: Project, before: &Project) -> Project {
         risky_paths: before.risky_paths.clone(),
         lookup: before.lookup,
         servers: before.servers.clone(),
+        instructions: before.instructions.clone(),
         plan_first: before.plan_first,
         max_rounds: before.max_rounds,
         ..project
@@ -303,6 +305,8 @@ pub struct ProjectView {
     pub lookup: bool,
     /// The connected servers, and whether its agents may use each.
     pub servers: Vec<ServerChoice>,
+    /// What the person wrote for its agents.
+    pub instructions: String,
     /// Branches of the folder, and the one "Merge into my integration branch" uses.
     pub branches: Vec<String>,
     pub dev_branch: Option<String>,
@@ -368,6 +372,7 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 },
                 gate: project.gate,
                 lookup: project.lookup,
+                instructions: project.instructions,
                 servers: settings
                     .mcp_servers
                     .iter()
@@ -409,6 +414,25 @@ pub fn change_lookup(store: &Store, name: &str, on: bool) -> Result<()> {
 }
 
 /// Lets the project's agents use a connected server's tools, or stops that.
+pub fn change_instructions(store: &Store, name: &str, written: &str) -> Result<()> {
+    let mut project = store.project(name)?;
+    project.instructions = settings::instructions(written)?;
+    store.save_project(&project)
+}
+
+/// Adds what the person said, as a line of its own, to what the project's agents are told.
+pub fn remember(store: &Store, name: &str, said: &str) -> Result<()> {
+    let line = format!(
+        "- {}",
+        said.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+    let kept = store.project(name)?.instructions;
+    if line == "- " || kept.lines().any(|one| one == line) {
+        return Ok(());
+    }
+    change_instructions(store, name, &format!("{kept}\n{line}"))
+}
+
 pub fn change_server(store: &Store, name: &str, server: &str, on: bool) -> Result<()> {
     let mut project = store.project(name)?;
     project.servers.retain(|kept| kept != server);
@@ -671,6 +695,7 @@ pub fn scout(
         start: &format!("refs/heads/{base}"),
         log: logs.join(SCOUT).join("scout.jsonl"),
         reach: Reach::default(),
+        own: None,
     };
     let asked = "Find the commands that set up, test, lint, type-check and build this project.";
     let done: errand::Done<ScoutAnswer> =

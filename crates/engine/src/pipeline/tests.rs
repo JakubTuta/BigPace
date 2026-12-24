@@ -14,9 +14,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
+use crate::actions;
 use crate::agent::{AgentReport, AgentRequest};
 use crate::commands;
 use crate::comments;
+use crate::detail;
 use crate::github::{
     BranchUpdate, Ci, Comment, Decision, Forge, NewPr, PrState, PrStatus, PullText, Requested,
 };
@@ -600,6 +602,50 @@ fn need(task: &Task) -> &Need {
         State::NeedsYou { need, .. } => need,
         state => panic!("expected Needs you, got {state:?}"),
     }
+}
+
+#[test]
+fn agents_are_told_what_the_person_wrote_and_had_them_remember() {
+    let fixture = Fixture::new(true, vec![plan("docs"), plan("docs")]);
+    fixture
+        .store
+        .save_settings(&Settings {
+            instructions: "Short commit messages".into(),
+            ..Settings::default()
+        })
+        .unwrap();
+    projects::change_instructions(&fixture.store, "demo", "  Use tabs\r\n").unwrap();
+    fixture.run();
+    let told = fixture.agent.instructed.borrow()[0].clone();
+    assert!(
+        told.contains("For every project:\n\nShort commit messages"),
+        "{told}"
+    );
+    assert!(told.contains("For this project:\n\nUse tabs\n"), "{told}");
+
+    let outside = actions::Outside {
+        forge: &fixture.forge,
+        sandbox: &fixture.sandbox,
+        worker_running: false,
+    };
+    let seen = detail::stamp(&fixture.store.task(fixture.task).unwrap());
+    let press = actions::Press {
+        kind: detail::Kind::RequestChanges,
+        text: "Name it\nplainly",
+        tests: false,
+        remember: true,
+        seen: &seen,
+    };
+    let said = actions::perform(&fixture.store, &outside, fixture.task, &press).unwrap();
+    assert_eq!(said, "Sent to the planner. Remembered for demo.");
+    let kept = fixture.store.project("demo").unwrap().instructions;
+    assert_eq!(kept, "Use tabs\n- Name it plainly");
+    // said once, however often it is remembered
+    projects::remember(&fixture.store, "demo", "Name it plainly").unwrap();
+    assert_eq!(fixture.store.project("demo").unwrap().instructions, kept);
+    fixture.advance();
+    assert!(fixture.agent.instructed.borrow()[1].contains("- Name it plainly"));
+    assert!(projects::change_instructions(&fixture.store, "demo", &"x".repeat(10_001)).is_err());
 }
 
 #[test]

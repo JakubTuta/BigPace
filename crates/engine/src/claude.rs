@@ -856,7 +856,8 @@ mod tests {
             token_env: None,
             tools: vec!["resolve-library-id".into()],
         }];
-        asking.instructions = crate::prompts::instructions(Role::Planner, None, &asking.reach);
+        asking.instructions =
+            crate::prompts::instructions(Role::Planner, None, None, &asking.reach);
         asking.prompt = "Do all four, in order: find_library for the Rust library ureq; \
                          library_docs about turning redirects off, with the id you found; \
                          read_page https://docs.rs/ureq; resolve-library-id for serde. Then \

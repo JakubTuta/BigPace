@@ -50,6 +50,13 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 
 `project add` takes `--name`, `--base`, `--setup`, `--test`, `--check name=command`, `--when-done pr|auto-merge|dev-branch|keep-branch`, `--dev-branch` and `--yes`.
 
+| Command | What it does |
+|---|---|
+| `bigpace instructions` | What you tell the agents of every project; with `--project <name>`, of one |
+| `bigpace instructions --add "..."` | Adds a line; `--file <path>` replaces them all |
+
+`task changes`, `task answer` and `task run --note` take `--remember`, which also tells the project's later tasks what you wrote.
+
 ## Tasks
 
 | Command | What it does |

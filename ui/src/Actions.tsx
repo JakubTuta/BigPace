@@ -2,7 +2,11 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 
 import { act, type Action, type Detail, type TaskIcon } from './api';
 import { ErrorLine } from './ErrorLine';
+import { RememberTick } from './RememberTick';
 import { TestsTick } from './TestsTick';
+
+/** What is typed with these can be kept for the project's later tasks. */
+const lessons: Action['kind'][] = ['request_changes', 'answer', 'retry'];
 
 interface Props {
   id: number;
@@ -37,6 +41,8 @@ export function Actions(props: Props) {
   const [asked, setAsked] = useState<Asked | null>(null);
   const [text, setText] = useState('');
   const [tests, setTests] = useState(false);
+  const [remember, setRemember] = useState(false);
+  const [rememberAnswer, setRememberAnswer] = useState(false);
   // the agent's question has its box open all along; what is typed stays if the task moves on
   const [answer, setAnswer] = useState<(Asked & { text: string }) | null>(null);
   const [unanswered, setUnanswered] = useState(false);
@@ -59,6 +65,7 @@ export function Actions(props: Props) {
     setAsked(null);
     setText('');
     setTests(false);
+    setRemember(false);
     setError(null);
   };
 
@@ -69,7 +76,7 @@ export function Actions(props: Props) {
     close();
   };
 
-  const send = async ({ action, seen }: Asked, words: string) => {
+  const send = async ({ action, seen }: Asked, words: string, keep = false) => {
     setSending(true);
     setError(null);
     try {
@@ -77,12 +84,16 @@ export function Actions(props: Props) {
         kind: action.kind,
         text: words,
         tests: action.kind === 'request_changes' && tests,
+        remember: keep && lessons.includes(action.kind),
         seen,
       });
       // these leave the task in the state it is in, so its buttons must work again
       const stays = ['open_pr', 'move_up', 'move_down', 'continue_queue'];
       if (!stays.includes(action.kind)) setActedOn(seen);
-      if (action.kind === 'answer') setAnswer(null);
+      if (action.kind === 'answer') {
+        setAnswer(null);
+        setRememberAnswer(false);
+      }
       close();
       onActed(action.kind);
       onDone(message);
@@ -102,7 +113,7 @@ export function Actions(props: Props) {
       answerBox.current?.focus();
       return;
     }
-    void send(answering, words);
+    void send(answering, words, rememberAnswer);
   };
 
   const press = (action: Action) => {
@@ -182,13 +193,16 @@ export function Actions(props: Props) {
           {asked.action.kind === 'request_changes' && detail.asks_tests && (
             <TestsTick on={tests} onChange={setTests} />
           )}
+          {ask.input !== 'none' && lessons.includes(asked.action.kind) && (
+            <RememberTick on={remember} onChange={setRemember} />
+          )}
           <div className="actions">
             <button
               type="button"
               className="button light"
               data-main
               disabled={busy || (ask.input === 'required' && !text.trim())}
-              onClick={() => void send(asked, text)}
+              onClick={() => void send(asked, text, remember)}
             >
               {ask.confirm}
             </button>
@@ -225,6 +239,7 @@ export function Actions(props: Props) {
                 Write an answer first
               </p>
             )}
+            <RememberTick on={rememberAnswer} onChange={setRememberAnswer} />
           </div>
         )}
         {row ? (
