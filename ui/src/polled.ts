@@ -23,16 +23,19 @@ export function usePolled<T>(
       (reason) => mine === latest.current && setFound(asProblem(String(reason))),
     );
   }, []);
+  /** Reads again if what was read is no longer fresh. */
+  const freshen = useCallback(() => {
+    if (asked.current && Date.now() - asked.current > STALE) reload();
+  }, [reload]);
   useEffect(() => {
     if (projects === undefined) return;
     reload();
     const timer = setInterval(reload, EVERY);
-    const back = () => Date.now() - asked.current > STALE && reload();
-    window.addEventListener('focus', back);
+    window.addEventListener('focus', freshen);
     return () => {
       clearInterval(timer);
-      window.removeEventListener('focus', back);
+      window.removeEventListener('focus', freshen);
     };
-  }, [projects, reload]);
-  return { found, reload };
+  }, [projects, reload, freshen]);
+  return { found, reload, freshen };
 }

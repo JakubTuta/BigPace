@@ -1,8 +1,9 @@
 import { Icon, type IconName } from './Icon';
 
-export type Page = 'tasks' | 'projects' | 'notes' | 'settings';
+export type Page = 'today' | 'tasks' | 'projects' | 'notes' | 'settings';
 
 const items: { page: Page; label: string; icon: IconName }[] = [
+  { page: 'today', label: 'Today', icon: 'nav-today' },
   { page: 'tasks', label: 'Tasks', icon: 'nav-tasks' },
   { page: 'projects', label: 'Projects', icon: 'nav-projects' },
   { page: 'notes', label: 'Notes', icon: 'nav-notes' },

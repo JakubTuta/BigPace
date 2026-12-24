@@ -290,6 +290,17 @@ code {
   min-height: 0;
 }
 
+/* Today is one column, until a review is opened beside it */
+.today .list-column {
+  flex: 1 1 auto;
+  max-width: 760px;
+}
+
+.today.split .list-column {
+  flex: 0 1 400px;
+  max-width: none;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;

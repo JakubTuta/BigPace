@@ -11,6 +11,7 @@ mod questions_page;
 mod reviews_page;
 mod settings_page;
 mod startup;
+mod today_page;
 mod tray;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -348,15 +349,14 @@ fn main() {
             settings_page::save_api_key,
             settings_page::remove_api_key,
             settings_page::system_check,
-            issues::read_inbox,
             issues::read_issue,
             issues::open_issue,
             issues::read_comments,
             issues::send_comments,
-            reviews_page::read_reviews,
             reviews_page::read_review,
             reviews_page::draft_review,
-            reviews_page::open_review,
+            reviews_page::open_pull,
+            today_page::read_today,
             questions_page::read_questions,
             questions_page::ask_question,
             questions_page::delete_question,

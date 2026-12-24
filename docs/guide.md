@@ -2,6 +2,19 @@
 
 How to use the app. To install it, see the [README](../README.md).
 
+## Today
+
+The app opens on **Today**: what waits for you, across all your projects.
+
+| Part | What is in it | Choosing one |
+|---|---|---|
+| Needs you | Tasks that wait for you | Opens the task on the Tasks page |
+| Your pull requests | Every open pull request of yours, also ones Big Pace didn't open, and what holds each up | Opens its task, or GitHub |
+| Reviews for you | Pull requests that ask for your review | Opens it beside the list |
+| New issues | Open issues assigned to you that aren't tasks yet | Fills in New task |
+
+GitHub is read every five minutes and when you come back to the window. The command line shows the same with `bigpace today`.
+
 ## Projects
 
 A project is a git repository on your computer. On **Projects**, **Add project** takes its folder and shows the commands it found to set it up, test it and check it. You confirm them. **Run once** tries one in the sandbox.
@@ -105,13 +118,13 @@ You get a Windows notification when this changes.
 
 ## GitHub issues
 
-**New issues**, under your tasks, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue, a critical one, or one that touches a risky area starts with the plan and its approval switched on. You can switch them off when you confirm the setup.
+**New issues**, on Today, lists open issues assigned to you. Choosing one fills in New task. The issue's text can't be edited there; add your own words in the field below it. A task from an issue, a critical one, or one that touches a risky area starts with the plan and its approval switched on. You can switch them off when you confirm the setup.
 
 "Done when" is read from a list under a `Done when` or `Acceptance criteria` heading. Only the title and description are read, not the comments.
 
 ## Reviews for you
 
-Lists open pull requests in your projects that ask for your review, directly or through a team. **Draft a review** has an agent read one and write a summary, findings by file and questions. It takes a few minutes.
+Today lists open pull requests in your projects that ask for your review, directly or through a team. **Draft a review** has an agent read one and write a summary, findings by file and questions. It takes a few minutes.
 
 **Nothing is posted.** Read the draft, check it, and **Copy** what you agree with. None of the pull request's code is run. The row says **Changed** if the pull request has moved on since the draft.
 

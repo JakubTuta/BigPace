@@ -2,14 +2,9 @@
 
 use bigpace_engine::comments::{self, Shown};
 use bigpace_engine::github::{self, Gh};
-use bigpace_engine::inbox::{self, Draft, Inbox};
+use bigpace_engine::inbox::{self, Draft};
 
 use crate::{open_in_explorer, open_store, said};
-
-#[tauri::command(async)]
-pub fn read_inbox() -> Result<Inbox, String> {
-    said(open_store().and_then(|store| inbox::list(&store, None, &github::assigned_issues)))
-}
 
 #[tauri::command(async)]
 pub fn read_issue(project: String, number: u64) -> Result<Draft, String> {

@@ -676,12 +676,6 @@ export interface NewIssue {
   title: string;
 }
 
-export interface Inbox {
-  issues: NewIssue[];
-  /** One line per project whose issues couldn't be read. */
-  problems: string[];
-}
-
 export interface IssueDraft {
   project: string;
   number: number;
@@ -701,9 +695,26 @@ export interface Waiting {
   stale: boolean;
 }
 
-export interface Reviews {
-  waiting: Waiting[];
-  /** One line per project whose pull requests couldn't be read. */
+/** A pull request of your own. */
+export interface MyPull {
+  project: string;
+  number: number;
+  title: string;
+  draft: boolean;
+  /** What stands between it and merging, in a few words each. */
+  held: string[];
+  /** The task that opened it. */
+  task: number | null;
+}
+
+/** What waits for you across all projects, matching crates/engine/src/today.rs. */
+export interface Waits {
+  /** The tasks that need you; the screen takes them from the overview, which is fresher. */
+  needs: Row[];
+  pulls: MyPull[];
+  reviews: Waiting[];
+  issues: NewIssue[];
+  /** One line per project that couldn't be read. */
   problems: string[];
 }
 
@@ -725,8 +736,8 @@ export interface ShownReview {
   text: string;
 }
 
-export function readReviews(): Promise<Reviews> {
-  return invoke<Reviews>('read_reviews');
+export function readToday(): Promise<Waits> {
+  return invoke<Waits>('read_today');
 }
 
 export function readReview(project: string, number: number): Promise<ShownReview | null> {
@@ -737,12 +748,8 @@ export function draftReview(project: string, number: number): Promise<ShownRevie
   return invoke<ShownReview>('draft_review', { project, number });
 }
 
-export function openReview(project: string, number: number): Promise<void> {
-  return invoke('open_review', { project, number });
-}
-
-export function readInbox(): Promise<Inbox> {
-  return invoke<Inbox>('read_inbox');
+export function openPull(project: string, number: number): Promise<void> {
+  return invoke('open_pull', { project, number });
 }
 
 export function readIssue(project: string, number: number): Promise<IssueDraft> {

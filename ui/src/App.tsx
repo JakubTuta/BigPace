@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   continueQueue,
+  openPull,
   quit,
   readDetail,
   readIssue,
@@ -13,6 +14,7 @@ import {
   setupNeeded,
   type ActionKind,
   type Detail,
+  type MyPull,
   type NewIssue,
   type Overview,
 } from './api';
@@ -21,9 +23,8 @@ import { Dialog } from './Dialog';
 import { Filter } from './Filter';
 import { Header } from './Header';
 import { Icon } from './Icon';
-import { useInbox } from './inbox';
 import { ReviewPanel } from './ReviewPanel';
-import { reviewKey, useReviews } from './reviews';
+import { reviewKey, useDrafting } from './reviews';
 import { Menu, type Page } from './Menu';
 import { NewTask, type Seed } from './NewTask';
 import { Notes } from './Notes';
@@ -33,6 +34,8 @@ import { Settings } from './Settings';
 import { Setup } from './Setup';
 import { TaskList } from './TaskList';
 import { TaskPanel } from './TaskPanel';
+import { Today } from './Today';
+import { useWaits } from './waits';
 
 const REFRESH_MS = 2000;
 const TOAST_MS = 3500;
@@ -158,7 +161,7 @@ export function App() {
   const { overview, error, refresh } = useOverview();
   const toast = useToast();
   useUsage(refresh);
-  const [page, setPage] = useState<Page>('tasks');
+  const [page, setPage] = useState<Page>('today');
   const [chosen, setChosen] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [doneOpen, setDoneOpen] = useState(false);
@@ -197,33 +200,26 @@ export function App() {
   const open = inProject.find((task) => task.id === picked) ?? shown[0];
   const canAdd = setup === false && !!overview?.projects.length;
   const startAdding = () => canAdd && setAdding(true);
-  const inbox = useInbox(overview?.projects.map((p) => p.name).join('\n'));
-  const newIssues = inbox.issues.filter(
-    (found) =>
-      (!project || found.project === project) &&
-      [found.title, found.project, `#${found.number}`].some((text) =>
-        text.toLowerCase().includes(query.trim().toLowerCase()),
-      ),
-  );
-  // a problem line starts with the project it is about
-  const issueProblems = inbox.problems.filter((line) => !project || line.startsWith(`${project}: `));
-  const reviews = useReviews(overview?.projects.map((p) => p.name).join('\n'), toast.show);
-  // the pull request that is open in place of a task
+  const {
+    found: waits,
+    reload: rereadGitHub,
+    freshen,
+  } = useWaits(overview?.projects.map((p) => p.name).join('\n'));
+  const reviews = useDrafting(toast.show, rereadGitHub);
+  // the pull request that is open beside the Today list
   const [reviewed, setReviewed] = useState<string | null>(null);
-  const shownReviews = reviews.waiting.filter(
-    (found) =>
-      (!project || found.project === project) &&
-      [found.title, found.project, found.author, `#${found.number}`].some((text) =>
-        text.toLowerCase().includes(sought),
-      ),
-  );
-  const reviewProblems = reviews.problems.filter(
-    (line) => !project || line.startsWith(`${project}: `),
-  );
   // one that has been reviewed leaves the list, and the panel with it
-  const review = reviews.waiting.find(
-    (found) => reviewKey(found) === reviewed && (!project || found.project === project),
-  );
+  const review = waits?.reviews.find((found) => reviewKey(found) === reviewed);
+  useEffect(() => {
+    if (page === 'today') freshen();
+  }, [page, freshen]);
+  // a row of the task list is to have the keyboard, after it was opened from elsewhere
+  const [focusRow, setFocusRow] = useState(false);
+  useEffect(() => {
+    if (!focusRow || page !== 'tasks') return;
+    document.querySelector<HTMLElement>('.task-list .row[aria-current]')?.focus();
+    setFocusRow(false);
+  }, [focusRow, page]);
   const fromIssue = (found: NewIssue) => {
     toast.show(`Reading issue #${found.number}`);
     readIssue(found.project, found.number).then(
@@ -240,7 +236,7 @@ export function App() {
     setPage('settings');
   }, []);
   const fixed = useCallback(() => setFixing(false), []);
-  const signedOut = inbox.problems.some((line) => line.includes('gh auth login'));
+  const signedOut = !!waits?.problems.some((line) => line.includes('gh auth login'));
   const fromTask = (id: number, mode: 'edit' | 'copy') => {
     readTaskForm(id).then(
       (form) => {
@@ -249,6 +245,22 @@ export function App() {
       },
       (reason) => toast.show(String(reason)),
     );
+  };
+  /** Shows a task on the Tasks page, if the list still has it. */
+  const openTask = (id: number) => {
+    const task = all.find((one) => one.id === id);
+    if (!task) return false;
+    if (project !== null && task.project !== project) setChosen(null);
+    if (task.group === 'done') setDoneOpen(true);
+    setPicked(id);
+    setPage('tasks');
+    setFocusRow(true);
+    return true;
+  };
+  // the task that opened it says more than GitHub's page does
+  const fromPull = (pull: MyPull) => {
+    if (pull.task !== null && openTask(pull.task)) return;
+    openPull(pull.project, pull.number).catch((reason) => toast.show(String(reason)));
   };
   // the dragged task takes the place of the one it is dropped on
   const drop = (from: number, onto: number) => {
@@ -274,7 +286,6 @@ export function App() {
   const arrived = made !== null && all.some((task) => task.id === made);
   useEffect(() => {
     if (!arrived) return;
-    setReviewed(null);
     setPicked(made);
     setMade(null);
   }, [arrived, made]);
@@ -318,12 +329,41 @@ export function App() {
           signedOut={signedOut}
           onFix={fix}
           onChecked={toast.show}
-          onSignedIn={inbox.reload}
+          onSignedIn={rereadGitHub}
         />
         {(error ?? detailError) && (
           <p role="alert" className="app-error">
             Can't read the tasks: {error ?? detailError}
           </p>
+        )}
+        {page === 'today' && (
+          <div className={review ? 'body today split' : 'body today'}>
+            <div className="list-column">
+              <Today
+                needs={overview?.tasks.filter((task) => task.group === 'needs') ?? null}
+                waits={waits}
+                reviewing={review ? reviewKey(review) : null}
+                drafting={reviews.drafting}
+                onTask={openTask}
+                onPull={fromPull}
+                onReview={(found) =>
+                  setReviewed((now) => (now === reviewKey(found) ? null : reviewKey(found)))
+                }
+                onIssue={fromIssue}
+              />
+            </div>
+            {review && (
+              <ReviewPanel
+                key={reviewKey(review)}
+                review={review}
+                drafting={reviews.drafting === reviewKey(review)}
+                busy={reviews.drafting !== null && reviews.drafting !== reviewKey(review)}
+                error={reviews.failed[reviewKey(review)] ?? null}
+                onDraft={() => reviews.draft(review.project, review.number)}
+                onDone={toast.show}
+              />
+            )}
+          </div>
         )}
         {page === 'tasks' && (
           <div className="body">
@@ -366,12 +406,9 @@ export function App() {
                     }}
                     tasks={shown}
                     filtered={project !== null}
-                    selected={review ? null : (open?.id ?? null)}
+                    selected={open?.id ?? null}
                     doneOpen={doneOpen}
-                    onSelect={(id) => {
-                      setReviewed(null);
-                      setPicked(id);
-                    }}
+                    onSelect={setPicked}
                     queues={overview.queues}
                     onContinueQueue={(name) =>
                       continueQueue(name).then(
@@ -383,29 +420,11 @@ export function App() {
                       )
                     }
                     onToggleDone={() => setDoneOpen(!doneOpen)}
-                    issues={newIssues}
-                    problems={issueProblems}
-                    onIssue={fromIssue}
-                    reviews={shownReviews}
-                    reviewProblems={reviewProblems}
-                    reviewing={review ? reviewKey(review) : null}
-                    drafting={reviews.drafting}
-                    onReview={(found) => setReviewed(reviewKey(found))}
                   />
                 </>
               )}
             </div>
-            {review ? (
-              <ReviewPanel
-                key={reviewKey(review)}
-                review={review}
-                drafting={reviews.drafting === reviewKey(review)}
-                busy={reviews.drafting !== null && reviews.drafting !== reviewKey(review)}
-                error={reviews.failed[reviewKey(review)] ?? null}
-                onDraft={() => reviews.draft(review.project, review.number)}
-                onDone={toast.show}
-              />
-            ) : open ? (
+            {open ? (
               <TaskPanel
                 // a half-written answer belongs to the task it was typed for
                 key={open.id}
@@ -463,7 +482,7 @@ export function App() {
           setMade(task.id);
           toast.show(`${changed ? 'Saved' : 'Created'} "${task.title}"`);
           refresh();
-          inbox.reload();
+          rereadGitHub();
         }}
       />
       {menu && menu.id === open?.id && detail && detail.actions.length > 0 && (

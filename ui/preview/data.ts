@@ -2,10 +2,9 @@
 import type {
   Asked,
   Detail,
-  Inbox,
   Overview,
   Project,
-  Reviews,
+  Waits,
   SettingsPage,
   TaskOptions,
 } from '../src/api';
@@ -123,13 +122,27 @@ const settings: SettingsPage = {
   spent: { today: 0, month: 0 },
 };
 
-const inbox: Inbox = {
-  issues: [{ project: 'shop', number: 41, title: 'The search ignores accents' }],
-  problems: [],
-};
-
-const reviews: Reviews = {
-  waiting: [
+const waits: Waits = {
+  needs: [],
+  pulls: [
+    {
+      project: 'shop',
+      number: 36,
+      title: 'Show prices with their currency',
+      draft: false,
+      held: ['conflicts with its base branch'],
+      task: null,
+    },
+    {
+      project: 'blog',
+      number: 12,
+      title: 'Add an RSS feed',
+      draft: true,
+      held: [],
+      task: null,
+    },
+  ],
+  reviews: [
     {
       project: 'shop',
       number: 39,
@@ -139,7 +152,8 @@ const reviews: Reviews = {
       stale: false,
     },
   ],
-  problems: [],
+  issues: [{ project: 'shop', number: 41, title: 'The search ignores accents' }],
+  problems: ['blog: gh is not signed in: run gh auth login'],
 };
 
 const options: TaskOptions = {
@@ -194,8 +208,7 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
   read_settings: () => settings,
   save_settings: (args) => args.settings,
   api_key_saved: () => false,
-  read_inbox: () => inbox,
-  read_reviews: () => reviews,
+  read_today: () => waits,
   read_review: () => null,
   read_questions: () => asked,
   list_notes: () => [],

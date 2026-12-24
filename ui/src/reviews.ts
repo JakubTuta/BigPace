@@ -1,20 +1,15 @@
 import { useState } from 'react';
 
-import { draftReview, readReviews, type Reviews } from './api';
-import { usePolled } from './polled';
+import { draftReview } from './api';
 
 export const reviewKey = (review: { project: string; number: number }) =>
   `${review.project}#${review.number}`;
 
 /**
- * The pull requests that wait for your review, and the drafting of one. Held here, so that a
- * draft carries on while something else is looked at.
+ * The drafting of a review. Held above the pages, so that a draft carries on while something
+ * else is looked at.
  */
-export function useReviews(projects: string | undefined, onDone: (message: string) => void) {
-  const { found, reload } = usePolled<Reviews>(projects, readReviews, (reason) => ({
-    waiting: [],
-    problems: [reason],
-  }));
+export function useDrafting(onDone: (message: string) => void, onDrafted: () => void) {
   const [drafting, setDrafting] = useState<string | null>(null);
   const [failed, setFailed] = useState<Record<string, string>>({});
 
@@ -32,8 +27,8 @@ export function useReviews(projects: string | undefined, onDone: (message: strin
       )
       .finally(() => {
         setDrafting(null);
-        reload();
+        onDrafted();
       });
   };
-  return { waiting: found?.waiting ?? [], problems: found?.problems ?? [], drafting, failed, draft };
+  return { drafting, failed, draft };
 }

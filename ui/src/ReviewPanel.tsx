@@ -2,7 +2,7 @@
 // you to read: nothing is posted to GitHub.
 import { useEffect, useState } from 'react';
 
-import { openReview, readReview, type Finding, type ShownReview, type Waiting } from './api';
+import { openPull, readReview, type Finding, type ShownReview, type Waiting } from './api';
 import { ErrorLine } from './ErrorLine';
 import { Icon } from './Icon';
 
@@ -79,7 +79,7 @@ export function ReviewPanel(props: Props) {
             type="button"
             className="issue-link layered"
             title="Open on GitHub"
-            onClick={() => void openReview(project, number).catch(() => {})}
+            onClick={() => void openPull(project, number).catch(() => {})}
           >
             Pull request #{number}
           </button>
