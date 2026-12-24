@@ -7,7 +7,7 @@ use crate::diff::{self, Shown};
 use crate::models::{self, OwnModels, Role};
 use crate::pipeline::Expected;
 use crate::state::State;
-use crate::task::{Plan, Project, Size, Task};
+use crate::task::{Conversation, Plan, Project, Size, Task};
 
 /// Said to the roles that write code.
 const LIKE_THE_PROJECT: &str = " Write code that reads like the code around it: the same naming, \
@@ -353,14 +353,73 @@ pub fn planner(task: &Task, project: &Project, risky_areas: &[String]) -> String
     )
 }
 
+/// What the rounds before came to, for an implementer that starts over in the same folder.
+fn rounds_text(task: &Task) -> String {
+    let State::Implementing { round } = task.state else {
+        return String::new();
+    };
+    if task.results.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(
+        "\nThis is round {round} of {}. Agents have worked on this task before and their work is \
+         in the folder: build on it. How earlier rounds ended:\n",
+        task.max_rounds
+    );
+    let latest = task.results.len().saturating_sub(6);
+    for result in &task.results[latest..] {
+        text.push_str(&format!("- {result}\n"));
+    }
+    text
+}
+
+/// Sent to the implementer's finished conversation: it has the task and knows its changes.
+pub fn implementer_again(task: &Task, before: &Conversation) -> String {
+    let mut text =
+        String::from("There is more to do on this task. Your changes so far are in the folder.\n");
+    let said = task.handover.as_deref().map_or("", str::trim);
+    if task.tests_commit != before.tests && !said.is_empty() {
+        text.push_str(&format!(
+            "\nThe tests have changed since. The tester reports:\n{said}\n"
+        ));
+    }
+    text.push_str(&feedback_text(task));
+    text.push_str(&notes_text(task));
+    text.push_str("\nRun the checks yourself, then give your answer.\n");
+    text
+}
+
+/// Sent to the reviewer's finished conversation. `since` is the diff from `from`, the commit
+/// it last saw.
+pub fn reviewer_again(task: &Task, from: &str, since: &str) -> String {
+    let check_report = task.check_report.as_deref().unwrap_or("no checks were run");
+    let diff = diff::shown(since, Some(&format!("git diff {from} HEAD --"))).text;
+    format!(
+        "The change has been worked on since your review. This is what changed since then:\n\
+         <diff>\n{diff}\n</diff>\n\nCheck results:\n{check_report}\n{}{}\nJudge every \
+         \"Done when\" item again, as the change stands now, and report the findings that still \
+         hold.\n",
+        warnings_text(task),
+        notes_text(task),
+    )
+}
+
+fn warnings_text(task: &Task) -> String {
+    task.warnings
+        .iter()
+        .map(|w| format!("Look at this: {w}\n"))
+        .collect()
+}
+
 /// `files` are what the plan names, already laid out.
 pub fn worker(task: &Task, project: &Project, files: &str) -> String {
     let plan = task.plan.as_ref().map(plan_text).unwrap_or_default();
     format!(
-        "{}{plan}{}{files}{}{}",
+        "{}{plan}{}{files}{}{}{}",
         task_text(task),
         handed_over(task),
         checks_text(project),
+        rounds_text(task),
         feedback_text(task)
     )
 }
@@ -428,11 +487,7 @@ pub fn reviewer(task: &Task, from: &str, diff: &str, files: &str) -> String {
     let check_report = task.check_report.as_deref().unwrap_or("no checks were run");
     let diff = diff::shown(diff, Some(&format!("git diff {from} HEAD --"))).text;
     let plan = task.plan.as_ref().map(plan_text).unwrap_or_default();
-    let warnings: String = task
-        .warnings
-        .iter()
-        .map(|w| format!("Look at this: {w}\n"))
-        .collect();
+    let warnings = warnings_text(task);
     format!(
         "{}{plan}{files}\nCheck results:\n{check_report}\n{warnings}\n<diff>\n{diff}\n</diff>\n",
         task_text(task),

@@ -28,7 +28,7 @@ use crate::skills;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{
-    Answered, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType,
+    Answered, Conversation, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType,
 };
 use crate::tools;
 use crate::worker::now;
@@ -36,6 +36,11 @@ use crate::worker::now;
 /// Never committed, whatever the project's .gitignore says.
 pub(crate) const ALWAYS_EXCLUDED: &str = "node_modules/\ntarget/\n.venv/\n__pycache__/\n*.pyc\n\
                                .pytest_cache/\n.yarn/cache/\n.pnpm-store/\n.bigpace-screenshots/\n";
+
+/// How long after its run a finished conversation is gone on with. Runs are cached for an
+/// hour: within it, reading a conversation again costs little, and after it starting over does
+/// no worse.
+const KEEP_WARM: u64 = 50 * 60;
 
 /// Automatic continues in a row, after usage limits, before a person is asked.
 const MAX_RESUMES: u32 = 3;
@@ -222,11 +227,26 @@ impl Engine<'_> {
         Ok(None)
     }
 
+    /// The conversation a new run of this role may go on with: finished on the model that would
+    /// run now, and not long ago.
+    fn earlier(&self, task: &Task, role: Role, last_round: bool) -> Result<Option<Conversation>> {
+        let model = models::of_task(task, &self.store.settings()?.models, role, last_round);
+        Ok(task
+            .conversations
+            .get(role.name())
+            .filter(|before| before.model == model)
+            .filter(|before| now().saturating_sub(before.ended) < KEEP_WARM)
+            .cloned())
+    }
+
+    /// `again` is the session of an earlier round and what to say to it, to go on with it.
+    /// Without one, or where a run was cut off, `prompt` is not what is sent.
     fn ask<T: DeserializeOwned>(
         &self,
         task: &mut Task,
         role: Role,
         prompt: String,
+        again: Option<(String, String)>,
         last_round: bool,
     ) -> Result<Answer<T>> {
         let step = format!("{:?}", task.state);
@@ -249,9 +269,16 @@ impl Engine<'_> {
         }
         let model = models::of_task(task, &self.store.settings()?.models, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
+        let mut continued = false;
         let mut request = |billing| -> Result<AgentRequest> {
             let number = self.store.history(task.id)?.len();
-            let resume = self.store.session(task.id, &step)?;
+            // a run that was cut off comes before an earlier round's
+            let (resume, prompt) = match (self.store.session(task.id, &step)?, &again) {
+                (Some(session), _) => (Some(session), prompts::resume(task)),
+                (None, Some((session, said))) => (Some(session.clone()), said.clone()),
+                (None, None) => (None, prompt.clone()),
+            };
+            continued = resume.is_some();
             let started = if resume.is_some() {
                 "continued"
             } else {
@@ -271,10 +298,7 @@ impl Engine<'_> {
                 role,
                 model,
                 effort,
-                prompt: match &resume {
-                    Some(_) => prompts::resume(task),
-                    None => prompt.clone(),
-                },
+                prompt,
                 instructions: prompts::instructions(
                     role,
                     project_instructions.as_deref(),
@@ -291,13 +315,17 @@ impl Engine<'_> {
                 billing,
             })
         };
+        let mut session = None;
         let ran = billing::run(
             self.store,
             self.agent,
             task.id,
             now(),
             &mut request,
-            &mut |session| self.store.set_session(task.id, &step, session),
+            &mut |id| {
+                session = Some(id.to_string());
+                self.store.set_session(task.id, &step, id)
+            },
         )?;
         let (billing, report) = match ran {
             // the limit is the account's: one task hitting it holds back the others
@@ -331,6 +359,18 @@ impl Engine<'_> {
             AgentEnd::Ok(value) => {
                 task.limit_hits = 0;
                 let answer = parse(role, value.clone())?;
+                if matches!(role, Role::Implementer | Role::Reviewer)
+                    && let Some(session) = session
+                {
+                    let before = Conversation {
+                        session,
+                        model: model.into(),
+                        ended: now(),
+                        tests: task.tests_commit.clone(),
+                        commit: self.repo(task).head()?,
+                    };
+                    task.conversations.insert(role.name().into(), before);
+                }
                 task.answered = Some(Answered { step, value });
                 Answer::Got(answer)
             }
@@ -346,8 +386,20 @@ impl Engine<'_> {
             AgentEnd::Blocked(reason) | AgentEnd::Unpaid(reason) => {
                 Answer::Stop(Event::Stuck(Need::Blocked { reason }))
             }
-            AgentEnd::Failed(reason) => Answer::Stop(Event::Stuck(Need::StepFailed { reason })),
+            AgentEnd::Failed(reason) => {
+                // the conversation may be what fails: the next run starts over
+                if continued {
+                    self.forget(task, role)?;
+                }
+                Answer::Stop(Event::Stuck(Need::StepFailed { reason }))
+            }
         })
+    }
+
+    /// Makes the next run of this role start a new conversation.
+    fn forget(&self, task: &mut Task, role: Role) -> Result<()> {
+        task.conversations.remove(role.name());
+        self.store.clear_session(task.id)
     }
 
     /// Has an agent read the project and suggest how to work on the task. It changes settings
@@ -362,7 +414,7 @@ impl Engine<'_> {
         task.base_commit = Some(self.repo(task).head()?);
         let own = self.store.settings()?.models;
         let prompt = prompts::setup(task, project, &self.risky_areas(project)?, &own);
-        let answer = self.ask(task, Role::Setup, prompt, false);
+        let answer = self.ask(task, Role::Setup, prompt, None, false);
         task.base_commit = None;
         // the folder was only there to be read
         let removed = self.sandbox.remove(&key);
@@ -453,6 +505,7 @@ impl Engine<'_> {
         task.warnings.extend(behind);
         task.results.clear();
         task.formatters.clear();
+        task.conversations.clear();
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
         match project.gate {
@@ -577,7 +630,7 @@ impl Engine<'_> {
 
     fn plan(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let prompt = prompts::planner(task, project, &self.risky_areas(project)?);
-        let mut plan: Plan = match self.ask(task, Role::Planner, prompt, false)? {
+        let mut plan: Plan = match self.ask(task, Role::Planner, prompt, None, false)? {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
@@ -755,7 +808,7 @@ impl Engine<'_> {
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(ControlFlow::Break(stuck));
         }
-        let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, false)? {
+        let answer: WorkerAnswer = match self.ask(task, Role::Tester, prompt, None, false)? {
             Answer::Got(answer) => answer,
             Answer::Stop(event) => return Ok(ControlFlow::Break(event)),
         };
@@ -811,7 +864,11 @@ impl Engine<'_> {
             return Ok(stuck);
         }
         let last = round >= task.max_rounds;
-        let answer: WorkerAnswer = match self.ask(task, Role::Implementer, prompt, last)? {
+        let again = self.earlier(task, Role::Implementer, last)?.map(|before| {
+            let said = prompts::implementer_again(task, &before);
+            (before.session, said)
+        });
+        let answer: WorkerAnswer = match self.ask(task, Role::Implementer, prompt, again, last)? {
             Answer::Got(answer) => answer,
             Answer::Stop(event) => return Ok(event),
         };
@@ -834,6 +891,7 @@ impl Engine<'_> {
                 }));
             }
             // The attempt is built on a test that may be wrong: start again from the commit.
+            task.conversations.clear();
             self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
             self.sandbox.git(&key, &["clean", "-fdq"])?;
             task.feedback = Some(format!(
@@ -1003,13 +1061,22 @@ impl Engine<'_> {
         let from = self.reviewed_from(task)?;
         let diff = self.repo(task).diff(&from)?;
         let prompt = prompts::reviewer(task, &from, &diff, &self.files_for(task, For::Reviewer));
-        let mut review: Review = match self.ask(task, Role::Reviewer, prompt, false)? {
+        let again = match self.earlier(task, Role::Reviewer, false)? {
+            Some(before) => {
+                let since = self.repo(task).diff(&before.commit)?;
+                let said = prompts::reviewer_again(task, &before.commit, &since);
+                Some((before.session, said))
+            }
+            None => None,
+        };
+        let mut review: Review = match self.ask(task, Role::Reviewer, prompt, again, false)? {
             Answer::Got(review) => review,
             Answer::Stop(event) => return Ok(event),
         };
         if review.done_when.len() != task.done_when.len() {
             // no use starting a retry from this answer
             task.answered = None;
+            self.forget(task, Role::Reviewer)?;
             bail!("the reviewer didn't judge every \"Done when\" item");
         }
         for finding in &mut review.findings {

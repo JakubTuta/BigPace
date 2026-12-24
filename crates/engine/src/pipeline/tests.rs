@@ -1135,6 +1135,94 @@ fn a_finding_about_a_test_goes_to_the_tester_and_keeps_the_round() {
 }
 
 #[test]
+fn a_later_round_goes_on_with_the_conversation_until_the_model_changes() {
+    let wrong = || implementer(vec![("feature.txt", "nope")]);
+    let turns = vec![
+        plan("feature"),
+        tester(),
+        wrong(),
+        wrong(),
+        good_implementer(),
+    ];
+    let fixture = Fixture::new(false, turns);
+    fixture.more(vec![reviewer(true)]);
+    assert_eq!(fixture.run().state, State::Done);
+
+    let resumed = fixture.agent.resumed.borrow();
+    let prompts = fixture.agent.prompts.borrow();
+    assert_eq!(resumed[3].as_deref(), Some("session-3"));
+    assert!(
+        prompts[3].starts_with("There is more to do") && prompts[3].contains("Fix this first"),
+        "{}",
+        prompts[3]
+    );
+    // the last round is another model's, which is told what it walks into
+    assert_eq!(resumed[4], None);
+    assert!(
+        prompts[4].contains("This is round 3 of 3")
+            && prompts[4].contains("- Round 2: tests failed"),
+        "{}",
+        prompts[4]
+    );
+}
+
+#[test]
+fn a_second_review_is_shown_only_what_changed_since_the_first() {
+    let turns = vec![plan("docs"), good_implementer(), reviewer(false)];
+    let fixture = Fixture::new(false, turns);
+    let better = implementer(vec![("notes.txt", "more")]);
+    fixture.more(vec![better, reviewer(true)]);
+    assert_eq!(fixture.run().state, State::Done);
+
+    assert_eq!(
+        fixture.agent.resumed.borrow()[4].as_deref(),
+        Some("session-3")
+    );
+    let said = &fixture.agent.prompts.borrow()[4];
+    assert!(said.contains("Changed files (1):\n  notes.txt"), "{said}");
+    assert!(!said.contains("feature.txt  +"), "{said}");
+}
+
+#[test]
+fn a_failed_run_is_gone_on_with_once() {
+    let failed = || ending(Role::Planner, AgentEnd::Failed("it took too long".into()));
+    let fixture = Fixture::new(false, vec![failed()]);
+    fixture.run();
+    fixture.more(vec![failed()]);
+    fixture.run();
+    fixture.more(vec![plan("docs"), good_implementer(), reviewer(true)]);
+    assert_eq!(fixture.run().state, State::Done);
+    let resumed = fixture.agent.resumed.borrow();
+    assert_eq!(resumed[1].as_deref(), Some("session-1"));
+    assert_eq!(resumed[2], None);
+}
+
+#[test]
+fn a_conversation_is_gone_on_with_only_while_it_is_warm() {
+    let fixture = Fixture::new(false, vec![]);
+    let mut task = fixture.store.task(fixture.task).unwrap();
+    let mut before = Conversation {
+        session: "s".into(),
+        model: "sonnet".into(),
+        ended: now(),
+        tests: None,
+        commit: "c".into(),
+    };
+    let mut kept = |before: &Conversation, last_round| {
+        task.conversations
+            .insert("implementer".into(), before.clone());
+        let found = fixture
+            .engine()
+            .earlier(&task, Role::Implementer, last_round);
+        found.unwrap().is_some()
+    };
+    assert!(kept(&before, false));
+    assert!(!kept(&before, true), "the last round runs another model");
+    before.ended = now() - KEEP_WARM;
+    assert!(!kept(&before, false));
+}
+
+#[test]
 fn a_usage_limit_waits_and_continues_the_same_session() {
     let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
     let task = fixture.run();

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::state::State;
@@ -297,6 +299,20 @@ pub struct Check {
     pub command: String,
 }
 
+/// An agent's conversation that ran to its answer, which a later round of its role may go on
+/// with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Conversation {
+    pub session: String,
+    pub model: String,
+    /// When its run ended (Unix seconds).
+    pub ended: u64,
+    /// The task's `tests_commit` then.
+    pub tests: Option<String>,
+    /// The last commit then.
+    pub commit: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: u64,
@@ -362,6 +378,9 @@ pub struct Task {
     pub handover: Option<String>,
     #[serde(default)]
     pub answered: Option<Answered>,
+    /// The implementer's and the reviewer's last conversations, by the role's name.
+    #[serde(default)]
+    pub conversations: BTreeMap<String, Conversation>,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
     /// What the user said after adding the task: answers, retry notes, plan changes. Every
@@ -484,6 +503,7 @@ impl Task {
             formatters: Vec::new(),
             handover: None,
             answered: None,
+            conversations: BTreeMap::new(),
             warnings: Vec::new(),
             notes: Vec::new(),
             results: Vec::new(),

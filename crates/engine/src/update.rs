@@ -19,6 +19,8 @@ impl Engine<'_> {
         let base = self.forge.fetch(&project.repo, &into)?;
         let pushed = self.forge.fetch(&project.repo, &task.branch)?;
         self.open_folder(task, project, &pushed)?;
+        // what earlier conversations read is about to change under them
+        task.conversations.clear();
         let key = task.key();
         let repo = self.repo(task);
         self.sandbox

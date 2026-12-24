@@ -245,8 +245,9 @@ impl State {
             self,
             State::Waiting { .. }
                 | State::Paused { .. }
+                // a failed run, or one that hit its time limit, is not paid for twice
                 | State::NeedsYou {
-                    need: Need::Question { .. } | Need::ResumeFailed,
+                    need: Need::Question { .. } | Need::ResumeFailed | Need::StepFailed { .. },
                     ..
                 }
         )
