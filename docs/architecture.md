@@ -82,6 +82,7 @@ crates/engine/      all logic, no UI
   projects.rs       adding, changing and removing projects; the scout
   reviews.rs        drafts of reviews of teammates' pull requests
   questions.rs      questions about a project
+  today.rs          what waits for you, across projects
   notes.rs          meeting notes: the facts, the files and when they are due
   errand.rs         one agent run outside any task (scout, notes, review)
   github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it

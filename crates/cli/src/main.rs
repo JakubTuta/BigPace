@@ -25,6 +25,7 @@ use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
 use bigpace_engine::task::{Check, Effort, Finish, Gate, Model, Project, Task};
+use bigpace_engine::today;
 use bigpace_engine::tools;
 use bigpace_engine::worker;
 
@@ -55,6 +56,8 @@ enum Top {
         #[arg(long, value_name = "NUMBER", conflicts_with_all = ["question", "list"])]
         delete: Option<u64>,
     },
+    /// What waits for you: tasks, your pull requests, reviews and new issues, in all projects
+    Today,
     /// Open GitHub issues assigned to you that aren't tasks yet
     Inbox {
         #[arg(long)]
@@ -240,6 +243,7 @@ fn main() -> Result<()> {
             list,
             delete,
         } => ask(&store, &data, &project, question, list, delete),
+        Top::Today => what_waits(&store),
         Top::Inbox { project } => inbox(&store, project),
         Top::Reviews => waiting_reviews(&store),
         Top::Review {
@@ -370,6 +374,87 @@ fn interrupt(store: &Store, data: &Path, id: u64, request: Request) -> Result<()
     if request == Request::Stop {
         publish::disarm(store, &Gh, id)?;
     }
+    Ok(())
+}
+
+fn what_waits(store: &Store) -> Result<()> {
+    let ask = today::Ask {
+        pulls: &github::my_open_pulls,
+        reviews: &github::review_requests,
+        issues: &github::assigned_issues,
+    };
+    let found = today::today(store, worker::now(), &ask)?;
+    let part = |heading: &str, lines: Vec<String>| {
+        if !lines.is_empty() {
+            println!("{heading}");
+            for line in lines {
+                println!("  {line}");
+            }
+        }
+    };
+    let needs = found.needs.iter();
+    part(
+        "Needs you",
+        needs
+            .map(|row| {
+                format!(
+                    "#{}  {}  {}  ({})",
+                    row.id, row.project, row.title, row.short
+                )
+            })
+            .collect(),
+    );
+    let pulls = found.pulls.iter();
+    part(
+        "Your pull requests",
+        pulls
+            .map(|pull| {
+                let mut said = pull.held.clone();
+                if pull.draft {
+                    said.insert(0, "draft".into());
+                }
+                let said = match said.is_empty() {
+                    true => String::new(),
+                    false => format!("  ({})", said.join(", ")),
+                };
+                let task = pull
+                    .task
+                    .map(|id| format!("  task {id}"))
+                    .unwrap_or_default();
+                format!(
+                    "{}  #{}  {}{said}{task}",
+                    pull.project, pull.number, pull.title
+                )
+            })
+            .collect(),
+    );
+    let reviews = found.reviews.iter();
+    part(
+        "Reviews for you",
+        reviews
+            .map(|one| {
+                format!(
+                    "{}  #{}  {}  by {}",
+                    one.project, one.number, one.title, one.author
+                )
+            })
+            .collect(),
+    );
+    let issues = found.issues.iter();
+    part(
+        "New issues",
+        issues
+            .map(|issue| format!("{}  #{}  {}", issue.project, issue.number, issue.title))
+            .collect(),
+    );
+    let quiet = found.needs.is_empty()
+        && found.pulls.is_empty()
+        && found.reviews.is_empty()
+        && found.issues.is_empty();
+    if quiet && found.problems.is_empty() {
+        println!("Nothing waits for you.");
+    }
+    ensure!(found.problems.is_empty(), "{}", found.problems.join("\n"));
     Ok(())
 }
 

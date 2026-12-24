@@ -335,24 +335,30 @@ fn pulls(open: &Value, merged: &Value) -> Vec<Pull> {
     waiting.chain(done).collect()
 }
 
+fn listed_mine(repo: &str, state: &str, more: &[&str], fields: &str) -> Result<Value> {
+    let mut args = vec![
+        "pr", "list", "-R", repo, "--author", "@me", "--state", state, "--limit", "100",
+    ];
+    args.extend_from_slice(more);
+    args.extend(["--json", fields]);
+    gh_json(&args)
+}
+
+const OPEN_FIELDS: &str =
+    "number,title,isDraft,reviewDecision,reviewRequests,mergeable,statusCheckRollup";
+
+/// The user's open pull requests in a repository.
+pub fn my_open_pulls(repo: &str) -> Result<Vec<Pull>> {
+    let open = listed_mine(repo, "open", &[], OPEN_FIELDS)?;
+    Ok(pulls(&open, &Value::Null))
+}
+
 /// The user's pull requests in a repository: the open ones, and those merged since `since`,
 /// given as `2026-01-31T08:00:00Z`.
 pub fn my_pulls(repo: &str, since: &str) -> Result<Vec<Pull>> {
     let search = format!("merged:>={since}");
-    let listed = |state: &str, more: &[&str], fields: &str| {
-        let mut args = vec![
-            "pr", "list", "-R", repo, "--author", "@me", "--state", state, "--limit", "100",
-        ];
-        args.extend_from_slice(more);
-        args.extend(["--json", fields]);
-        gh_json(&args)
-    };
-    let open = listed(
-        "open",
-        &[],
-        "number,title,isDraft,reviewDecision,reviewRequests,mergeable,statusCheckRollup",
-    )?;
-    let merged = listed("merged", &["--search", &search], "number,title")?;
+    let open = listed_mine(repo, "open", &[], OPEN_FIELDS)?;
+    let merged = listed_mine(repo, "merged", &["--search", &search], "number,title")?;
     Ok(pulls(&open, &merged))
 }
 

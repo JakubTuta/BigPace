@@ -41,6 +41,7 @@ pub mod store;
 pub mod system;
 pub mod tabs;
 pub mod task;
+pub mod today;
 pub mod tools;
 pub mod update;
 pub mod worker;

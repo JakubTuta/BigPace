@@ -78,6 +78,7 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 
 | Command | What it does |
 |---|---|
+| `bigpace today` | All that waits for you, in every project: tasks, your pull requests, reviews and new issues |
 | `bigpace inbox` | Open issues assigned to you that aren't tasks yet (`--project` for one) |
 | `bigpace reviews` | Pull requests that ask for your review |
 | `bigpace review <project> <number>` | Drafts a review and prints it. Nothing is posted. `--saved` prints the last draft |
