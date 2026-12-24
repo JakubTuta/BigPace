@@ -33,6 +33,12 @@ Agents follow what your repository already tells coding agents. Big Pace reads i
 - **Large repositories:** instructions for subfolders and paths are included up to about 60,000 characters. Agents are given the names of the rest.
 - Files in `node_modules`, `vendor` and `third_party` are skipped.
 
+## Asking about a project
+
+Under the project's name on the Projects page, **Ask about this project** takes a question in your own words. An agent reads the code of the branch tasks start from and answers, naming files and lines. Nothing is changed or run. It takes a few minutes and uses your plan, one question at a time.
+
+Earlier answers stay listed, the newest first. An answer can be copied, turned into a task (**Make a task** opens New task with the question as its description) or deleted. From the command line: `bigpace ask`.
+
 ## Looking things up
 
 Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, and the one that drafts reviews, can then:

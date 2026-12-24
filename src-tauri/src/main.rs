@@ -7,6 +7,7 @@ mod issues;
 mod notes_page;
 mod notify;
 mod project_page;
+mod questions_page;
 mod reviews_page;
 mod settings_page;
 mod startup;
@@ -356,6 +357,9 @@ fn main() {
             reviews_page::read_review,
             reviews_page::draft_review,
             reviews_page::open_review,
+            questions_page::read_questions,
+            questions_page::ask_question,
+            questions_page::delete_question,
             notes_page::list_notes,
             notes_page::read_note,
             notes_page::save_note,

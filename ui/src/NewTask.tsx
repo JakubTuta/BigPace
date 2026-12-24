@@ -36,6 +36,7 @@ const empty: Draft = {
 /** What the form starts from, when not from what was last typed. */
 export type Seed =
   | { mode: 'issue'; issue: IssueDraft }
+  | { mode: 'question'; project: string; description: string }
   | { mode: 'edit' | 'copy'; id: number; form: TaskForm };
 
 /** The form as a task fills it in. */
@@ -48,6 +49,15 @@ function filledFromTask(form: TaskForm): Draft {
     criteria: form.done_when.length ? form.done_when : [''],
     note: form.note,
   };
+}
+
+/** What a seed puts into the form. */
+function filled(seed: Seed): Draft {
+  if (seed.mode === 'issue') return filledFrom(seed.issue);
+  if (seed.mode === 'question') {
+    return { ...empty, project: seed.project, description: seed.description };
+  }
+  return filledFromTask(seed.form);
 }
 
 /** The form as an issue fills it in. */
@@ -75,12 +85,12 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   // stays when the dialog closes
   const [own, setOwn] = useState(empty);
   const [quoted, setQuoted] = useState(empty);
-  const [filled, setFilled] = useState<Seed | null>(null);
+  const [used, setUsed] = useState<Seed | null>(null);
   const draft = seed ? quoted : own;
   const setDraft = seed ? setQuoted : setOwn;
   const editing = seed?.mode === 'edit' ? seed : null;
   // the issue the task comes from, and its text, which stays as GitHub had it
-  const issue = !seed
+  const issue = !seed || seed.mode === 'question'
     ? null
     : seed.mode === 'issue'
       ? { number: seed.issue.number, body: seed.issue.body, listed: seed.issue.done_when.length }
@@ -97,11 +107,11 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }));
 
   // each seed starts the form afresh, before anything is shown
-  if (seed !== filled) {
-    setFilled(seed);
+  if (seed !== used) {
+    setUsed(seed);
     setTried(false);
     if (seed) {
-      setQuoted(seed.mode === 'issue' ? filledFrom(seed.issue) : filledFromTask(seed.form));
+      setQuoted(filled(seed));
     }
   }
 

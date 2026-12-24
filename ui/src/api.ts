@@ -752,3 +752,29 @@ export function readIssue(project: string, number: number): Promise<IssueDraft> 
 export function openIssue(project: string, number: number): Promise<void> {
   return invoke('open_issue', { project, number });
 }
+
+/** A question about a project, and the answer an agent gave. */
+export interface Asked {
+  id: number;
+  project: string;
+  question: string;
+  /** Markdown. */
+  answer: string;
+  files: string[];
+  commit: string;
+  looked_up: string[];
+  /** When it was asked, as the person reads it. */
+  when: string;
+}
+
+export function readQuestions(project: string): Promise<Asked[]> {
+  return invoke<Asked[]>('read_questions', { project });
+}
+
+export function askQuestion(project: string, question: string): Promise<Asked> {
+  return invoke<Asked>('ask_question', { project, question });
+}
+
+export function deleteQuestion(id: number): Promise<void> {
+  return invoke('delete_question', { id });
+}

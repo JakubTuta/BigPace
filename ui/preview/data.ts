@@ -1,5 +1,6 @@
 // Made-up answers for preview.html, shaped by the same types as the real ones.
 import type {
+  Asked,
   Detail,
   Inbox,
   Overview,
@@ -148,6 +149,40 @@ const options: TaskOptions = {
   ],
 };
 
+const asked: Asked[] = [
+  {
+    id: 2,
+    project: 'demo',
+    question: 'Where is the login token checked, and what happens when it has expired?',
+    answer: [
+      'The token is checked in `src/auth/session.ts:42`, on every request.',
+      '',
+      'When it has expired:',
+      '',
+      '1. `refresh` is called once (`src/auth/session.ts:58`).',
+      '2. If that fails, the person is signed out.',
+      '',
+      '```ts',
+      'if (session.expired()) return refresh(session);',
+      '```',
+    ].join('\n'),
+    files: ['src/auth/session.ts', 'src/auth/refresh.ts'],
+    commit: '4fcc819a0c1e',
+    looked_up: [],
+    when: '2026-12-24 10:12',
+  },
+  {
+    id: 1,
+    project: 'demo',
+    question: 'What would break if the export used UTC?',
+    answer: 'Nothing that is tested.',
+    files: [],
+    commit: '908604c2b7d1',
+    looked_up: [],
+    when: '2026-12-22 16:40',
+  },
+];
+
 export const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   setup_needed: () => false,
   refresh_usage: () => null,
@@ -162,6 +197,7 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
   read_inbox: () => inbox,
   read_reviews: () => reviews,
   read_review: () => null,
+  read_questions: () => asked,
   list_notes: () => [],
   new_task_options: () => options,
 };

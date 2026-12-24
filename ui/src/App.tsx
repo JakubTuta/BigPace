@@ -440,6 +440,10 @@ export function App() {
           overview={overview}
           onToast={toast.show}
           onChanged={refresh}
+          onMakeTask={(project, description) => {
+            setSeed({ mode: 'question', project, description });
+            setAdding(true);
+          }}
         />
         <Notes shown={page === 'notes'} onToast={toast.show} />
         <Settings shown={page === 'settings'} fixing={fixing} onShown={fixed} />

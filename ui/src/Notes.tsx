@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   listNotes,
@@ -11,6 +11,7 @@ import {
   type NoteKind,
 } from './api';
 import { ErrorLine } from './ErrorLine';
+import { Markdown } from './Markdown';
 import { moveFocus } from './TaskList';
 
 const kinds: { value: NoteKind; label: string }[] = [
@@ -37,40 +38,6 @@ function today() {
   const now = new Date();
   const two = (value: number) => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
-}
-
-/** The headings, lists and paragraphs of a note. Anything else is shown as it is written. */
-function Markdown({ text }: { text: string }) {
-  const blocks: ReactNode[] = [];
-  let items: string[] = [];
-  const endList = () => {
-    if (items.length === 0) return;
-    blocks.push(
-      <ul key={blocks.length}>
-        {items.map((item, index) => (
-          <li key={index}>{item}</li>
-        ))}
-      </ul>,
-    );
-    items = [];
-  };
-  for (const line of text.split(/\r?\n/)) {
-    const item = /^\s*[-*] (.*)$/.exec(line);
-    if (item) {
-      items.push(item[1]);
-      continue;
-    }
-    endList();
-    const heading = /^(#{1,6}) (.*)$/.exec(line);
-    if (heading) {
-      const Tag = heading[1].length === 1 ? 'h1' : 'h2';
-      blocks.push(<Tag key={blocks.length}>{heading[2]}</Tag>);
-    } else if (line.trim()) {
-      blocks.push(<p key={blocks.length}>{line}</p>);
-    }
-  }
-  endList();
-  return <article className="note">{blocks}</article>;
 }
 
 /** What was typed over a note, and the text it was typed over. */
