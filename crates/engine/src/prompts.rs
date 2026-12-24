@@ -141,7 +141,10 @@ pub fn instructions(
              cause harm. Blocking too: breaking a rule that the instructions below state, and \
              writing again what the project already has. Look for that. Your own style \
              preferences are not blocking. Set tests true on a finding that a test is \
-             missing, wrong or weakened: a tester writes those, not the implementer."
+             missing, wrong or weakened: a tester writes those, not the implementer. Set fix \
+             true on a finding that isn't blocking but is small and clearly right: those are \
+             fixed once before the change is finished. Leave it false for a matter of taste, \
+             or where the person should decide."
         }
     };
     let mut text = format!("{role_text}{ask}");
@@ -605,7 +608,7 @@ pub fn schema(role: Role) -> Value {
                 )},
                 "findings": {"type": "array", "items": object(
                     json!({"blocking": {"type": "boolean"}, "file": text, "description": text,
-                        "tests": {"type": "boolean"}}),
+                        "tests": {"type": "boolean"}, "fix": {"type": "boolean"}}),
                     json!(["blocking", "description"]),
                 )},
             }),

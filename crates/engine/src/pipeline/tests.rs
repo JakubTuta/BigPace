@@ -1265,6 +1265,93 @@ fn only_the_implementer_of_a_project_with_setup_can_install() {
     assert_eq!(*with.agent.installs.borrow(), [false, true, false]);
 }
 
+/// A review that passes, with one small thing to fix.
+fn small_finding(file: &str) -> Turn {
+    let finding = json!({"blocking": false, "fix": true, "file": file,
+        "description": "name it better"});
+    ending(
+        Role::Reviewer,
+        AgentEnd::Ok(json!({
+            "summary": "good",
+            "done_when": [{"met": true, "evidence": "e"}],
+            "findings": [finding],
+        })),
+    )
+}
+
+/// The files of the finished branch.
+fn finished(fixture: &Fixture, task: &Task) -> String {
+    fixture.project(&["ls-tree", "-r", "--name-only", &task.branch])
+}
+
+#[test]
+fn small_findings_are_fixed_once_before_the_task_ends() {
+    let turns = vec![
+        plan("docs"),
+        good_implementer(),
+        small_finding("feature.txt"),
+    ];
+    let fixture = Fixture::new(false, turns);
+    let fix = implementer(vec![("notes.txt", "tidied")]);
+    // what the second review still finds goes in the text, not round again
+    fixture.more(vec![fix, small_finding("notes.txt")]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert!(finished(&fixture, &task).contains("notes.txt"));
+    assert_eq!(
+        task.results.len(),
+        2,
+        "no round of its own: {:?}",
+        task.results
+    );
+    let said = &fixture.agent.prompts.borrow()[3];
+    assert!(
+        said.contains("name it better") && said.contains("change nothing"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_fix_of_small_findings_that_goes_wrong_leaves_what_passed() {
+    let asking = Turn {
+        end: AgentEnd::Ok(json!({"summary": "", "question": "Which name?"})),
+        ..implementer(vec![("notes.txt", "half")])
+    };
+    let worse = implementer(vec![("notes.txt", "worse")]);
+    for rest in [vec![asking], vec![worse, reviewer(false)]] {
+        let turns = vec![
+            plan("docs"),
+            good_implementer(),
+            small_finding("feature.txt"),
+        ];
+        let fixture = Fixture::new(false, turns);
+        fixture.more(rest);
+        let task = fixture.run();
+        assert_eq!(task.state, State::Done);
+        assert!(fixture.all_turns_used());
+        assert!(!finished(&fixture, &task).contains("notes.txt"));
+        assert_eq!(task.review.unwrap().summary, "good");
+        let history = fixture.store.history(fixture.task).unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|entry| entry.text.contains("didn't work out"))
+        );
+    }
+}
+
+#[test]
+fn a_small_finding_about_a_test_stays_in_the_text() {
+    let turns = vec![
+        plan("docs"),
+        good_implementer(),
+        small_finding("tests/a.rs"),
+    ];
+    let fixture = Fixture::new(false, turns);
+    assert_eq!(fixture.run().state, State::Done);
+}
+
 #[test]
 fn a_usage_limit_waits_and_continues_the_same_session() {
     let fixture = Fixture::new(false, vec![limit(Role::Planner)]);

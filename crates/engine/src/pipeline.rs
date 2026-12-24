@@ -30,7 +30,8 @@ use crate::skills;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{
-    Answered, Conversation, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType,
+    Answered, Conversation, Gate, Models, Plan, Polish, Project, Review, SetupNotes, Size, Task,
+    TaskType,
 };
 use crate::tools;
 use crate::worker::now;
@@ -151,11 +152,15 @@ impl Engine<'_> {
             if result.is_ok() {
                 task.answered = None;
             }
-            let event = result.unwrap_or_else(|error| {
+            let mut event = result.unwrap_or_else(|error| {
                 Event::Stuck(Need::StepFailed {
                     reason: format!("{error:#}"),
                 })
             });
+            if let Some(why) = spoils_polish(&task, &event) {
+                self.drop_polish(&mut task, &why)?;
+                event = Event::PolishDropped;
+            }
             self.apply(&mut task, event)?;
         }
         Ok(task)
@@ -412,6 +417,29 @@ impl Engine<'_> {
         })
     }
 
+    /// Goes back to what passed review, where fixing its small findings didn't work out.
+    fn drop_polish(&self, task: &mut Task, why: &str) -> Result<()> {
+        let Some(polish) = task.polish.take() else {
+            return Ok(());
+        };
+        let reset = ["reset", "-q", "--hard", &polish.commit];
+        self.sandbox.git(&task.key(), &reset)?;
+        self.restore_folder(task)?;
+        task.review = Some(polish.review);
+        task.check_report = polish.check_report;
+        task.handover = polish.handover;
+        task.feedback = None;
+        task.answered = None;
+        task.conversations.clear();
+        self.note(
+            task,
+            &format!(
+                "fixing the small findings didn't work out, {why}: finishing with what passed \
+                 review"
+            ),
+        )
+    }
+
     /// Makes the next run of this role start a new conversation.
     fn forget(&self, task: &mut Task, role: Role) -> Result<()> {
         task.conversations.remove(role.name());
@@ -522,6 +550,8 @@ impl Engine<'_> {
         task.results.clear();
         task.formatters.clear();
         task.conversations.clear();
+        task.polish = None;
+        task.polished = false;
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
         match project.gate {
@@ -666,6 +696,10 @@ impl Engine<'_> {
 
     /// How a round ended: kept for the panel, and put in the timeline.
     pub(crate) fn record(&self, task: &mut Task, round: u32, ended: &str) -> Result<()> {
+        // a pass over a change that passed is no round, and mustn't read as one that failed
+        if task.polish.is_some() {
+            return self.note(task, &format!("fixing small findings: {ended}"));
+        }
         let line = format!("Round {round}: {ended}");
         self.note(task, &line)?;
         task.results.push(line);
@@ -896,7 +930,8 @@ impl Engine<'_> {
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(stuck);
         }
-        let last = round >= task.max_rounds;
+        // fixing small findings is no last attempt, whatever round it follows
+        let last = round >= task.max_rounds && task.polish.is_none();
         let again = self.earlier(task, Role::Implementer, last)?.map(|before| {
             let said = prompts::implementer_again(task, &before);
             (before.session, said)
@@ -1045,6 +1080,10 @@ impl Engine<'_> {
             title
         };
         let committed = repo.commit(author(project), &message)?;
+        if !committed && task.polish.is_some() {
+            self.drop_polish(task, "nothing was changed")?;
+            return Ok(Event::PolishDropped);
+        }
         // a change asked of a pull request, and all that was done for it has been undone
         if !committed && !undone.is_empty() && task.pr.is_some() {
             task.feedback = Some(problems);
@@ -1141,12 +1180,50 @@ impl Engine<'_> {
             };
             self.record(task, round, &ended)?;
         }
+        let small: Vec<String> = review
+            .findings
+            .iter()
+            .filter(|f| !f.blocking && f.fix && !(gated && f.tests))
+            .map(|f| format!("- {} {}\n", f.file, f.description))
+            .collect();
+        if passes && !task.polished && !small.is_empty() {
+            task.polished = true;
+            task.polish = Some(Polish {
+                commit: self.repo(task).head()?,
+                review: review.clone(),
+                check_report: task.check_report.clone(),
+                handover: task.handover.clone(),
+            });
+            task.feedback = Some(format!(
+                "The change passed review. Fix these small things too, and change nothing \
+                 else:\n{}",
+                small.concat()
+            ));
+            task.review = Some(review);
+            return Ok(Event::Polish);
+        }
+        if passes {
+            task.polish = None;
+        }
         task.review = Some(review);
         Ok(if passes {
             Event::ReviewPassed
         } else {
             Event::ReviewFailed { tests }
         })
+    }
+}
+
+/// Why a pass over small findings is given up, if this is how it ends. It can't stop a task,
+/// except where a safety rule was broken: that the person must see.
+fn spoils_polish(task: &Task, event: &Event) -> Option<String> {
+    task.polish.as_ref()?;
+    match event {
+        Event::ChecksFailed => Some("the checks failed".into()),
+        Event::ReviewFailed { .. } => Some("the review found problems".into()),
+        Event::Stuck(Need::Blocked { .. }) => None,
+        Event::Stuck(need) => Some(need.in_a_line(task.max_rounds)),
+        _ => None,
     }
 }
 

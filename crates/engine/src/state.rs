@@ -167,6 +167,10 @@ pub enum Event {
         /// A test is missing or wrong, so the tester goes first.
         tests: bool,
     },
+    /// The review passed, and left small things to fix first.
+    Polish,
+    /// Fixing them didn't work out: what passed the review is what is finished.
+    PolishDropped,
     Exported,
     /// The person asked for the pull request to be brought up to date.
     Update,
@@ -435,6 +439,11 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
                 next => next,
             }
         }
+        // no round of its own: the change has passed already
+        (Reviewing { round }, Event::Polish) => Implementing { round: *round },
+        (Implementing { round } | Reviewing { round }, Event::PolishDropped) => {
+            Finishing { round: *round }
+        }
         (Finishing { .. }, Event::Exported) => Done,
         (Finishing { round }, Event::Published) => Checking { round: *round },
         (Checking { .. }, Event::CiPassed) => PrOpen,
@@ -613,6 +622,19 @@ mod tests {
         // a task saved before rounds were kept there
         let old: State = serde_json::from_str(r#"{"name":"writing_tests"}"#).unwrap();
         assert_eq!(old, State::WritingTests { round: 1 });
+    }
+
+    #[test]
+    fn fixing_small_findings_uses_no_round_and_can_be_given_up() {
+        let last = State::Reviewing { round: 3 };
+        let polishing = step(last.clone(), Event::Polish);
+        assert_eq!(polishing, State::Implementing { round: 3 });
+        for state in [polishing, last] {
+            assert_eq!(
+                step(state, Event::PolishDropped),
+                State::Finishing { round: 3 }
+            );
+        }
     }
 
     #[test]

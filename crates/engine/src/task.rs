@@ -313,6 +313,17 @@ pub struct Conversation {
     pub commit: String,
 }
 
+/// One more pass over a change that passed review, to fix its small findings. It is given up,
+/// and what was reviewed kept, if anything goes wrong.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Polish {
+    /// The commit that passed, and what was known about it then.
+    pub commit: String,
+    pub review: Review,
+    pub check_report: Option<String>,
+    pub handover: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: u64,
@@ -381,6 +392,12 @@ pub struct Task {
     /// The implementer's and the reviewer's last conversations, by the role's name.
     #[serde(default)]
     pub conversations: BTreeMap<String, Conversation>,
+    /// Set while its small findings are being fixed.
+    #[serde(default)]
+    pub polish: Option<Polish>,
+    /// That was done, or tried: there is only one such pass.
+    #[serde(default)]
+    pub polished: bool,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
     /// What the user said after adding the task: answers, retry notes, plan changes. Every
@@ -504,6 +521,8 @@ impl Task {
             handover: None,
             answered: None,
             conversations: BTreeMap::new(),
+            polish: None,
+            polished: false,
             warnings: Vec::new(),
             notes: Vec::new(),
             results: Vec::new(),
@@ -638,6 +657,9 @@ pub struct Finding {
     /// About a test that is missing or wrong, which only the tester may write.
     #[serde(default)]
     pub tests: bool,
+    /// Not blocking, but small and clearly right: fixed once before the task ends.
+    #[serde(default)]
+    pub fix: bool,
 }
 
 impl Finding {
@@ -687,6 +709,7 @@ mod tests {
             file: String::new(),
             description: "bug".into(),
             tests: false,
+            fix: false,
         });
         assert!(!review.passes(1));
     }
