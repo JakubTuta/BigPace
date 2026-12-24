@@ -157,7 +157,7 @@ claude -p --output-format stream-json --verbose
 
 **Dependencies.** The implementer's commands have no network. Where the project has a setup command, the app serves a tool that runs it, with package registries only ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)).
 
-**Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer and review also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
+**Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer, review and question also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
 
 **Connected servers** are remote MCP servers the person added in Settings. The app is their client and serves the ticked tools of those a project turns on the same way, never one the server says changes something, and none to the review of a teammate's pull request ([0048](decisions/0048-connected-servers.md)).
 

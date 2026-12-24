@@ -70,13 +70,13 @@ Earlier answers stay listed, the newest first. An answer can be copied, turned i
 
 ## Looking things up
 
-Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, and the one that drafts reviews, can then:
+Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, the one that drafts reviews and the one that answers [questions about the project](#asking-about-a-project) can then:
 
 - search the web,
 - get a library's current documentation from [Context7](https://context7.com),
 - read pages of the sites listed under **Settings > Documentation**.
 
-It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page. Commands in the sandbox stay offline either way.
+It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page, and in the app an answer to your question ends with what was looked up. Commands in the sandbox stay offline either way.
 
 Context7 answers a limited number of questions a month without a key. With a free key from their site in the `CONTEXT7_API_KEY` environment variable, it answers more. Restart the app after setting it.
 
