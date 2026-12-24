@@ -14,7 +14,7 @@ use crate::task::{Gate, Task};
 use crate::worker::now;
 
 /// Moves a task that nobody is working on, and records it in its history.
-fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
+pub(crate) fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
     let keeps = matches!(event, Event::Retried | Event::LimitReset | Event::Started);
     // setup starts over: what the task was waiting for belongs to the last one
     if event == Event::SetUp {
@@ -62,10 +62,10 @@ pub fn release(store: &Store, now: u64) -> Result<()> {
     Ok(())
 }
 
-/// Takes the stopped tasks out of a queue, so that the next one can start.
+/// Takes the stopped and taken over tasks out of a queue, so that the next one can start.
 pub fn continue_queue(store: &Store, name: &str) -> Result<()> {
     for task in store.tasks()? {
-        if task.queue.as_deref() == Some(name) && matches!(task.state, State::Stopped { .. }) {
+        if task.queue.as_deref() == Some(name) && queue::given_up(&task.state) {
             store.log(task.id, &format!("the queue {name} went on without it"))?;
             store.update_task(task.id, |task| {
                 task.queue = None;
@@ -182,6 +182,9 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
             | State::Waiting { .. } => move_task(store, task, Event::Retried)?,
             State::PlanReady => bail!("the plan is waiting: bigpace task approve {id}"),
             State::Done | State::Merged => bail!("task {id} is already done"),
+            State::TakenOver { .. } => {
+                bail!("you took task {id} over: make a new task to have agents work on it again")
+            }
             _ => {}
         }
         if let Some(note) = &note {

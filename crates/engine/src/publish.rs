@@ -19,7 +19,7 @@ const SETTLE: u64 = 60;
 const NO_CI: u64 = 120;
 
 /// Files under this run on GitHub with the repository's secrets as soon as they are pushed.
-const CI_FOLDER: &str = ".github/";
+pub(crate) const CI_FOLDER: &str = ".github/";
 
 impl Engine<'_> {
     pub(crate) fn finish(&self, task: &mut Task, project: &Project) -> Result<Event> {
@@ -196,7 +196,9 @@ impl Engine<'_> {
                 State::Checking { .. } => true,
                 State::PrOpen => all,
                 // only to notice that you merged it anyway
-                State::NeedsYou { .. } | State::Stopped { .. } => all && task.pr.is_some(),
+                State::NeedsYou { .. } | State::Stopped { .. } | State::TakenOver { .. } => {
+                    all && task.pr.is_some()
+                }
                 _ => false,
             };
             if !wanted {
@@ -489,13 +491,13 @@ impl Engine<'_> {
     }
 }
 
-/// The folder of the user's repository that has `branch` checked out, if one does. Git won't
-/// update a branch under somebody's feet.
 fn pushed_why() -> String {
     "Somebody has added commits to the branch on GitHub. Update brings them in.".into()
 }
 
-fn checked_out_in(repo: &Path, branch: &str) -> Result<Option<String>> {
+/// The folder of the user's repository that has `branch` checked out, if one does. Git won't
+/// update a branch under somebody's feet.
+pub(crate) fn checked_out_in(repo: &Path, branch: &str) -> Result<Option<String>> {
     let list = projects::git(repo, &["worktree", "list", "--porcelain"])?;
     let wanted = format!("branch refs/heads/{branch}");
     let mut folder = "";

@@ -297,6 +297,7 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         ),
         State::Paused { .. } => (Waiting, Icon::Paused, "Paused".into()),
         State::Stopped { .. } => (Done, Icon::Stopped, "Stopped".into()),
+        State::TakenOver { .. } => (Done, Icon::Stopped, "Taken over".into()),
         State::Done => (Done, Icon::Done, "Branch kept".into()),
         State::Merged => (Done, Icon::Done, "Merged".into()),
     })

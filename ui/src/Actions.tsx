@@ -141,9 +141,10 @@ export function Actions(props: Props) {
   const ask = asked?.action.ask;
   const main = icon === 'needs' ? 'attention' : 'neutral';
   const others = detail.actions.filter((action) => action.kind !== 'answer');
-  // one button stands out: never a second one, and never a lone "Stop"
+  // one button stands out: never a second one, and never one that only ends the task
+  const ends = (kind: Action['kind']) => kind === 'stop' || kind === 'take_over';
   const loud = (action: Action, index: number) =>
-    index === 0 && !row && !answering && !detail.confirm_setup && action.kind !== 'stop';
+    index === 0 && !row && !answering && !detail.confirm_setup && !ends(action.kind);
   const buttons = (
     <>
       {answering && (

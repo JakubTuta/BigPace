@@ -11,6 +11,7 @@ use crate::publish;
 use crate::sandbox::Sandbox;
 use crate::state::{Need, State};
 use crate::store::{Request, Store};
+use crate::takeover;
 
 /// What a button may need beyond the database.
 pub struct Outside<'a> {
@@ -176,6 +177,7 @@ fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result
                 "Stopped. The work so far is kept.".into()
             }
         }
+        Kind::TakeOver => takeover::take_over(store, sandbox, forge, id)?,
         Kind::Update => {
             commands::update(store, id)?;
             publish::disarm(store, forge, id)?;

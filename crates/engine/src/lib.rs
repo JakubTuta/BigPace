@@ -43,6 +43,7 @@ pub mod stats;
 pub mod store;
 pub mod system;
 pub mod tabs;
+pub mod takeover;
 pub mod task;
 pub mod today;
 pub mod tools;

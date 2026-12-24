@@ -26,6 +26,7 @@ use bigpace_engine::settings::{self, Settings};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
 use bigpace_engine::store::{self, Request, Store};
+use bigpace_engine::takeover;
 use bigpace_engine::task::{Check, Effort, Finish, Gate, Model, Project, Task};
 use bigpace_engine::today;
 use bigpace_engine::tools;
@@ -239,6 +240,10 @@ enum TaskCommand {
     },
     /// Stop a task; its work so far is kept
     Stop {
+        id: u64,
+    },
+    /// Put a task's unfinished work on a branch in your repository, and end the task
+    TakeOver {
         id: u64,
     },
     /// Forget a task and delete its sandbox folder; a finished branch is kept
@@ -905,6 +910,10 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
         }
         TaskCommand::Pause { id } => interrupt(store, data, id, Request::Pause)?,
         TaskCommand::Stop { id } => interrupt(store, data, id, Request::Stop)?,
+        TaskCommand::TakeOver { id } => {
+            println!("{}", takeover::take_over(store, sandbox, &Gh, id)?);
+            println!("Go on with it:  git switch {}", store.task(id)?.branch);
+        }
         TaskCommand::Remove { id } => {
             let lock = store::try_lock(data)?;
             let task = store.task(id)?;
@@ -1082,9 +1091,15 @@ fn report(store: &Store, task: &Task) -> Result<()> {
                     println!("Or go on without them: bigpace task skip-tests {id}");
                 }
             }
+            if task.state.can_be_taken_over() {
+                println!("Or finish it yourself: bigpace task take-over {id}");
+            }
         }
         State::Paused { .. } | State::Stopped { .. } => {
             println!("Continue with: bigpace task run {id}");
+        }
+        State::TakenOver { .. } => {
+            println!("\nYours to finish:  git switch {}", task.branch);
         }
         State::Waiting { .. } => {
             println!("It continues while `bigpace work` is running.");

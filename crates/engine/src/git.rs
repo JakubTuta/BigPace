@@ -55,6 +55,22 @@ impl Repo<'_> {
         Ok(changes)
     }
 
+    /// Takes paths out of what is staged, leaving the folder as it is.
+    pub fn unstage(&self, paths: &[String]) -> Result<()> {
+        for path in paths {
+            self.git(&["reset", "-q", "--", &format!(":(literal){path}")])?;
+        }
+        Ok(())
+    }
+
+    /// Stages these paths, deleted ones too.
+    pub fn stage(&self, paths: &[String]) -> Result<()> {
+        for path in paths {
+            self.git(&["add", "-A", "--", &format!(":(literal){path}")])?;
+        }
+        Ok(())
+    }
+
     /// Puts one path back to how it was at `commit`.
     pub fn restore(&self, commit: &str, change: &Change) -> Result<()> {
         // `:(literal)` stops a file name being read as a pattern
@@ -95,6 +111,18 @@ impl Repo<'_> {
     /// Where two branches parted.
     pub fn merge_base(&self, one: &str, other: &str) -> Result<String> {
         Ok(self.git(&["merge-base", one, other])?.trim().to_string())
+    }
+
+    /// Moves the branch back to `commit`, leaving the folder as it is.
+    pub fn uncommit(&self, commit: &str) -> Result<()> {
+        self.git(&["reset", "-q", commit])?;
+        Ok(())
+    }
+
+    /// Whether the branch holds nothing that `commit` doesn't have.
+    pub fn within(&self, commit: &str) -> bool {
+        self.git(&["merge-base", "--is-ancestor", "HEAD", commit])
+            .is_ok()
     }
 
     /// Whether `commit` is in the history of the branch.

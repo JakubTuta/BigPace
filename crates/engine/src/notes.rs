@@ -251,10 +251,11 @@ fn task_fact(store: &Store, task: &Task, from: u64) -> Result<Option<Fact>> {
     };
     let review = task.review.as_ref().and_then(|r| first_line(&r.summary));
     let (section, status, more) = match &task.state {
-        State::Done | State::Merged if since < from => return Ok(None),
+        State::Done | State::Merged | State::TakenOver { .. } if since < from => return Ok(None),
         State::Done => (Section::Done, "finished, its branch kept".into(), review),
         State::Merged => (Section::Done, "merged".into(), review),
         State::Stopped { .. } => return Ok(None),
+        State::TakenOver { .. } => (Section::Left, "you took it over to finish".into(), None),
         State::New => (Section::Left, "not set up yet".into(), None),
         State::SetupReady => (Section::Left, "setup waits for your approval".into(), None),
         State::Ready => (Section::Left, "ready to start".into(), None),

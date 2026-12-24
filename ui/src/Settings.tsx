@@ -231,7 +231,7 @@ function TaskDefaults({ values, change }: Change) {
       />
       <Switch
         name="Pause the queue on failure"
-        hint="Also when you stop a task yourself"
+        hint="Also when you stop a task yourself, or take one over"
         on={values.pause_queue}
         onChange={(pause_queue) => change({ pause_queue })}
       />

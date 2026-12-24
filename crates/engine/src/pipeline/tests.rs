@@ -22,12 +22,15 @@ use crate::detail;
 use crate::github::{
     BranchUpdate, Ci, Comment, Decision, Forge, NewPr, PrState, PrStatus, PullText, Requested,
 };
+use crate::marks;
 use crate::newtask;
 use crate::publish;
 use crate::reviews;
 use crate::sandbox::CommandResult;
 use crate::settings::Settings;
 use crate::store::Request;
+use crate::tabs;
+use crate::takeover;
 use crate::task::{Checks, Effort, Finish, Gate, SetupNotes, Size};
 
 fn git(folder: &Path, args: &[&str]) -> Result<String> {
@@ -3274,4 +3277,180 @@ fn a_task_saved_before_branches_could_be_chosen_is_still_read() {
     assert_eq!(task.from_branch, None);
     assert_eq!(task.from_commit, None);
     assert_eq!(task.start_report, None);
+}
+
+fn take_over(fixture: &Fixture) -> Result<String> {
+    takeover::take_over(
+        &fixture.store,
+        &fixture.sandbox,
+        &fixture.forge,
+        fixture.task,
+    )
+}
+
+#[test]
+fn a_stuck_task_can_be_taken_over_and_finished_by_hand() {
+    let wrong = || implementer(vec![("feature.txt", "wrong")]);
+    let fixture = Fixture::new(
+        false,
+        vec![plan("feature"), tester(), wrong(), wrong(), wrong()],
+    );
+    let task = fixture.run();
+    assert_eq!(*need(&task), Need::TestsFailing);
+
+    // a branch of that name with work of your own is not written over
+    let theirs = commit_on(&fixture, "main", "notes.txt", "mine");
+    fixture.project(&["branch", &task.branch, &theirs]);
+    let refused = take_over(&fixture).unwrap_err().to_string();
+    assert!(refused.contains("Rename that branch"), "{refused}");
+    assert_eq!(fixture.state(), task.state);
+    fixture.project(&["branch", "-q", "-D", &task.branch]);
+
+    let said = take_over(&fixture).unwrap();
+    assert_eq!(
+        said,
+        format!("The work is on {} in your repository.", task.branch)
+    );
+    let kept = |file: &str| fixture.project(&["show", &format!("{}:{file}", task.branch)]);
+    assert_eq!(kept("feature.txt"), "wrong");
+    assert_eq!(kept("tests/expected.txt"), "hello");
+    let message = fixture.project(&["log", "-1", "--format=%B", &task.branch]);
+    assert!(message.starts_with("Say hello: unfinished\n"), "{message}");
+    assert!(
+        message.contains("Where it stood: Needs you: tests still fail after 3 rounds."),
+        "{message}"
+    );
+    assert!(message.contains("- feature.txt says hello"), "{message}");
+    // what the test runs left behind is no part of the work
+    let files = fixture.project(&["ls-tree", "-r", "--name-only", &task.branch]);
+    assert!(!files.contains("test-output"), "{files}");
+
+    let taken = fixture.store.task(fixture.task).unwrap();
+    assert!(matches!(taken.state, State::TakenOver { .. }));
+    assert_eq!(fixture.sandbox.removed(), ["t-1"]);
+    assert!(commands::start(&fixture.store, fixture.task, None).is_err());
+    assert!(take_over(&fixture).is_err());
+    assert_eq!(fixture.advance().state, taken.state);
+}
+
+#[test]
+fn what_an_unfinished_attempt_did_to_tests_is_kept_apart_and_env_files_stay_out() {
+    let cut_off = Turn {
+        files: vec![
+            ("feature.txt", "half"),
+            ("tests/expected.txt", "half"),
+            // no longer ignored by git, and still not to be committed
+            (".gitignore", ""),
+        ],
+        ..limit(Role::Implementer)
+    };
+    let fixture = Fixture::new(false, vec![plan("feature"), tester(), cut_off]);
+    commit_to_main(&fixture, ".gitignore", ".env.test\n");
+    fs::write(fixture.folder.path().join("project/.env.test"), "KEY=1").unwrap();
+    let mut project = fixture.store.project("demo").unwrap();
+    project.env_file = Some(".env.test".into());
+    fixture.store.save_project(&project).unwrap();
+    let task = fixture.run();
+    assert!(
+        matches!(task.state, State::Waiting { .. }),
+        "{:?}",
+        task.state
+    );
+
+    // where the branch can't be written, the folder is left as it was: a commit left behind
+    // would make the changed test one that is protected
+    let inside = |args: &[&str]| fixture.sandbox.git("t-1", args).unwrap();
+    let head = inside(&["rev-parse", "HEAD"]);
+    let lock = fixture
+        .folder
+        .path()
+        .join(format!("project/.git/refs/heads/{}.lock", task.branch));
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, "").unwrap();
+    assert!(take_over(&fixture).is_err());
+    assert_eq!(inside(&["rev-parse", "HEAD"]), head);
+    assert!(inside(&["status", "--porcelain"]).contains("tests/expected.txt"));
+    assert!(matches!(fixture.state(), State::Paused { .. }));
+    fs::remove_file(&lock).unwrap();
+
+    let said = take_over(&fixture).unwrap();
+    assert!(
+        said.contains(
+            "Changes to tests are in a commit of their own, to check: tests/expected.txt."
+        ),
+        "{said}"
+    );
+    let at = |commit: &str, file: &str| {
+        fixture.project(&["show", &format!("{}{commit}:{file}", task.branch)])
+    };
+    assert_eq!(at("~1", "feature.txt"), "half");
+    assert_eq!(at("~1", "tests/expected.txt"), "hello");
+    assert_eq!(at("", "tests/expected.txt"), "half");
+    let files = fixture.project(&["log", "--name-only", "--format=", &task.branch]);
+    assert!(!files.contains(".env.test"), "{files}");
+}
+
+#[test]
+fn what_a_review_left_open_stays_on_a_taken_over_task() {
+    let mut turns = vec![plan("docs")];
+    for _ in 0..3 {
+        turns.extend([good_implementer(), reviewer(false)]);
+    }
+    let fixture = Fixture::new(false, turns);
+    assert_eq!(*need(&fixture.run()), Need::ReviewOpen);
+
+    take_over(&fixture).unwrap();
+    let task = fixture.store.task(fixture.task).unwrap();
+    assert!(marks::left_by_a_review(&task), "{:?}", task.results);
+    assert_eq!(tabs::criteria(&task)[0].met, Some(false));
+}
+
+#[test]
+fn a_task_with_nothing_written_is_not_taken_over() {
+    let writes_nothing = Turn {
+        files: vec![],
+        ..tester()
+    };
+    let fixture = Fixture::new(false, vec![plan("feature"), writes_nothing]);
+    let task = fixture.run();
+    assert!(matches!(need(&task), Need::NoTestsWritten { .. }));
+
+    let refused = take_over(&fixture).unwrap_err().to_string();
+    assert!(refused.contains("Nothing has been written"), "{refused}");
+    assert_eq!(fixture.state(), task.state);
+    assert!(fixture.sandbox.removed().is_empty());
+    assert!(
+        fixture
+            .project(&["branch", "--list", &task.branch])
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_taken_over_merge_keeps_a_resolution_and_drops_a_half_done_one() {
+    for (resolution, kept, parents) in [
+        // the markers stay in
+        (vec![], "hello", 1),
+        // resolved, and the tests still fail
+        (vec![("feature.txt", "goodbye")], "goodbye", 2),
+    ] {
+        let fixture = ready_pr();
+        commit_to_main(&fixture, "feature.txt", "goodbye");
+        commit_to_main(&fixture, "tests/expected.txt", "hello");
+        commands::update(&fixture.store, fixture.task).unwrap();
+        fixture.more((0..3).map(|_| implementer(resolution.clone())).collect());
+        let task = fixture.advance();
+        assert_eq!(*need(&task), Need::TestsFailing, "{:?}", task.results);
+
+        let said = take_over(&fixture).unwrap();
+        assert_eq!(said.contains("had conflicts left"), parents == 1, "{said}");
+        let content = fixture.project(&["show", &format!("{}:feature.txt", task.branch)]);
+        assert_eq!(content, kept);
+        let found = fixture.project(&["log", "-1", "--format=%P", &task.branch]);
+        assert_eq!(found.split_whitespace().count(), parents);
+
+        // finished by hand and merged on GitHub, the task says so
+        fixture.forge.state.set(PrState::Merged);
+        assert_eq!(fixture.follow(true), State::Merged);
+    }
 }

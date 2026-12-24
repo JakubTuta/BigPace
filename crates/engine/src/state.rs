@@ -56,6 +56,11 @@ pub enum State {
     Stopped {
         resume: Box<State>,
     },
+    /// The person took the unfinished work over: it is on a branch in their repository.
+    TakenOver {
+        /// The step the agents were at.
+        at: Box<State>,
+    },
 }
 
 fn first_round() -> u32 {
@@ -166,6 +171,7 @@ pub enum Event {
     LimitReset,
     Pause,
     Stop,
+    TakeOver,
 }
 
 impl State {
@@ -185,6 +191,35 @@ impl State {
                 | State::Waiting { .. }
                 | State::Paused { .. }
                 | State::Stopped { .. }
+                | State::TakenOver { .. }
+        )
+    }
+
+    /// The step a task that isn't going was at.
+    pub fn stopped_at(&self) -> Option<&State> {
+        match self {
+            State::NeedsYou { resume, .. }
+            | State::Waiting { resume, .. }
+            | State::Paused { resume }
+            | State::Stopped { resume } => Some(resume),
+            _ => None,
+        }
+    }
+
+    /// Whether there is unfinished work here for the person to take over: the task isn't
+    /// going, and it got as far as writing something.
+    pub fn can_be_taken_over(&self) -> bool {
+        matches!(
+            self.stopped_at(),
+            Some(
+                State::WritingTests
+                    | State::Implementing { .. }
+                    | State::Reviewing { .. }
+                    | State::Finishing { .. }
+                    | State::Updating
+                    | State::Checking { .. }
+                    | State::PrOpen
+            )
         )
     }
 
@@ -236,6 +271,7 @@ impl State {
             State::Waiting { .. } => "Waiting for the usage limit".into(),
             State::Paused { .. } => "Paused by you".into(),
             State::Stopped { .. } => "Stopped by you".into(),
+            State::TakenOver { .. } => "Taken over by you".into(),
         }
     }
 }
@@ -397,7 +433,10 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         // there was nothing to merge
         (Updating, Event::Published) => Checking { round: 1 },
         // you may merge the pull request whatever the task is doing about it
-        (Checking { .. } | PrOpen | NeedsYou { .. } | Stopped { .. }, Event::Merged) => Merged,
+        (
+            Checking { .. } | PrOpen | NeedsYou { .. } | Stopped { .. } | TakenOver { .. },
+            Event::Merged,
+        ) => Merged,
         // an open pull request, also one that is stuck on what can be said of it
         (
             Checking { .. }
@@ -430,8 +469,15 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (NeedsYou { need, resume }, Event::Stop) => Stopped {
             resume: Box::new(retried(need, resume)),
         },
-        (state, Event::Stop) if !matches!(state, Done | Merged | Stopped { .. }) => Stopped {
-            resume: Box::new(state.clone()),
+        (state, Event::Stop)
+            if !matches!(state, Done | Merged | Stopped { .. } | TakenOver { .. }) =>
+        {
+            Stopped {
+                resume: Box::new(state.clone()),
+            }
+        }
+        (state, Event::TakeOver) if state.can_be_taken_over() => TakenOver {
+            at: Box::new(state.stopped_at().unwrap_or(state).clone()),
         },
         (NeedsYou { need, resume }, Event::Retried) => retried(need, resume),
         (Paused { resume } | Stopped { resume } | Waiting { resume, .. }, Event::Retried) => {
@@ -658,6 +704,46 @@ mod tests {
         ] {
             let event = Event::PreparedUnplanned { write_tests };
             assert_eq!(step(State::Preparing, event), next);
+        }
+    }
+
+    #[test]
+    fn unfinished_work_can_be_taken_over_and_the_task_ends() {
+        let implementing = State::Implementing { round: 3 };
+        let held = [
+            stuck(Need::TestsFailing, implementing.clone()),
+            State::Paused {
+                resume: Box::new(implementing.clone()),
+            },
+            State::Stopped {
+                resume: Box::new(implementing.clone()),
+            },
+            State::Waiting {
+                until: 9,
+                resume: Box::new(implementing.clone()),
+            },
+        ];
+        for state in held {
+            let taken = step(state, Event::TakeOver);
+            assert_eq!(
+                taken,
+                State::TakenOver {
+                    at: Box::new(implementing.clone())
+                }
+            );
+            assert!(!taken.is_running() && !taken.can_be_taken_over());
+            for event in [Event::Retried, Event::Stop, Event::Pause] {
+                assert!(transition(&taken, event, 3).is_err());
+            }
+            // the person may finish it and merge its pull request
+            assert_eq!(step(taken, Event::Merged), State::Merged);
+        }
+        // nothing is written while planning, and a task that is going isn't to be taken
+        let planning = State::Stopped {
+            resume: Box::new(State::Planning),
+        };
+        for state in [planning, implementing, State::PlanReady, State::Done] {
+            assert!(transition(&state, Event::TakeOver, 3).is_err());
         }
     }
 

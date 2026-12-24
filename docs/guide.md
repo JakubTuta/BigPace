@@ -106,6 +106,17 @@ If the app itself fails after an agent has answered, trying again picks up from 
 
 A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
 
+### Taking a task over
+
+When a task is stuck, paused, stopped or waiting for your usage limit, and has written something, **Take over** puts its work on the task's branch in your repository, for you to finish in your editor or in Claude Code. Nothing is pushed. The task ends there.
+
+- What wasn't committed yet goes in a commit marked **unfinished**, which lists the **Done when** items and where the task stood. The **Results** tab still shows what was failing.
+- If the agent had edited tests it may not change, those edits are a second commit. Read it before you keep it.
+- A merge with conflicts left is not in the branch: merge the base branch yourself. If the branch changes `.github/`, the app says so, because those files run with your repository's secrets once you push.
+- The branch must not be checked out while you take it over, and a branch of that name holding commits of your own is never written over.
+- To hand it back, rename the branch (`git branch -m my-work`), commit, and make a new task that **starts from** it.
+- A pull request the task had stays open. Push to it yourself; once it is merged the task says **Merged**.
+
 ### A task's page
 
 The card on top says where the task is and holds what you can do about it. It is orange when the task needs you. Below are six tabs, in the order a task goes through them: **Task**, **Setup**, **Plan**, **Results**, **Pull request** and **Timeline**. A tab says **New** when it has changed since you last looked. Setup can be changed until work starts.

@@ -307,7 +307,8 @@ fn round_of(state: &State) -> Option<u32> {
         State::NeedsYou { resume, .. }
         | State::Waiting { resume, .. }
         | State::Paused { resume }
-        | State::Stopped { resume } => round_of(resume),
+        | State::Stopped { resume }
+        | State::TakenOver { at: resume } => round_of(resume),
         _ => None,
     }
 }
@@ -336,6 +337,7 @@ fn rounds(task: &Task, working: bool) -> Vec<Round> {
     let (result, word) = match &task.state {
         State::Implementing { .. } if working => (Outcome::Running, "in progress"),
         State::Stopped { .. } => (Outcome::Stopped, "stopped"),
+        State::TakenOver { .. } => (Outcome::Stopped, "taken over"),
         _ => (Outcome::Held, "on hold"),
     };
     let text = format!("{named}{word}");
@@ -372,6 +374,7 @@ pub fn output(task: &Task) -> Option<(&'static str, &str)> {
         | State::Paused { .. }
         | State::Waiting { .. }
         | State::Stopped { .. }
+        | State::TakenOver { .. }
             if failing =>
         {
             ("Still failing", feedback)
@@ -410,7 +413,7 @@ fn results(task: &Task, working: bool) -> Option<Part> {
     let output = output(task);
     let needs =
         |wanted: &Need| matches!(&task.state, State::NeedsYou { need, .. } if need == wanted);
-    let open = match needs(&Need::ReviewOpen) {
+    let open = match needs(&Need::ReviewOpen) || marks::left_by_a_review(task) {
         true => still_open(task),
         false => Vec::new(),
     };
@@ -553,7 +556,7 @@ fn done_when(task: &Task) -> Option<Part> {
 
 pub fn criteria(task: &Task) -> Vec<Criterion> {
     // a review says nothing about work done after it
-    let holds = marks::verdicts_hold(&task.state);
+    let holds = marks::verdicts_hold(task);
     let review = task.review.as_ref().filter(|_| holds);
     task.done_when
         .iter()

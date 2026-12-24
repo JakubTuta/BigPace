@@ -1154,7 +1154,7 @@ pub(crate) fn literal_pattern(path: &str) -> String {
 }
 
 /// Whether a file still has the lines git puts around a conflict.
-fn has_markers(content: Option<String>) -> bool {
+pub(crate) fn has_markers(content: Option<String>) -> bool {
     content.is_some_and(|text| {
         text.lines()
             .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> "))

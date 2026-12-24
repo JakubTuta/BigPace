@@ -125,6 +125,8 @@ pub enum Kind {
     Update,
     /// The app shows the system check.
     HowToFix,
+    /// Puts the unfinished work on a branch of the person's repository, and ends the task.
+    TakeOver,
 }
 
 #[derive(Debug, Serialize)]
@@ -275,7 +277,10 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
     }
     cautions.extend(task.warnings.iter().map(|w| format!("Check this: {w}")));
     let followed = task.state.is_watched()
-        || matches!(task.state, State::NeedsYou { .. } | State::Stopped { .. });
+        || matches!(
+            task.state,
+            State::NeedsYou { .. } | State::Stopped { .. } | State::TakenOver { .. }
+        );
     if let Some(problem) = task.pr.as_ref().and_then(|pr| pr.problem.as_ref())
         && followed
     {
@@ -468,6 +473,10 @@ fn card(task: &Task, project: &Project) -> Vec<Card> {
             command("Branch", task.branch.clone()),
             command("See the changes", diff(&project.base)),
         ],
+        State::TakenOver { .. } => vec![
+            command("Go on with it", format!("git switch {}", task.branch)),
+            command("See the changes", diff(&project.base)),
+        ],
         State::NeedsYou { need, .. } => match need {
             Need::TestsFailing => links(see_output("See what fails", task)),
             Need::CiFailing => links(see_output("See what CI printed", task)),
@@ -657,6 +666,18 @@ fn actions(task: &Task) -> Vec<Action> {
         }
         remove
     };
+    let take_over = || {
+        task.state.can_be_taken_over().then(|| {
+            asking(
+                Kind::TakeOver,
+                "Take over",
+                "Put the work so far on a branch in your repository, for you to finish? The \
+                 agents won't work on this task again.",
+                "Take over",
+                Input::None,
+            )
+        })
+    };
     let mut list = Vec::new();
     match &task.state {
         State::New => {
@@ -696,13 +717,18 @@ fn actions(task: &Task) -> Vec<Action> {
                 _ => list.push(update),
             }
         }
-        State::Waiting { .. } => list.push(stop()),
+        State::Waiting { .. } => {
+            list.extend(take_over());
+            list.push(stop());
+        }
         State::Paused { .. } => {
             list.push(action(Kind::Retry, "Resume"));
+            list.extend(take_over());
             list.push(stop());
         }
         State::Stopped { .. } => {
             list.push(action(Kind::Retry, "Retry"));
+            list.extend(take_over());
             list.extend(open_pr());
             list.push(action(Kind::Duplicate, "Duplicate"));
             let mut delete = asking(
@@ -719,7 +745,7 @@ fn actions(task: &Task) -> Vec<Action> {
             list.push(delete);
         }
         State::Done => list.push(action(Kind::Duplicate, "Duplicate")),
-        State::Merged => {
+        State::Merged | State::TakenOver { .. } => {
             list.extend(open_pr());
             list.push(action(Kind::Duplicate, "Duplicate"));
         }
@@ -804,6 +830,7 @@ fn actions(task: &Task) -> Vec<Action> {
                     list.push(action(Kind::Update, "Update"));
                 }
             }
+            list.extend(take_over());
             list.push(stop());
         }
         State::SettingUp
@@ -842,9 +869,10 @@ fn step_of(state: &State) -> Option<usize> {
             }
             _ => step_of(resume),
         },
-        State::Waiting { resume, .. } | State::Paused { resume } | State::Stopped { resume } => {
-            step_of(resume)
-        }
+        State::Waiting { resume, .. }
+        | State::Paused { resume }
+        | State::Stopped { resume }
+        | State::TakenOver { at: resume } => step_of(resume),
     }
 }
 
@@ -852,7 +880,7 @@ fn stage(state: &State) -> Stage {
     let (finished, current) = match state {
         State::Done | State::Merged => (6, None),
         State::Ready => (1, None),
-        State::Stopped { .. } => (step_of(state).unwrap_or(0), None),
+        State::Stopped { .. } | State::TakenOver { .. } => (step_of(state).unwrap_or(0), None),
         _ => {
             let current = step_of(state);
             (current.unwrap_or(0), current)
@@ -924,6 +952,9 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         }
         State::Paused { .. } => "Continues when you resume it.",
         State::Stopped { .. } => "Its work so far and its branch are kept.",
+        State::TakenOver { .. } => {
+            "The work so far is on a branch in your repository, yours to finish."
+        }
         State::NeedsYou { need, .. } => match need {
             Need::TestsFailing => {
                 return Ok(format!(
@@ -1152,7 +1183,7 @@ mod tests {
     fn each_state_offers_what_can_be_done_in_it() {
         use Kind::{
             Approve, ChangeSetup, Duplicate, Edit, Pause, Remove, RequestChanges, Retry, SetUp,
-            Start, Stop,
+            Start, Stop, TakeOver,
         };
 
         assert_eq!(offered(State::New), [SetUp, Edit, Remove]);
@@ -1162,8 +1193,16 @@ mod tests {
         assert_eq!(offered(State::PlanReady), [Approve, RequestChanges, Stop]);
         assert_eq!(offered(State::Planning), [Pause, Stop]);
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });
-        assert_eq!(offered(failing), [Retry, Stop]);
+        assert_eq!(offered(failing.clone()), [Retry, TakeOver, Stop]);
         assert_eq!(offered(State::Done), [Duplicate]);
+        let taken = State::TakenOver {
+            at: Box::new(State::Implementing { round: 3 }),
+        };
+        assert_eq!(offered(taken), [Duplicate]);
+        // nothing has been written while the plan is being made
+        let asked = Need::Question { text: "?".into() };
+        let planning = stuck(asked, State::Planning);
+        assert!(!offered(planning).contains(&TakeOver));
     }
 
     #[test]
@@ -1175,8 +1214,9 @@ mod tests {
             };
             offered(stuck(need, State::WritingTests))
         };
-        assert_eq!(none(true), [Kind::SkipTests, Kind::Retry, Kind::Stop]);
-        assert_eq!(none(false), [Kind::Retry, Kind::SkipTests, Kind::Stop]);
+        use Kind::{Retry, SkipTests, Stop, TakeOver};
+        assert_eq!(none(true), [SkipTests, Retry, TakeOver, Stop]);
+        assert_eq!(none(false), [Retry, SkipTests, TakeOver, Stop]);
     }
 
     #[test]

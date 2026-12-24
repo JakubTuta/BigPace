@@ -64,7 +64,8 @@ export type ActionKind =
   | 'duplicate'
   | 'delete'
   | 'update'
-  | 'how_to_fix';
+  | 'how_to_fix'
+  | 'take_over';
 
 export interface Action {
   kind: ActionKind;

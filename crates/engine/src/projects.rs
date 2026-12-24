@@ -498,7 +498,7 @@ pub fn remove(store: &Store, sandbox: &dyn Sandbox, name: &str) -> Result<()> {
         .filter(|task| {
             !matches!(
                 task.state,
-                State::Done | State::Merged | State::Stopped { .. }
+                State::Done | State::Merged | State::Stopped { .. } | State::TakenOver { .. }
             )
         })
         .count();

@@ -38,6 +38,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 - **Rust.** Files in a `tests/` folder, files named `tests.rs` and files ending in `_test.rs` or `_tests.rs` are test files; only the tester changes them. Unit tests often live inside source files (`#[cfg(test)] mod tests { ... }`); inline tests the implementer adds there don't count as proof.
 - **Flaky tests.** A failing check is run once more before it costs a round.
 - **Disputed test.** The implementer can report that a test is wrong; the task then needs me.
+- **Take over** ends a task that isn't going and puts its unfinished work on a branch in my repository, to finish by hand ([0054](decisions/0054-you-can-take-a-task-over.md)).
 - **States** are defined in `state.rs`.
 
 ### Models and effort by task size
@@ -71,6 +72,7 @@ crates/engine/      all logic, no UI
   pipeline.rs       the steps above and their checks
   update.rs         merges into an open pull request what its base and branch got since
   publish.rs        keeps the branch, or opens the pull request and follows it
+  takeover.rs       brings the unfinished work of a task to your repository
   worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
   commands.rs       what a person can do to a task; changes the database only
   actions.rs        the app's buttons, turned into commands

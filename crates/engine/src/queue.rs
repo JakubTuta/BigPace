@@ -29,13 +29,18 @@ pub struct Queue {
     pub advance: Advance,
 }
 
+/// Whether the person has ended the agents' work on a task before it was finished.
+pub fn given_up(state: &State) -> bool {
+    matches!(state, State::Stopped { .. } | State::TakenOver { .. })
+}
+
 /// Whether a started member still holds its queue back.
 fn holds(task: &Task, advance: Advance, pause_on_stop: bool) -> bool {
     match task.state {
         // not started, or not yet let into the queue
         State::New | State::SettingUp | State::SetupReady | State::Ready => false,
         State::Done | State::Merged => false,
-        State::Stopped { .. } => pause_on_stop,
+        State::Stopped { .. } | State::TakenOver { .. } => pause_on_stop,
         _ => !(advance == Advance::AfterPr && task.pr.is_some()),
     }
 }
@@ -50,14 +55,14 @@ pub fn waiting<'a>(tasks: &'a [Task], queue: &str) -> Vec<&'a Task> {
     list
 }
 
-/// The started member that keeps the next one from starting. A stopped one comes first: it is
-/// what the person has to act on.
+/// The started member that keeps the next one from starting. A stopped or taken over one comes
+/// first: it is what the person has to act on.
 pub fn blocker<'a>(tasks: &'a [Task], queue: &Queue, pause_on_stop: bool) -> Option<&'a Task> {
     let members = tasks.iter().filter(|task| {
         task.queue.as_deref() == Some(queue.name.as_str())
             && holds(task, queue.advance, pause_on_stop)
     });
-    members.min_by_key(|task| (!matches!(task.state, State::Stopped { .. }), task.place))
+    members.min_by_key(|task| (!given_up(&task.state), task.place))
 }
 
 /// Starts that can happen now: each due schedule, and the next task of each free queue.
@@ -156,16 +161,22 @@ pub fn held(store: &Store, tasks: &[Task], task: &Task) -> Result<Option<Held>> 
         0 => blocker,
         _ => Some(line[index - 1]),
     };
-    let paused = blocker.is_some_and(|b| matches!(b.state, State::Stopped { .. }));
+    let paused = blocker.is_some_and(|b| given_up(&b.state));
 
     let (short, label, sentence) = match (blocker, before) {
         (Some(stopped), _) if paused => (
             "Queue paused".into(),
             format!("Queue “{name}” is paused"),
-            format!(
-                "“{}” was stopped. Retry it, or continue the queue without it.",
-                stopped.title
-            ),
+            match stopped.state {
+                State::TakenOver { .. } => format!(
+                    "You took “{}” over. Continue the queue when the next one may start.",
+                    stopped.title
+                ),
+                _ => format!(
+                    "“{}” was stopped. Retry it, or continue the queue without it.",
+                    stopped.title
+                ),
+            },
         ),
         (_, Some(before)) => {
             let sentence = match (queue.advance, &before.state) {

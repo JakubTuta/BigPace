@@ -83,10 +83,27 @@ impl PartId {
     }
 }
 
+/// Whether the work was taken over just as a failed review left it, so that what the review
+/// has open is still to be done.
+pub fn left_by_a_review(task: &Task) -> bool {
+    matches!(&task.state, State::TakenOver { at } if matches!(**at, State::Reviewing { .. }))
+        && task
+            .results
+            .last()
+            .is_some_and(|line| line.contains("review found"))
+}
+
 /// Whether the reviewer's verdicts still speak of the work as it is.
-pub fn verdicts_hold(state: &State) -> bool {
+pub fn verdicts_hold(task: &Task) -> bool {
+    if let State::TakenOver { at } = &task.state {
+        let passed = matches!(
+            **at,
+            State::Finishing { .. } | State::Checking { .. } | State::PrOpen
+        );
+        return passed || left_by_a_review(task);
+    }
     matches!(
-        state,
+        task.state,
         State::Finishing { .. }
             | State::Checking { .. }
             | State::PrOpen
@@ -159,7 +176,7 @@ pub fn prints(task: &Task) -> Vec<(PartId, u64)> {
         add(PartId::Comments, vec![pr.said.latest.clone()]);
     }
 
-    if let Some(review) = task.review.as_ref().filter(|_| verdicts_hold(&task.state)) {
+    if let Some(review) = task.review.as_ref().filter(|_| verdicts_hold(task)) {
         let held = review
             .done_when
             .iter()
