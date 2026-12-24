@@ -871,15 +871,24 @@ mod tests {
             token_env: None,
             tools: vec!["resolve-library-id".into()],
         }];
+        // and a skill of the project's
+        let skill = "---\ndescription: What the secret word is\n---\nThe word is marmalade.\n";
+        asking.reach.skills = crate::pipeline::tests::repository_with(
+            &[(".claude/skills/secret-word/SKILL.md", skill)],
+            &[],
+            |repo| skills::read(repo, "HEAD"),
+        )
+        .unwrap();
         asking.instructions =
             crate::prompts::instructions(Role::Planner, None, None, &asking.reach);
-        asking.prompt = "Do all four, in order: find_library for the Rust library ureq; \
+        asking.prompt = "Do all five, in order: find_library for the Rust library ureq; \
                          library_docs about turning redirects off, with the id you found; \
-                         read_page https://docs.rs/ureq; resolve-library-id for serde. Then \
-                         answer with the ureq id."
+                         read_page https://docs.rs/ureq; resolve-library-id for serde; open \
+                         the skill secret-word. Then answer with the ureq id and the word."
             .into();
-        asking.schema = json!({"type": "object", "properties": {"id": {"type": "string"}},
-            "required": ["id"]});
+        asking.schema = json!({"type": "object",
+            "properties": {"id": {"type": "string"}, "word": {"type": "string"}},
+            "required": ["id", "word"]});
         asking.log = repo.join("run.jsonl");
         let report = ClaudeCli::default().run(&asking, &mut |_| {}).unwrap();
         sandbox.remove(task).unwrap();
@@ -897,9 +906,11 @@ mod tests {
             "Context7 /",
             "page https://docs.rs/ureq",
             "ctx-7 resolve-library-id",
+            "the skill secret-word",
         ] {
             assert!(looked_up.contains(wanted), "{looked_up}");
         }
+        assert!(log.contains("marmalade"), "{log}");
         // the tools answered, not only were called
         assert!(!log.contains("\"is_error\":true,\"tool_use_id\""), "{log}");
         println!("{looked_up}");
