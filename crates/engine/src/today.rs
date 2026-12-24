@@ -2,7 +2,6 @@
 //! requests, the ones to review and new issues. The command line and the app show the same.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::thread;
 
 use anyhow::{Result, anyhow};
@@ -13,6 +12,7 @@ use crate::inbox::{self, NewIssue};
 use crate::overview::{self, Group, Row};
 use crate::reviews::{self, Waiting};
 use crate::store::Store;
+use crate::task::Task;
 
 /// What asks GitHub about one repository. The questions are asked at the same time, as each
 /// takes a while.
@@ -49,9 +49,9 @@ pub struct Today {
 }
 
 /// The answers to one kind of question, by repository.
-struct Answers<T>(Mutex<HashMap<String, Result<T>>>);
+struct Answers<T>(HashMap<String, Result<T>>);
 
-impl<T: Send> Answers<T> {
+impl<T: Clone + Send> Answers<T> {
     fn ask(repos: &[String], ask: &(dyn Fn(&str) -> Result<T> + Sync)) -> Self {
         let answers = thread::scope(|scope| {
             let asked: Vec<_> = repos
@@ -68,15 +68,16 @@ impl<T: Send> Answers<T> {
                 })
                 .collect()
         });
-        Self(Mutex::new(answers))
+        Self(answers)
     }
 
-    /// The answer about a repository, handed out once.
-    fn take(&self, repo: &str) -> Result<T> {
-        let mut answers = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
-        answers
-            .remove(repo)
-            .unwrap_or_else(|| Err(anyhow!("{repo} wasn't asked about")))
+    /// The answer about a repository. Projects may share one, so it can be had again.
+    fn get(&self, repo: &str) -> Result<T> {
+        match self.0.get(repo) {
+            Some(Ok(found)) => Ok(found.clone()),
+            Some(Err(error)) => Err(anyhow!("{error:#}")),
+            None => Err(anyhow!("{repo} wasn't asked about")),
+        }
     }
 }
 
@@ -109,16 +110,29 @@ pub fn today(store: &Store, now: u64, ask: &Ask) -> Result<Today> {
         let Some(repo) = &project.github else {
             continue;
         };
-        match pulls.take(repo) {
+        match pulls.get(repo) {
             Ok(found) => {
                 for pull in found {
-                    let ours = tasks.iter().filter(|task| {
-                        task.project == project.name
-                            && task.pr.as_ref().is_some_and(|pr| pr.number == pull.number)
-                    });
-                    let ids: Vec<u64> = ours.map(|task| task.id).collect();
+                    // the tasks that opened it, of any project on this repository
+                    let opened: Vec<&Task> = tasks
+                        .iter()
+                        .filter(|task| {
+                            task.pr.as_ref().is_some_and(|pr| pr.number == pull.number)
+                                && projects.iter().any(|other| {
+                                    other.name == task.project && other.github == project.github
+                                })
+                        })
+                        .collect();
                     // the task is listed already, with what is up
-                    if ids.iter().any(|id| needs.iter().any(|row| row.id == *id)) {
+                    if opened
+                        .iter()
+                        .any(|task| needs.iter().any(|row| row.id == task.id))
+                    {
+                        continue;
+                    }
+                    let newest = opened.into_iter().max_by_key(|task| task.id);
+                    // it is listed under the project whose task it is
+                    if newest.is_some_and(|task| task.project != project.name) {
                         continue;
                     }
                     mine.push(Mine {
@@ -127,15 +141,15 @@ pub fn today(store: &Store, now: u64, ask: &Ask) -> Result<Today> {
                         title: pull.title,
                         draft: pull.draft,
                         held: pull.held,
-                        task: ids.into_iter().max(),
+                        task: newest.map(|task| task.id),
                     });
                 }
             }
-            Err(error) => problems.push(format!("{}: {error:#}", project.name)),
+            Err(error) => problems.push(inbox::problem(&project.name, &error)),
         }
     }
-    let reviews = reviews::list(store, &|repo| reviews.take(repo))?;
-    let inbox = inbox::list(store, None, &|repo| issues.take(repo))?;
+    let reviews = reviews::list(store, &|repo| reviews.get(repo))?;
+    let inbox = inbox::list(store, None, &|repo| issues.get(repo))?;
     problems.extend(reviews.problems);
     problems.extend(inbox.problems);
     // whatever went wrong with a project, it is said once
@@ -158,6 +172,8 @@ pub fn today(store: &Store, now: u64, ask: &Ask) -> Result<Today> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use anyhow::bail;
 
     use super::*;
@@ -282,6 +298,78 @@ mod tests {
             asked.iter().all(|repo| repo.starts_with("me/")),
             "{asked:?}"
         );
+    }
+
+    #[test]
+    fn projects_sharing_a_repository_each_get_its_answer() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = store(&folder);
+        let web = Project {
+            github: Some("me/shop".into()),
+            ..Project::example("web")
+        };
+        store.save_project(&web).unwrap();
+        task(&store, "web", State::PrOpen, Some(5), None);
+        let stopped = State::Stopped {
+            resume: Box::new(State::Planning),
+        };
+        let left = task(&store, "web", stopped, Some(6), None);
+
+        let asked = Mutex::new(Vec::new());
+        let note = |repo: &str| {
+            asked.lock().unwrap().push(repo.to_string());
+            if repo == "me/blog" {
+                bail!("could not ask:\nHTTP 401\n\n  Try: gh auth login")
+            }
+            Ok(())
+        };
+        let ask = Ask {
+            pulls: &|repo| note(repo).map(|()| vec![pull(5), pull(6), pull(7)]),
+            reviews: &|repo| {
+                note(repo).map(|()| {
+                    vec![Requested {
+                        number: 9,
+                        title: "theirs".into(),
+                        author: "sam".into(),
+                        head: "abc".into(),
+                    }]
+                })
+            },
+            issues: &|repo| {
+                note(repo).map(|()| {
+                    vec![Issue {
+                        number: 20,
+                        title: "new".into(),
+                        body: String::new(),
+                        url: String::new(),
+                        state: "OPEN".into(),
+                    }]
+                })
+            },
+        };
+        let found = today(&store, 1000, &ask).unwrap();
+
+        let reviews: Vec<&str> = found.reviews.iter().map(|r| r.project.as_str()).collect();
+        assert_eq!(reviews, ["shop", "web"]);
+        let issues: Vec<&str> = found.issues.iter().map(|i| i.project.as_str()).collect();
+        assert_eq!(issues, ["shop", "web"]);
+        // a task's pull request is its project's alone, and not listed at all where it needs you
+        let mine: Vec<(&str, u64, Option<u64>)> = found
+            .pulls
+            .iter()
+            .map(|p| (p.project.as_str(), p.number, p.task))
+            .collect();
+        assert_eq!(
+            mine,
+            [("shop", 7, None), ("web", 6, Some(left)), ("web", 7, None)]
+        );
+        assert_eq!(
+            found.problems,
+            ["blog: could not ask: HTTP 401 Try: gh auth login"]
+        );
+        let asked = asked.lock().unwrap();
+        let shop = asked.iter().filter(|repo| *repo == "me/shop").count();
+        assert_eq!(shop, 3, "each question once: {asked:?}");
     }
 
     #[test]

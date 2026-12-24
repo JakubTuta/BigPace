@@ -11,6 +11,7 @@ use crate::diff;
 use crate::errand::{self, Brief, Errand};
 use crate::github::{Forge, Requested, quiet};
 use crate::guidelines;
+use crate::inbox;
 use crate::models::Role;
 use crate::prompts;
 use crate::sandbox::Sandbox;
@@ -134,7 +135,7 @@ pub fn list(store: &Store, ask: &dyn Fn(&str) -> Result<Vec<Requested>>) -> Resu
                     });
                 }
             }
-            Err(error) => found.problems.push(format!("{}: {error:#}", project.name)),
+            Err(error) => found.problems.push(inbox::problem(&project.name, &error)),
         }
     }
     Ok(found)

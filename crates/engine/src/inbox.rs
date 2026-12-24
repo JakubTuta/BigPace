@@ -34,6 +34,17 @@ pub fn ensure_free(store: &Store, project: &str, number: u64) -> Result<()> {
     Ok(())
 }
 
+/// What went wrong with asking about a project, in one line: `gh` may say it in several.
+pub(crate) fn problem(project: &str, error: &anyhow::Error) -> String {
+    let said = format!("{error:#}");
+    let lines: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    format!("{project}: {}", lines.join(" "))
+}
+
 /// Every project's new issues, or one project's. A project that can't be asked doesn't hide
 /// the others.
 pub fn list(
@@ -62,7 +73,7 @@ pub fn list(
                     }
                 }
             }
-            Err(error) => inbox.problems.push(format!("{}: {error:#}", project.name)),
+            Err(error) => inbox.problems.push(problem(&project.name, &error)),
         }
     }
     Ok(inbox)
