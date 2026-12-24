@@ -301,10 +301,10 @@ pub struct ProjectView {
 }
 
 /// The branches tasks could start from: all but the ones tasks made.
-fn branches(repo: &Path) -> Result<Vec<String>> {
+pub(crate) fn branches(repo: &Path) -> Result<Vec<String>> {
     let list = git(
         repo,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
     )?;
     Ok(list
         .lines()

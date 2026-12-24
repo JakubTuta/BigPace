@@ -240,7 +240,7 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 
 Built in order: a sandbox, one task from the command line, waiting and resume, GitHub, then the desktop app. Now: about five real tasks and tuning models, rounds and the parallel limit, then daily use on company repositories.
 
-**Planned**, as [GitHub issues](https://github.com/JakubTuta/BigPace/issues) that Big Pace works on itself ([0035](decisions/0035-big-pace-works-on-itself.md)): choosing in the app the branch a task starts from (the engine and the command line can) · asking a question about a project · a "Today" page.
+**Planned**, as [GitHub issues](https://github.com/JakubTuta/BigPace/issues) that Big Pace works on itself ([0035](decisions/0035-big-pace-works-on-itself.md)): asking a question about a project · a "Today" page.
 
 **Ideas, not decided:**
 - Recurring tasks, such as weekly dependency updates (put off).

@@ -556,6 +556,11 @@ pub(crate) fn facts(store: &Store, task: &Task, project: &Project) -> Result<Vec
         ),
         fact("When it's done", finish.unwrap_or_default().into()),
     ];
+    if let Some(branch) = &task.from_branch
+        && *branch != project.base
+    {
+        list.push(fact("Starts from", branch.clone()));
+    }
     let mut models: Vec<String> = Vec::new();
     for run in store.runs(task.id)? {
         let effort = run.effort.map(|effort| format!(" ({})", effort.name()));

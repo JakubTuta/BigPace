@@ -7,6 +7,7 @@ import {
   readTaskOptions,
   type IssueDraft,
   type TaskForm,
+  type TaskOptions,
 } from './api';
 import { Criteria } from './Criteria';
 import { Dialog } from './Dialog';
@@ -14,6 +15,8 @@ import { Icon } from './Icon';
 
 interface Draft {
   project: string;
+  /** The branch to start from; empty for the project's base branch. */
+  from: string;
   title: string;
   description: string;
   criteria: string[];
@@ -23,6 +26,7 @@ interface Draft {
 
 const empty: Draft = {
   project: '',
+  from: '',
   title: '',
   description: '',
   criteria: [''],
@@ -38,6 +42,7 @@ export type Seed =
 function filledFromTask(form: TaskForm): Draft {
   return {
     project: form.project,
+    from: form.from_branch ?? '',
     title: form.title,
     description: form.description,
     criteria: form.done_when.length ? form.done_when : [''],
@@ -82,7 +87,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
       : seed.form.issue === null
         ? null
         : { number: seed.form.issue, body: seed.form.description, listed: 1 };
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projects, setProjects] = useState<TaskOptions['projects']>([]);
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,14 +109,21 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
     if (!open) return;
     setAdded(null);
     setError(null);
-    if (project) setOwn((now) => (now.title ? now : { ...now, project }));
+    if (project) {
+      setOwn((now) =>
+        now.title || now.project === project ? now : { ...now, project, from: '' },
+      );
+    }
     readTaskOptions().then(
       (options) => setProjects(options.projects),
       (reason) => setError(String(reason)),
     );
   }, [open, project]);
 
-  const chosen = projects.find((name) => name === draft.project);
+  const chosen = projects.find((option) => option.name === draft.project);
+  const [base, ...branches] = chosen?.branches ?? [];
+  // a task may have a branch that isn't offered, such as one deleted since: still show it
+  if (draft.from && !branches.includes(draft.from)) branches.push(draft.from);
   const criteria = draft.criteria.map((item) => item.trim()).filter(Boolean);
   const missing = {
     project: chosen ? null : 'Choose a project',
@@ -139,7 +151,8 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
     setSending(true);
     try {
       const fields = {
-        project: chosen,
+        project: chosen.name,
+        from_branch: draft.from,
         title: draft.title,
         description: draft.description,
         done_when: criteria,
@@ -149,14 +162,14 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
       };
       const task = await (editing ? changeTask(editing.id, fields) : createTask(fields));
       setTried(false);
-      if (!seed) change({ title: '', description: '', criteria: [''] });
+      if (!seed) change({ from: '', title: '', description: '', criteria: [''] });
       if (another) {
         setAdded(`Created "${task.title}"`);
         title.current?.focus();
       } else {
         onClose();
       }
-      onCreated(task, chosen, !!editing);
+      onCreated(task, chosen.name, !!editing);
     } catch (reason) {
       setError(String(reason));
     }
@@ -193,17 +206,39 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
                 id="project"
                 value={draft.project}
                 disabled={!!issue}
-                onChange={(event) => change({ project: event.target.value })}
+                onChange={(event) => change({ project: event.target.value, from: '' })}
                 {...invalid('project')}
               >
                 <option value="">Choose a project</option>
-                {projects.map((name) => (
+                {projects.map(({ name }) => (
                   <option key={name} value={name}>
                     {name}
                   </option>
                 ))}
               </select>
               {problem('project')}
+            </div>
+            <div className="field">
+              <label htmlFor="from">Start from</label>
+              <select
+                id="from"
+                value={draft.from}
+                disabled={!chosen}
+                onChange={(event) => change({ from: event.target.value })}
+                aria-describedby={draft.from ? 'from-hint' : undefined}
+              >
+                <option value="">{base ?? "The project's base branch"}</option>
+                {branches.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              {draft.from && (
+                <p id="from-hint" className="hint">
+                  Your branch stays as it is. Changes you haven't committed are not included.
+                </p>
+              )}
             </div>
             <div className="field">
               <label htmlFor="title">Title</label>
