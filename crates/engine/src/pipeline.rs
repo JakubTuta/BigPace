@@ -13,6 +13,7 @@ use crate::agent::{AgentEnd, AgentRequest, AgentRunner, Reach};
 use crate::billing::{self, Billing, Ran};
 use crate::checks;
 use crate::envfile;
+use crate::format;
 use crate::git::{Change, Repo};
 use crate::github::{BranchUpdate, Forge, plain};
 use crate::guidelines;
@@ -450,6 +451,7 @@ impl Engine<'_> {
         task.warnings.clear();
         task.warnings.extend(behind);
         task.results.clear();
+        task.formatters.clear();
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
         match project.gate {
@@ -486,6 +488,7 @@ impl Engine<'_> {
             }
         }
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;
+        task.formatters = self.formatters(task, project, &repo)?;
         // Whatever setup and the checks leave behind on untouched code is not part of the task.
         self.exclude_leftovers(task, &repo, |_| false)?;
         self.sandbox.git(&key, &["checkout", "-q", "--", "."])?;
@@ -529,6 +532,46 @@ impl Engine<'_> {
         let write_tests = plan.writes_tests();
         task.plan = Some(plan);
         Ok(Event::PreparedUnplanned { write_tests })
+    }
+
+    /// The formatters the untouched code passes: what agents write is then put through them.
+    fn formatters(&self, task: &Task, project: &Project, repo: &Repo) -> Result<Vec<String>> {
+        let base = task.base_commit.clone().context("the task has no base")?;
+        let found = format::find(&project.checks, &repo.files(&base)?, &|file| {
+            repo.show(&base, file)
+        });
+        let mut kept = Vec::new();
+        for formatter in found {
+            let check = &formatter.check;
+            if self.sandbox.run(&task.key(), Profile::Checks, check)?.ok {
+                self.note(
+                    task,
+                    &format!("new code is formatted with `{}`", formatter.fix),
+                )?;
+                kept.push(formatter.fix);
+            } else {
+                self.note(
+                    task,
+                    &format!("not formatting: `{check}` fails on the code as it is"),
+                )?;
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Puts what was just written through the project's formatters. Where one fails, the checks
+    /// have their say.
+    fn tidy(&self, task: &Task) -> Result<()> {
+        // a merge brings in what others wrote, which is theirs to format
+        if task.merging.is_some() {
+            return Ok(());
+        }
+        for fix in &task.formatters {
+            if !self.sandbox.run(&task.key(), Profile::Checks, fix)?.ok {
+                self.note(task, &format!("`{fix}` failed"))?;
+            }
+        }
+        Ok(())
     }
 
     fn plan(&self, task: &mut Task, project: &Project) -> Result<Event> {
@@ -724,6 +767,7 @@ impl Engine<'_> {
             said.reason = answer.summary.unwrap_or_default();
         }
         said.reason = said.reason.trim().to_string();
+        self.tidy(task)?;
         let repo = self.repo(task);
         let head = repo.head()?;
         for change in repo.stage_and_compare(&head)? {
@@ -801,6 +845,9 @@ impl Engine<'_> {
                 reason: dispute.reason,
             }));
         }
+
+        // before the gate, so that a test file the formatter touched goes back with the rest
+        self.tidy(task)?;
 
         // The test gate: everything the last commit protects goes back. In a merge, what git
         // made of it is what is protected.

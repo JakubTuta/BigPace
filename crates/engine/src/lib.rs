@@ -11,6 +11,7 @@ pub mod comments;
 pub mod detail;
 pub mod envfile;
 pub mod errand;
+pub mod format;
 pub mod git;
 pub mod github;
 pub mod guidelines;

@@ -354,6 +354,9 @@ pub struct Task {
     pub review: Option<Review>,
     /// Results of the last passing check run, for the reviewer.
     pub check_report: Option<String>,
+    /// The commands that format what agents write: those whose check the untouched code passed.
+    #[serde(default)]
+    pub formatters: Vec<String>,
     /// What the last agent that changed something reported, for the next one.
     #[serde(default)]
     pub handover: Option<String>,
@@ -478,6 +481,7 @@ impl Task {
             feedback: None,
             review: None,
             check_report: None,
+            formatters: Vec::new(),
             handover: None,
             answered: None,
             warnings: Vec::new(),

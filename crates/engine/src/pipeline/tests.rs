@@ -101,6 +101,24 @@ impl Sandbox for LocalSandbox {
 
     fn run(&self, task: &str, _profile: Profile, command: &str) -> Result<CommandResult> {
         let folder = self.root.join(task);
+        // a formatter: "__" is what it would tidy away
+        if command.starts_with("cargo fmt") {
+            let mut ok = true;
+            for name in ["feature.txt", "tests/expected.txt"] {
+                let Ok(text) = fs::read_to_string(folder.join(name)) else {
+                    continue;
+                };
+                if command.ends_with("--check") {
+                    ok &= !text.contains("__");
+                } else {
+                    fs::write(folder.join(name), text.replace("__", ""))?;
+                }
+            }
+            return Ok(CommandResult {
+                ok,
+                output: String::new(),
+            });
+        }
         let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap_or_default();
         let ok = command != "test"
             || !folder.join("tests/expected.txt").exists()
@@ -692,6 +710,43 @@ fn agents_are_told_of_the_skills_the_project_has() {
     let told = fixture.agent.instructed.borrow()[0].clone();
     assert!(told.contains("# The project's skills"), "{told}");
     assert!(told.contains("- release: How we release\n"), "{told}");
+}
+
+#[test]
+fn what_agents_write_is_formatted_where_the_code_already_was() {
+    let untidy_tester = || Turn {
+        files: vec![("tests/expected.txt", "hello__")],
+        ..tester()
+    };
+    let turns = vec![
+        plan("feature"),
+        untidy_tester(),
+        implementer(vec![("feature.txt", "hello__")]),
+        reviewer(true),
+    ];
+    let fixture = Fixture::new(false, turns);
+    commit_to_main(&fixture, "Cargo.toml", "[package]");
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(task.formatters, ["cargo fmt --all"]);
+    let kept = |file: &str| fixture.project(&["show", &format!("{}:{file}", task.branch)]);
+    assert_eq!(kept("feature.txt"), "hello");
+    assert_eq!(kept("tests/expected.txt"), "hello");
+
+    // code that isn't formatted to begin with is left as the agents write it
+    let turns = vec![
+        plan("docs"),
+        implementer(vec![("feature.txt", "new__")]),
+        reviewer(true),
+    ];
+    let fixture = Fixture::new(false, turns);
+    commit_to_main(&fixture, "Cargo.toml", "[package]");
+    commit_to_main(&fixture, "feature.txt", "old__");
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(task.formatters.is_empty());
+    let branch = format!("{}:feature.txt", task.branch);
+    assert_eq!(fixture.project(&["show", &branch]), "new__");
 }
 
 #[test]

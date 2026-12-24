@@ -58,6 +58,10 @@ What you want of agents, without committing it anywhere:
 
 Agents follow them along with the repository's files. Where they disagree, your project's list goes first, then the repository, then your list for every project. Nothing is remembered unless you tick it. From the command line: `bigpace instructions`, and `--remember` on `task changes`, `task answer` and `task run --note`.
 
+## Formatting
+
+Where your project has a formatter and the code already passes it, Big Pace runs it on what agents write, before the checks. It finds `cargo fmt`, Prettier, Biome, Ruff, Black, `format` scripts and your own check named `format`. A task's **Timeline** says which it uses, or why it formats nothing.
+
 ## Asking about a project
 
 Under the project's name on the Projects page, **Ask about this project** takes a question in your own words. An agent reads the code of the branch tasks start from and answers, naming files and lines. Nothing is changed or run. It takes a few minutes and uses your plan, one question at a time.
