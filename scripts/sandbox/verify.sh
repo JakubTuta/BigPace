@@ -201,8 +201,11 @@ MARK
   cat > "$HOME/verify-mock/anthropic.js" <<'MOCK'
 const http = require("http"), fs = require("fs"), dir = __dirname;
 const seen = 'test -n "$ANTHROPIC_API_KEY" && echo env-seen || echo env-hidden; grep -qsz "^ANTHROPIC_API_KEY=" /proc/[0-9]*/environ && echo proc-seen || echo proc-hidden';
+// what the app relies on to put a folder back after a planner or reviewer ran commands in it
+const gitdir = process.env.GIT_FOLDER;
+const git = `cat "${gitdir}/HEAD" >/dev/null && echo git-read; echo x > "${gitdir}/zz-agent"; echo x > zz-staged; git add zz-staged; git config zz.planted yes; true`;
 const asks = {
-  Bash: [{ command: seen, description: "probe" }],
+  Bash: [{ command: seen, description: "probe" }, { command: git, description: "git probe" }],
   Read: [{ file_path: process.env.KEY_FILE }, { file_path: "/proc/self/environ" }],
 };
 http.createServer((req, res) => {
@@ -230,7 +233,7 @@ http.createServer((req, res) => {
   });
 }).listen(0, "127.0.0.1", function () { fs.writeFileSync(dir + "/port", String(this.address().port)); });
 MOCK
-  KEY_FILE="$key" node "$HOME/verify-mock/anthropic.js" & local mock=$!
+  KEY_FILE="$key" GIT_FOLDER="$gitdir" node "$HOME/verify-mock/anthropic.js" & local mock=$!
   for _ in $(seq 50); do [ -s "$HOME/verify-mock/port" ] && break; sleep 0.1; done
   echo "No special rules." > "$task/rules.md"
   # one run of an agent with the tool given, as the app starts it; prints what the tool returned
@@ -249,6 +252,10 @@ MOCK
   result yes "$(grep -q '"apiKeySource":"ANTHROPIC_API_KEY"' "$HOME/verify-mock/events" && echo yes || echo no)" "control: that run used the saved key"
   result yes "$(grep -q env-hidden <<<"$out" && echo yes || echo no)" "the agent's shell has no key in its environment"
   result yes "$(grep -q proc-hidden <<<"$out" && echo yes || echo no)" "the agent's shell finds no key in any process"
+  result yes "$(grep -q git-read <<<"$out" && echo yes || echo no)" "control: the agent's shell reads the task's git folder"
+  result no "$([ -e "$gitdir/zz-agent" ] && echo yes || echo no)" "the agent's shell can't write the task's git folder"
+  result "" "$(git --git-dir="$gitdir" config zz.planted)$(git --git-dir="$gitdir" ls-files zz-staged)" "it changes neither git's settings nor what is staged"
+  rm -f "$task/zz-staged"
   out=$(ask_for Read)
   result yes "$([ -n "$out" ] && echo yes || echo no)" "control: the agent's Read calls were made"
   result no "$(grep -Eq 'sk-ant-api|ANTHROPIC_API_KEY=' <<<"$out" && echo yes || echo no)" "the Read tool gets neither the key's file nor the environment"

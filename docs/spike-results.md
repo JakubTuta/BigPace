@@ -86,3 +86,13 @@ Later, in the sandbox with Claude Code 2.1.355, a fake key and a stand-in for th
 - `--restricted` / `--safe-mode` don't load the project's `CLAUDE.md`; `--append-system-prompt-file` delivers it.
 - The bundled binary's path changes with every extension update. The app needs the standalone CLI.
 - Cost of the spike: about 2 points of the 5-hour window or less.
+
+## 6. Going on with a finished run, slow tools, and what commands can write
+
+Checked on 2026-12-24 in the sandbox with Claude Code 2.1.355, on Haiku, in a throwaway task.
+
+| Question | Result |
+|---|---|
+| Does `--resume` with `--json-schema` answer a second time? | Yes: the same session id, and a new `structured_output` |
+| May a tool the app serves take minutes to answer? | Yes: a call answered after 150 s was waited for, with no setting changed |
+| Can an agent's commands write the task's git folder? | No. It reads it; writing a file there, `git add` and `git config` change nothing. `verify.sh` repeats this |
