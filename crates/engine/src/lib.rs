@@ -13,6 +13,7 @@ pub mod envfile;
 pub mod errand;
 pub mod git;
 pub mod github;
+pub mod guidelines;
 pub mod inbox;
 pub mod marks;
 pub mod models;

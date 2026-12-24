@@ -16,6 +16,23 @@ A project is a git repository on your computer. On **Projects**, **Add project**
 
 A repository that gets a GitHub remote later is noticed when you open this page.
 
+## Your project's instructions
+
+Agents follow what your repository already tells coding agents. Big Pace reads it by the same rules as Claude Code:
+
+| File | When it is read |
+|---|---|
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` | Always |
+| `AGENTS.md`, `.claude/AGENTS.md` | When none of the files above is at the top of the repository. To have both, write `@AGENTS.md` in `CLAUDE.md` |
+| Either of those in a subfolder | Under the same rule, and marked as being for that folder |
+| `.claude/rules/*.md` | Always, marked with the rule's `paths` if it has them |
+| A file that one of these names as `@path/to/file` | Always, up to four imports deep |
+
+- **Commit them.** They are read from the commit a task starts from, so uncommitted edits don't count, and a task can't change the rules it works under. A review draft reads them from where the pull request left its base branch.
+- **Only the repository.** Your own `~/.claude/CLAUDE.md` and imports from outside the repository aren't read. Skills, hooks and other `.claude/` settings are never used.
+- **Large repositories:** instructions for subfolders and paths are included up to about 60,000 characters. Agents are given the names of the rest.
+- Files in `node_modules`, `vendor` and `third_party` are skipped.
+
 ## Tasks
 
 **New task** (Ctrl+N) takes a project, a title, a description and a **Done when** list.

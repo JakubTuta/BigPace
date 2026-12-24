@@ -102,7 +102,12 @@ pub fn instructions(role: Role, project_instructions: Option<&str>) -> String {
         );
     }
     if let Some(project) = project_instructions {
-        text.push_str("\n# Project instructions\n\n");
+        // said as firmly as Claude Code says it, or they are read as background
+        text.push_str(
+            "\n# Project instructions\n\nThe project wrote these for whoever works on it. Follow \
+             them exactly where they apply to your part, over your own habits. The rules above \
+             come first: they say what your part is.\n",
+        );
         text.push_str(project);
     }
     text

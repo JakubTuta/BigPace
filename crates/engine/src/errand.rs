@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
 use crate::billing::{self, Pay, Ran};
 use crate::git::Repo;
+use crate::guidelines;
 use crate::models::Role;
 use crate::prompts;
 use crate::sandbox::Sandbox;
@@ -70,9 +71,9 @@ fn ask<T: DeserializeOwned>(
         keep_out: Vec::new(),
     };
     let Brief { prompt, trusted } = brief(&folder)?;
-    // from the commit, not the folder: what is in a folder can't change what agents are told
-    let project_instructions = folder.show(&trusted, "CLAUDE.md");
     let role = errand.role;
+    // from the commit, not the folder: what is in a folder can't change what agents are told
+    let project_instructions = guidelines::read(&folder, &trusted, role)?;
     let mut request = |billing| -> Result<AgentRequest> {
         Ok(AgentRequest {
             task: errand.folder.into(),

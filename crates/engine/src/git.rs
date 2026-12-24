@@ -1,5 +1,7 @@
 //! The git operations the pipeline needs, all through the sandbox.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result};
 
 use crate::sandbox::Sandbox;
@@ -163,6 +165,21 @@ impl Repo<'_> {
     /// A file as it was at `commit`, never as it is in the folder, where it could be a link.
     pub fn show(&self, commit: &str, path: &str) -> Option<String> {
         self.git(&["show", &format!("{commit}:{path}")]).ok()
+    }
+
+    /// Every file of `commit`, and whether it is a link.
+    pub fn files(&self, commit: &str) -> Result<BTreeMap<String, bool>> {
+        let listing = self.git(&["ls-tree", "-r", "-z", "--full-tree", commit])?;
+        Ok(listing
+            .split('\0')
+            .filter_map(|entry| {
+                // "<mode> <type> <name>\t<path>"
+                let (about, path) = entry.split_once('\t')?;
+                let mut about = about.split(' ');
+                let (mode, kind) = (about.next()?, about.next()?);
+                (kind == "blob").then(|| (path.to_string(), mode == "120000"))
+            })
+            .collect())
     }
 
     /// A file as it is staged.

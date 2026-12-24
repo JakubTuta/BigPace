@@ -115,7 +115,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Later commits of your repository (a moved base branch, what others pushed to a PR) go in through `bigpace-task receive`, which only writes refs under `refs/bigpace/`. Merge them with `bigpace-git`, inside the sandbox.
 
 **Treat the task folder as hostile**
-- Read project files, such as `CLAUDE.md`, from the base commit (`bigpace-git <task> show <commit>:CLAUDE.md`), never from the folder. A link left there could point at the Claude login, and the engine would put it in the next prompt.
+- Read project files, such as `CLAUDE.md` and what it imports, from the base commit (`bigpace-git <task> show <commit>:CLAUDE.md`), never from the folder. A link left there could point at the Claude login, and the engine would put it in the next prompt. A link in the commit is followed only to another file of the commit (`guidelines.rs`).
 - Before writing a file into the folder, delete what is there. Opening it would follow a link.
 - Rewrite the `.git` pointer file before every agent run.
 

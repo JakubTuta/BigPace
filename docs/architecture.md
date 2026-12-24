@@ -132,7 +132,7 @@ claude -p --output-format stream-json --verbose
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
 
-`--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself.
+`--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself: the files Claude Code would read, out of the base commit ([0044](decisions/0044-instructions-are-read-as-claude-code-reads-them.md)).
 
 ### What the engine checks on every run
 

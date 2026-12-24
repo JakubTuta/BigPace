@@ -15,6 +15,7 @@ use crate::checks;
 use crate::envfile;
 use crate::git::{Change, Repo};
 use crate::github::{BranchUpdate, Forge, plain};
+use crate::guidelines;
 use crate::models::{self, Role};
 use crate::projects;
 use crate::prompts;
@@ -225,7 +226,7 @@ impl Engine<'_> {
             .as_deref()
             .context("the task has no base")?;
         // From the base commit, not the folder: task code can't change what agents are told.
-        let project_instructions = self.repo(task).show(base, "CLAUDE.md");
+        let project_instructions = guidelines::read(&self.repo(task), base, role)?;
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         let step = format!("{:?}", task.state);
