@@ -81,6 +81,7 @@ With Claude Code 2.1.355 inside the distribution, launch flags as in [architectu
 | Write the home folder or another task's folder | Nothing reaches the disk (the write can appear to succeed inside) |
 | Internet, raw TCP, npm registry | Blocked |
 | Connect to WSLg audio or display, interop socket, vsock | Blocked |
+| Write the task's git folder, stage, or change git's settings | Nothing changes |
 | Replace the `claude` binary | Blocked |
 | Write a toolchain folder, also from the setup profile | Blocked |
 | Leave a file where another task could find it, also from the setup profile | Only the task's own folders change |
@@ -137,12 +138,14 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Start `srt` from inside the task folder; `allowRead: "."` depends on it.
 - The checks profile hides the git folder. A project whose tests need git needs a per-task profile that opens it.
 - `srt` puts placeholders over dotfiles such as `.gitconfig` while a command runs, so `git status` inside shows junk and `git add` fails there. Commit with `bigpace-git`.
-- Agents have no network, so they can't add a dependency themselves: they edit the manifest and the app runs setup again.
+- Agents' commands have no network. To add a dependency the implementer edits the manifest and calls the `install` tool, which the app serves and which runs the project's setup command in the setup profile. The app runs setup again after its turn.
+- After a planner or a reviewer, which may run commands, put the folder back: `reset --hard` and `clean -fd`, keeping the test env files. This holds because agents' commands can't write the git folder.
 
 ## Limits of this sandbox
 - The `claude` process itself is not inside the command sandbox. It has network and its own login, or the API key; agents reach those only through its tools.
 - Where a project lets agents look things up, their searches, questions and page addresses leave the PC, through Claude or through the app ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
-- The setup step runs package install scripts with registry access.
+- The setup step runs package install scripts with registry access, also when the implementer calls `install`.
+- What a planner or reviewer changes in files git ignores, such as installed packages, stays.
 - Every task downloads its dependencies again, and its caches take disk space until it is removed.
 - Distributions share one Linux kernel. This contains mistakes and ordinary malicious code, not a kernel exploit.
 - WSLg and the interop sockets still exist in the distribution. Only the command sandbox blocks them.

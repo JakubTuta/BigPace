@@ -22,15 +22,16 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | 0 | Intake | Me | Local form or GitHub issue: project, title, description and "Done when". Issues wait in an inbox until I add them. Nothing runs by itself |
 | 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose effort, rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
 | 2 | Prepare | App | New repository from the latest base branch, or from a branch of mine, the toolchains the project pins, setup command, baseline check run. Already failing: ask me, or on a branch of mine warn and tell the agents ([0042](decisions/0042-a-task-can-start-from-your-branch.md)) |
-| 3 | Plan | Planner, unless setup or you said none | Read-only tools. Returns structured data: steps, interfaces, risky areas, task type, test approach |
+| 3 | Plan | Planner, unless setup or you said none | Changes nothing: it may run commands, and the folder is put back. Returns structured data: steps, interfaces, risky areas, task type, test approach |
 | 4 | Approve | Me | As I chose for the task. On to start with for GitHub issues, Critical tasks and risky areas, and otherwise per setting (on by default). A planner's question always waits |
 | 5 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
-| 6 | Implement | Implementer | After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
-| 7 | Review | Reviewer, fresh session, read-only | Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round; the rest go in the PR text |
+| 6 | Implement | Implementer | May install what it adds, through the project's setup command ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)). After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
+| 7 | Review | Reviewer, its own session | Changes nothing: it may run commands, and the folder is put back. Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round, those about tests going to the tester first. Small ones in code are fixed once, without a round; the rest go in the PR text ([0058](decisions/0058-review-findings-go-to-whoever-can-fix-them.md)) |
 | 8 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round, with the log. A change to `.github/` is pushed only after I allow it, one in my own commits included |
 | 9 | Finish | Me or GitHub | Section 5. Task folder removed after merge |
 
-- **What one step hands the next.** The plan names the files and lines that matter, which the app puts into the later prompts, and each agent's report goes to the next. The reviewer gets the files, not the planner's opinion of them ([0046](decisions/0046-agents-hand-on-what-they-read.md)).
+- **What one step hands the next.** The plan names the files and lines that matter, which the app puts into the later prompts, and each agent's report goes to the next. The reviewer gets the files, not the planner's opinion of them ([0046](decisions/0046-agents-hand-on-what-they-read.md)). Its diff names every changed file, with whole patches up to 120,000 bytes.
+- **A later round** of the implementer or the reviewer goes on with its conversation where that is recent and the model is the same ([0055](decisions/0055-a-later-round-goes-on-with-the-conversation.md)).
 - **Projects without tests** run either with no test gate (a warning on every task, so nothing merges by itself) or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
 - **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
 - **Changes to an open PR** go through steps 6 to 8 again. With **Tests need to change too**, the tester goes first, and its tests may pass or fail at the start ([0033](decisions/0033-tests-in-change-requests.md)). Without it, a change that only touched tests stops at *Needs you*.
@@ -94,6 +95,8 @@ crates/engine/      all logic, no UI
   lookup.rs         the documentation tools the app serves to agents
   mcp.rs            connected servers, and how tools are served to agents
   reading.rs        the files one agent hands to the next
+  diff.rs           the diff a reviewer is shown
+  install.rs        the tool that installs what an implementer adds
   guidelines.rs     the project's instructions, read as Claude Code reads them
   checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `bigpace`: drives the engine without screens
@@ -129,17 +132,18 @@ claude -p --output-format stream-json --verbose
   --tools <by role>
   --permission-prompts none
   --append-system-prompt-file <role prompt + project instructions>
-  --settings <opens this task's folders>   tester, implementer
-  --permission-mode auto                   tester, implementer
+  --settings <opens this task's folders>   planner, tester, implementer, reviewer
+  --permission-mode auto                   planner, tester, implementer, reviewer
   --json-schema <schema>                   every role
   --resume <session-id>                    when continuing
-  --input-format stream-json               where the project may look things up
-  --allowedTools <search and doc tools>    where the project may look things up
+  --input-format stream-json               where the app serves tools
+  --allowedTools <search and served tools> where the app serves tools
 ```
 
 | Role | Tools |
 |---|---|
-| Setup, planner, reviewer, scout, review, question | `Read,Grep,Glob` |
+| Setup, scout, review, question | `Read,Grep,Glob` |
+| Planner, reviewer | `Read,Grep,Glob,Bash` ([0056](decisions/0056-the-planner-and-the-reviewer-run-commands.md)) |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
 
@@ -150,6 +154,8 @@ claude -p --output-format stream-json --verbose
 **Skills.** The project's `.claude/skills` and `.claude/commands` are listed in the instructions, and the app serves a tool that opens one, from the same commit ([0051](decisions/0051-the-app-serves-the-projects-skills.md)).
 
 **The person's own instructions**, for all projects and for one, are kept by the app and passed the same way. Only the person adds to them ([0050](decisions/0050-your-own-instructions.md)).
+
+**Dependencies.** The implementer's commands have no network. Where the project has a setup command, the app serves a tool that runs it, with package registries only ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)).
 
 **Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer and review also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
 
@@ -181,7 +187,8 @@ The claude.ai plan by default, or pre-paid API credits, as chosen in Settings ([
 
 ### Interrupting and resuming
 - The session id is stored as soon as the run starts, so a paused, waiting or crashed run continues with `--resume`. A run cut off before that starts again.
-- Pause, a question and a limit keep the session. Stop, a new round and every other step change start a fresh one.
+- Pause, a question, a limit and a failed run keep the session. A resumed run that fails starts fresh next time. Stop and every other step change drop it.
+- A later round of the implementer or reviewer continues its last finished session, if the model is the same and it ended under 50 minutes ago.
 - What the person says (answers, retry notes, plan changes) stays on the task, and every later agent is told, the reviewer included.
 
 ### What the permission rules can and can't do

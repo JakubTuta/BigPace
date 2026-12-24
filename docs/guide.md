@@ -102,6 +102,14 @@ The task's Timeline shows each call. Add only servers you trust: the app can't c
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
 | **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
 
+While a task works:
+
+- The agents that plan and review may run commands in the sandbox. Only the ones that write tests and code change anything.
+- The implementer can install a dependency it adds. It runs the project's setup command, which reaches package registries only.
+- A review finding about a test goes to the tester, because the implementer may not change tests.
+- A review that passes may still name small things. Those in code are fixed once before the task ends. If that goes wrong, you get the change that passed, and the **Timeline** says so.
+- A second round goes on where the first left off, so it doesn't read everything again.
+
 If the app itself fails after an agent has answered, trying again picks up from that answer, without paying for the agent's work twice. A note given with the retry sends the agent in again.
 
 A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
