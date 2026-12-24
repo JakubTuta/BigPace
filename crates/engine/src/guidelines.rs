@@ -39,7 +39,9 @@ const PART_LIMIT: usize = 60_000;
 pub fn read(repo: &Repo, commit: &str, role: Role) -> Result<Option<String>> {
     let reader = Reader::new(repo, commit)?;
     let mut files = Vec::new();
-    for (folder, path) in find(&reader.files) {
+    let found = find(&reader.files);
+    let none_at_top = !found.iter().any(|(folder, _)| folder.is_empty());
+    for (folder, path) in found {
         let Some(mut file) = reader.load(&path)? else {
             continue;
         };
@@ -57,10 +59,7 @@ pub fn read(repo: &Repo, commit: &str, role: Role) -> Result<Option<String>> {
     let (mut whole, mut parts, mut left_out) = (String::new(), String::new(), Vec::new());
     let mut seen = BTreeSet::new();
     // nothing for Claude at the top: what was written for others still says how code is written
-    if !find(&reader.files)
-        .iter()
-        .any(|(folder, _)| folder.is_empty())
-    {
+    if none_at_top {
         let mut elsewhere = String::new();
         for path in other_files(&reader.files) {
             let Some(mut file) = reader.load(&path)? else {
@@ -71,7 +70,8 @@ pub fn read(repo: &Repo, commit: &str, role: Role) -> Result<Option<String>> {
                 let (body, globs) = cursor_rule(&file.text);
                 (file.text, only) = (body.to_string(), globs);
             }
-            if file.text.len() > LONGEST_ELSEWHERE {
+            if file.text.len() > LONGEST_ELSEWHERE || elsewhere.len() + file.text.len() > PART_LIMIT
+            {
                 left_out.push(format!("- {}\n", file.path));
                 continue;
             }

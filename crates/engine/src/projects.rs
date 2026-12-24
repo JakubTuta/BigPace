@@ -413,7 +413,7 @@ pub fn change_lookup(store: &Store, name: &str, on: bool) -> Result<()> {
     store.save_project(&project)
 }
 
-/// Lets the project's agents use a connected server's tools, or stops that.
+/// Replaces what the person wrote for the project's agents.
 pub fn change_instructions(store: &Store, name: &str, written: &str) -> Result<()> {
     let mut project = store.project(name)?;
     project.instructions = settings::instructions(written)?;
@@ -433,6 +433,7 @@ pub fn remember(store: &Store, name: &str, said: &str) -> Result<()> {
     change_instructions(store, name, &format!("{kept}\n{line}"))
 }
 
+/// Lets the project's agents use a connected server's tools, or stops that.
 pub fn change_server(store: &Store, name: &str, server: &str, on: bool) -> Result<()> {
     let mut project = store.project(name)?;
     project.servers.retain(|kept| kept != server);

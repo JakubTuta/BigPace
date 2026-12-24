@@ -65,6 +65,8 @@ pub fn read(repo: &Repo, commit: &str) -> Result<Vec<Skill>> {
         }
     }
 
+    // skills first: they win a name a command has too, and aren't the ones left out
+    found.sort_by_key(|(.., own)| own.is_none());
     let mut skills = Vec::new();
     let mut names = BTreeSet::new();
     let mut files_left = MOST_FILES;
@@ -239,6 +241,7 @@ mod tests {
                     ".claude/skills/release/SKILL.md",
                     "---\ndisable-model-invocation: true\n---\nShip it.\n",
                 ),
+                (".claude/commands/migrate.md", "An older way."),
                 ("node_modules/x/.claude/skills/theirs/SKILL.md", "No"),
             ],
             &[],
