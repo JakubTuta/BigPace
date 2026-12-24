@@ -13,6 +13,18 @@ use crate::models::Role;
 
 const CLAUDE: [&str; 3] = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 const AGENTS: [&str; 2] = ["AGENTS.md", ".claude/AGENTS.md"];
+/// What a project wrote for people or for other tools: read where it has nothing for Claude.
+const ELSEWHERE: [&str; 5] = [
+    ".cursorrules",
+    ".github/copilot-instructions.md",
+    "CONTRIBUTING.md",
+    ".github/CONTRIBUTING.md",
+    "docs/CONTRIBUTING.md",
+];
+/// Cursor's rule files.
+const CURSOR_RULES: &str = ".cursor/rules/";
+/// The longest of those that is put in the prompt whole: they say much that isn't for agents.
+const LONGEST_ELSEWHERE: usize = 20_000;
 /// Folders of other people's code, whose instructions are not this project's.
 const NOT_OURS: [&str; 3] = ["node_modules", "vendor", "third_party"];
 /// How many imports deep a file is followed, as in Claude Code.
@@ -46,6 +58,44 @@ pub fn read(repo: &Repo, commit: &str, role: Role) -> Result<Option<String>> {
 
     let (mut whole, mut parts, mut left_out) = (String::new(), String::new(), Vec::new());
     let mut seen = BTreeSet::new();
+    // nothing for Claude at the top: what was written for others still says how code is written
+    if !find(&reader.files)
+        .iter()
+        .any(|(folder, _)| folder.is_empty())
+    {
+        let mut elsewhere = String::new();
+        for path in other_files(&reader.files) {
+            let Some(mut file) = reader.load(&path)? else {
+                continue;
+            };
+            let mut only = None;
+            if path.starts_with(CURSOR_RULES) {
+                let (body, globs) = cursor_rule(&file.text);
+                (file.text, only) = (body.to_string(), globs);
+            }
+            if file.text.len() > LONGEST_ELSEWHERE {
+                left_out.push(format!("- {}\n", file.path));
+                continue;
+            }
+            // no imports: an @ there is as likely a person's name
+            let scope = scope("", only);
+            reader.add(
+                &file,
+                scope.as_deref(),
+                None,
+                IMPORT_HOPS,
+                &mut seen,
+                &mut elsewhere,
+            )?;
+        }
+        if !elsewhere.is_empty() {
+            whole.push_str(
+                "\nThe project has no CLAUDE.md or AGENTS.md. What follows was written for people \
+                 and for other tools: follow what it says about the code.\n",
+            );
+            whole.push_str(&elsewhere);
+        }
+    }
     for (scope, file) in files {
         let Some(scope) = scope else {
             reader.add(&file, None, None, 0, &mut seen, &mut whole)?;
@@ -107,6 +157,41 @@ fn find(files: &BTreeMap<String, bool>) -> Vec<(String, String)> {
         found.extend(own.into_iter().map(|path| (folder.to_string(), path)));
     }
     found
+}
+
+/// The instruction files that are not for Claude, those at the top only.
+fn other_files(files: &BTreeMap<String, bool>) -> Vec<String> {
+    let named = ELSEWHERE.iter().filter(|path| files.contains_key(**path));
+    let cursor = files
+        .keys()
+        .filter(|path| path.starts_with(CURSOR_RULES) && path.ends_with(".mdc"));
+    named
+        .map(|path| path.to_string())
+        .chain(cursor.cloned())
+        .collect()
+}
+
+/// A Cursor rule's text, and the files it is kept to. Its frontmatter is often not YAML, such
+/// as `globs: *.ts`, so it is read line by line.
+fn cursor_rule(content: &str) -> (&str, Option<String>) {
+    let opened = content.strip_prefix("---\n");
+    let Some(rest) = opened.or_else(|| content.strip_prefix("---\r\n")) else {
+        return (content, None);
+    };
+    let (mut end, mut globs, mut always) = (0, None, false);
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            let globs = globs.filter(|_| !always);
+            return (&rest[end + line.len()..], globs);
+        }
+        end += line.len();
+        if let Some(value) = line.strip_prefix("globs:") {
+            let value = value.trim().trim_matches(['"', '\'', '[', ']']);
+            globs = (!value.is_empty()).then(|| value.to_string());
+        }
+        always |= line.starts_with("alwaysApply:") && line.contains("true");
+    }
+    (content, None)
 }
 
 /// The folder whose instructions `path` is part of, if it is an instruction file.
@@ -416,6 +501,38 @@ mod tests {
         read(&repo, "HEAD", Role::Implementer)
             .unwrap()
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn what_was_written_for_others_is_read_where_there_is_nothing_for_claude() {
+        let others: &[(&str, &str)] = &[
+            (".cursorrules", "Prefer classes"),
+            (".github/copilot-instructions.md", "Ask @alice"),
+            ("CONTRIBUTING.md", "Two spaces"),
+            (
+                ".cursor/rules/ts.mdc",
+                "---\nglobs: *.ts\nalwaysApply: false\n---\nNo any",
+            ),
+        ];
+        let said = told(others, &[]);
+        assert!(said.contains("has no CLAUDE.md or AGENTS.md"));
+        assert!(said.contains("Contents of .cursorrules:\n\nPrefer classes"));
+        assert!(said.contains("Contents of .github/copilot-instructions.md:\n\nAsk @alice"));
+        assert!(said.contains("Contents of CONTRIBUTING.md:\n\nTwo spaces"));
+        assert!(said.contains("Contents of .cursor/rules/ts.mdc (for files matching *.ts):"));
+        assert!(said.contains("No any") && !said.contains("alwaysApply"));
+
+        let mut with = others.to_vec();
+        with.push(("CLAUDE.md", "Only this"));
+        assert_eq!(told(&with, &[]), "\nContents of CLAUDE.md:\n\nOnly this\n");
+
+        // one that is very long is named, not put in
+        let long = "x".repeat(LONGEST_ELSEWHERE + 1);
+        let said = told(&[("CONTRIBUTING.md", &long)], &[]);
+        assert!(
+            said.contains("- CONTRIBUTING.md\n") && said.len() < 1000,
+            "{said}"
+        );
     }
 
     #[test]

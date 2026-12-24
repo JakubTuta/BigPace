@@ -40,6 +40,7 @@ Agents follow what your repository already tells coding agents. Big Pace reads i
 | Either of those in a subfolder | Under the same rule, and marked as being for that folder |
 | `.claude/rules/*.md` | Always, marked with the rule's `paths` if it has them |
 | A file that one of these names as `@path/to/file` | Always, up to four imports deep |
+| `.cursorrules`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`, `CONTRIBUTING.md` | Only when the repository has none of the Claude or agent files at its top |
 
 - **Commit them.** They are read from the commit a task starts from, so uncommitted edits don't count, and a task can't change the rules it works under. A review draft reads them from where the pull request left its base branch.
 - **Only the repository.** Your own `~/.claude/CLAUDE.md` and imports from outside the repository aren't read. Skills, hooks and other `.claude/` settings are never used.
