@@ -12,6 +12,7 @@ use crate::agent::Usage;
 use crate::billing::Billing;
 use crate::claude::PlanReading;
 use crate::marks::{self, PartId, TabId};
+use crate::questions::Question;
 use crate::queue::Queue;
 use crate::reviews::Draft;
 use crate::settings::Settings;
@@ -171,7 +172,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS queues (name TEXT PRIMARY KEY, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS reviews (project TEXT NOT NULL, number INTEGER NOT NULL,
                  data TEXT NOT NULL, PRIMARY KEY (project, number));
-             CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);",
+             CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);
+             CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 project TEXT NOT NULL, data TEXT NOT NULL);",
         )?;
         let store = Self {
             db,
@@ -368,6 +371,43 @@ impl Store {
             .execute("DELETE FROM projects WHERE name = ?1", [name])?;
         self.db
             .execute("DELETE FROM reviews WHERE project = ?1", [name])?;
+        self.db
+            .execute("DELETE FROM questions WHERE project = ?1", [name])?;
+        Ok(())
+    }
+
+    /// Keeps a question and its answer, and gives it its number.
+    pub fn save_question(&self, question: &mut Question) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO questions (project, data) VALUES (?1, ?2)",
+            params![question.project, serde_json::to_string(question)?],
+        )?;
+        question.id = self.db.last_insert_rowid() as u64;
+        Ok(())
+    }
+
+    /// The questions asked about a project, the newest first.
+    pub fn questions(&self, project: &str) -> Result<Vec<Question>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id, data FROM questions WHERE project = ?1 ORDER BY id DESC")?;
+        let rows = statement.query_map([project], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, data) = row?;
+            let mut question: Question = serde_json::from_str(&data)?;
+            question.id = id as u64;
+            Ok(question)
+        })
+        .collect()
+    }
+
+    pub fn delete_question(&self, id: u64) -> Result<()> {
+        let gone = self
+            .db
+            .execute("DELETE FROM questions WHERE id = ?1", [id as i64])?;
+        anyhow::ensure!(gone == 1, "there is no question {id}");
         Ok(())
     }
 
@@ -661,6 +701,15 @@ impl Store {
     }
 
     /// A Unix time as local hours and minutes.
+    /// A moment as `YYYY-MM-DD HH:MM`, local time.
+    pub fn date_and_time(&self, unix: u64) -> Result<String> {
+        Ok(self.db.query_row(
+            "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')",
+            [unix as i64],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn clock(&self, unix: u64) -> Result<String> {
         Ok(self.db.query_row(
             "SELECT strftime('%H:%M', ?1, 'unixepoch', 'localtime')",

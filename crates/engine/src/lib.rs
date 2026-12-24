@@ -28,6 +28,7 @@ pub mod projects;
 pub mod prompts;
 pub mod protect;
 pub mod publish;
+pub mod questions;
 pub mod queue;
 mod reading;
 pub mod reviews;

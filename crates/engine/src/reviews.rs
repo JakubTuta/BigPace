@@ -167,7 +167,7 @@ pub fn draft(
     };
     let mut read_at = String::new();
     let mut cut = false;
-    let answer: Answer = errand::run(
+    let (answer, _): (Answer, _) = errand::run(
         store,
         outside.sandbox,
         outside.agent,

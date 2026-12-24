@@ -637,12 +637,13 @@ pub fn scout(
         lookup: None,
     };
     let asked = "Find the commands that set up, test, lint, type-check and build this project.";
-    let answer: ScoutAnswer = errand::run(store, sandbox, agent, now(), errand, &mut |_| {
-        Ok(Brief {
-            prompt: asked.into(),
-            trusted: "HEAD".into(),
-        })
-    })?;
+    let (answer, _): (ScoutAnswer, _) =
+        errand::run(store, sandbox, agent, now(), errand, &mut |_| {
+            Ok(Brief {
+                prompt: asked.into(),
+                trusted: "HEAD".into(),
+            })
+        })?;
     let others = [
         ("lint", answer.lint),
         ("typecheck", answer.typecheck),

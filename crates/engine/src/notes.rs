@@ -558,7 +558,7 @@ fn ask(
         lookup: None,
     };
     let prompt = prompt(kind, facts);
-    let answer: Answer = errand::run(
+    let (answer, _): (Answer, _) = errand::run(
         store,
         outside.sandbox,
         outside.agent,

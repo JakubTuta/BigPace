@@ -16,6 +16,7 @@ use bigpace_engine::newtask::{self, NewTask};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
+use bigpace_engine::questions::{self, Question};
 use bigpace_engine::reviews;
 use bigpace_engine::runtime;
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
@@ -42,6 +43,18 @@ enum Top {
     Project(ProjectCommand),
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Ask a question about a project's code. An agent reads it and answers; nothing changes
+    Ask {
+        project: String,
+        #[arg(required_unless_present_any = ["list", "delete"])]
+        question: Option<String>,
+        /// Show the earlier questions and their answers
+        #[arg(long, conflicts_with = "question")]
+        list: bool,
+        /// Forget an earlier question, by its number
+        #[arg(long, value_name = "NUMBER", conflicts_with_all = ["question", "list"])]
+        delete: Option<u64>,
+    },
     /// Open GitHub issues assigned to you that aren't tasks yet
     Inbox {
         #[arg(long)]
@@ -221,6 +234,12 @@ fn main() -> Result<()> {
         Top::Doctor => doctor(&store),
         Top::Project(command) => project(&store, command),
         Top::Task(command) => task(&store, &sandbox, &data, command),
+        Top::Ask {
+            project,
+            question,
+            list,
+            delete,
+        } => ask(&store, &data, &project, question, list, delete),
         Top::Inbox { project } => inbox(&store, project),
         Top::Reviews => waiting_reviews(&store),
         Top::Review {
@@ -409,6 +428,65 @@ fn review(store: &Store, data: &Path, project: &str, number: u64, saved: bool) -
         reviews::draft(store, &outside, project, number, &logs, worker::now())?
     };
     println!("{}  {}\n\n{}", draft.title, draft.url, draft.text());
+    Ok(())
+}
+
+fn ask(
+    store: &Store,
+    data: &Path,
+    project: &str,
+    question: Option<String>,
+    list: bool,
+    delete: Option<u64>,
+) -> Result<()> {
+    // an unknown name is a mistake, not a project without questions
+    store.project(project)?;
+    if let Some(id) = delete {
+        ensure!(
+            store.questions(project)?.iter().any(|q| q.id == id),
+            "{project} has no question {id}"
+        );
+        store.delete_question(id)?;
+        println!("Forgotten.");
+        return Ok(());
+    }
+    if list {
+        let earlier = store.questions(project)?;
+        if earlier.is_empty() {
+            println!("No question has been asked about {project}.");
+        }
+        for asked in &earlier {
+            print_question(store, asked)?;
+        }
+        return Ok(());
+    }
+    let sandbox = runtime::sandbox(data);
+    let agent = ClaudeCli {
+        cancel: Cancel::default(),
+    };
+    let question = question.context("ask a question")?;
+    let logs = data.join("logs");
+    let asked = questions::ask(
+        store,
+        &sandbox,
+        &agent,
+        project,
+        &question,
+        &logs,
+        worker::now(),
+    )?;
+    print_question(store, &asked)
+}
+
+fn print_question(store: &Store, asked: &Question) -> Result<()> {
+    let commit: String = asked.commit.chars().take(7).collect();
+    println!(
+        "#{}  {}  at {commit}\n{}\n\n{}\n",
+        asked.id,
+        store.date_and_time(asked.at)?,
+        asked.question,
+        asked.answer
+    );
     Ok(())
 }
 

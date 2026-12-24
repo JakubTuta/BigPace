@@ -66,6 +66,14 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 | `bigpace task stop <id>` | Ends it, keeping the work; `task run` picks it up again |
 | `bigpace task remove <id>` | Forgets it and deletes its sandbox folder; a finished branch stays |
 
+## Questions
+
+| Command | What it does |
+|---|---|
+| `bigpace ask <project> "..."` | An agent reads the base branch and answers, naming files and lines. Nothing is changed or run |
+| `bigpace ask <project> --list` | Earlier questions and answers, the newest first |
+| `bigpace ask <project> --delete <number>` | Forgets one |
+
 ## GitHub and reviews
 
 | Command | What it does |

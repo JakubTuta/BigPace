@@ -36,7 +36,8 @@ pub struct Brief {
 
 type Briefing<'a> = dyn FnMut(&Repo) -> Result<Brief> + 'a;
 
-/// Has an agent do an errand and returns its answer, or says why there is none.
+/// Has an agent do an errand. Returns its answer and what it looked up, or says why there is
+/// none.
 pub fn run<T: DeserializeOwned>(
     store: &Store,
     sandbox: &dyn Sandbox,
@@ -44,7 +45,7 @@ pub fn run<T: DeserializeOwned>(
     now: u64,
     errand: Errand,
     brief: &mut Briefing,
-) -> Result<T> {
+) -> Result<(T, Vec<String>)> {
     // asked before a folder is made for it
     if let Pay::Wait(until) = billing::pay(store, now)? {
         bail!(
@@ -66,7 +67,7 @@ fn ask<T: DeserializeOwned>(
     now: u64,
     errand: &Errand,
     brief: &mut Briefing,
-) -> Result<T> {
+) -> Result<(T, Vec<String>)> {
     let folder = Repo {
         sandbox,
         task: errand.folder.into(),
@@ -104,12 +105,15 @@ fn ask<T: DeserializeOwned>(
         ),
     };
     match report.end {
-        AgentEnd::Ok(value) => serde_json::from_value(value).with_context(|| {
-            format!(
-                "the answer of the {} agent has the wrong shape",
-                role.name()
-            )
-        }),
+        AgentEnd::Ok(value) => {
+            let answer = serde_json::from_value(value).with_context(|| {
+                format!(
+                    "the answer of the {} agent has the wrong shape",
+                    role.name()
+                )
+            })?;
+            Ok((answer, report.looked_up))
+        }
         AgentEnd::UsageLimit { .. } => bail!("the usage limit is reached"),
         AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) | AgentEnd::Unpaid(reason) => {
             bail!("{reason}")

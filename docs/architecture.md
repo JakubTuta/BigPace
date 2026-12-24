@@ -61,7 +61,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-Three agents are no step of a task, each run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), and the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)).
+Four agents are no step of a task, each run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **question** agent (Opus, high effort) answers what you ask about a project's code ([0047](decisions/0047-questions-about-a-project.md)).
 
 ## 3. Code layout
 
@@ -81,6 +81,7 @@ crates/engine/      all logic, no UI
   newtask.rs comments.rs inbox.rs   new tasks, pull request comments, issues
   projects.rs       adding, changing and removing projects; the scout
   reviews.rs        drafts of reviews of teammates' pull requests
+  questions.rs      questions about a project
   notes.rs          meeting notes: the facts, the files and when they are due
   errand.rs         one agent run outside any task (scout, notes, review)
   github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
@@ -134,7 +135,7 @@ claude -p --output-format stream-json --verbose
 
 | Role | Tools |
 |---|---|
-| Setup, planner, reviewer, scout, review | `Read,Grep,Glob` |
+| Setup, planner, reviewer, scout, review, question | `Read,Grep,Glob` |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
 
@@ -248,7 +249,7 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 
 Built in order: a sandbox, one task from the command line, waiting and resume, GitHub, then the desktop app. Now: about five real tasks and tuning models, rounds and the parallel limit, then daily use on company repositories.
 
-**Planned**, as [GitHub issues](https://github.com/JakubTuta/BigPace/issues) that Big Pace works on itself ([0035](decisions/0035-big-pace-works-on-itself.md)): asking a question about a project · a "Today" page.
+**Planned**, as [GitHub issues](https://github.com/JakubTuta/BigPace/issues) that Big Pace works on itself ([0035](decisions/0035-big-pace-works-on-itself.md)): a "Today" page.
 
 **Ideas, not decided:**
 - Recurring tasks, such as weekly dependency updates (put off).
