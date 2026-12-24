@@ -774,6 +774,8 @@ export interface Asked {
   files: string[];
   commit: string;
   looked_up: string[];
+  /** Connected servers it had to do without. */
+  unreached: string[];
   /** When it was asked, as the person reads it. */
   when: string;
 }

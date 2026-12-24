@@ -68,6 +68,12 @@ function Answer({ asked, onMakeTask, onDelete, onDone }: AnswerProps) {
   return (
     <div className="answered">
       <Markdown text={asked.answer} />
+      {asked.unreached.map((why) => (
+        <p key={why} className="caution-line">
+          <Icon name="caution" size={16} />
+          Answered without it: {why}
+        </p>
+      ))}
       <p className="hint">
         Read at commit <code>{asked.commit.slice(0, 7)}</code>.
         {asked.files.length > 0 && ` Rests on ${asked.files.join(', ')}.`}

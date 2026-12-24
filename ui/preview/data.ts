@@ -192,6 +192,7 @@ const asked: Asked[] = [
     files: ['src/auth/session.ts', 'src/auth/refresh.ts'],
     commit: '4fcc819a0c1e',
     looked_up: [],
+    unreached: [],
     when: '2026-12-24 10:12',
   },
   {
@@ -202,6 +203,7 @@ const asked: Asked[] = [
     files: [],
     commit: '908604c2b7d1',
     looked_up: [],
+    unreached: [],
     when: '2026-12-22 16:40',
   },
 ];
