@@ -1,6 +1,6 @@
 # 0005: The app's git runs sandboxed
 
-**Date:** 2026-12-22 · **Status:** accepted
+**Date:** 2026-12-22 · **Status:** accepted, amended by [0043](0043-nested-repositories-git-ignores-are-let-be.md)
 
 **Context.** Git settings can name programs for git to run. Task code writes the task folder, and the app runs git on that folder afterwards. Testing got a task's command to run outside the sandbox twice: by repointing the git folder, and through a nested repository.
 

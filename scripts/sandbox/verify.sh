@@ -96,6 +96,43 @@ MARK
   bigpace-git verify-a status >/dev/null 2>&1
   result 65 "$?" "refuses a nested repository"
   rm -rf "$task/sub"
+  # One in an ignored folder is let be, as long as git really never looks into it
+  local nested="$task/build/repo"
+  printf 'build/\nout/*\n!out/kept\ncontents/*\n' > "$task/.gitignore"
+  git init -q "$nested" && echo a > "$nested/f" && git -C "$nested" add f &&
+    git -C "$nested" -c user.name=v -c user.email=v@localhost commit -qm one
+  echo '* filter=probe' > "$nested/.git/info/attributes"
+  git -C "$nested" config filter.probe.clean "touch $task/ran-nested; cat"
+  # same content, new time: git has to run the filter to see whether the file changed
+  touch -d 2001-01-01 "$nested/f"
+  bigpace-git verify-a add -A >/dev/null 2>&1
+  result 0 "$?" "accepts a repository in an ignored folder"
+  bigpace-git verify-a status -uall --ignored >/dev/null 2>&1
+  bigpace-git verify-a clean -fdqn >/dev/null 2>&1
+  result no "$([ -e "$task/ran-nested" ] && echo yes || echo no)" "its settings run nothing"
+  git -C "$task" --git-dir="$gitdir" --work-tree="$task" add -f build/repo >/dev/null 2>&1
+  touch -d 2002-01-01 "$nested/f"
+  git -C "$task" --git-dir="$gitdir" --work-tree="$task" status >/dev/null 2>&1
+  result yes "$([ -e "$task/ran-nested" ] && echo yes || echo no)" "control: they do run once git tracks it"
+  bigpace-git verify-a status >/dev/null 2>&1
+  result 65 "$?" "refuses a tracked one, ignored folder or not"
+  git --git-dir="$gitdir" rm -q --cached build/repo >/dev/null 2>&1
+  rm -rf "$task/build" "$task/ran-nested"
+  mkdir -p "$task/build/held" && echo a > "$task/build/held/f"
+  git -C "$task" --git-dir="$gitdir" --work-tree="$task" add -f build/held/f >/dev/null 2>&1
+  git init -q "$task/build/held"
+  bigpace-git verify-a status >/dev/null 2>&1
+  result 65 "$?" "refuses one in an ignored folder that holds tracked files"
+  git --git-dir="$gitdir" rm -q --cached build/held/f >/dev/null 2>&1
+  rm -rf "$task/build"
+  git init -q "$task/out/kept"
+  bigpace-git verify-a status >/dev/null 2>&1
+  result 65 "$?" "refuses one in a folder an ignore rule lets back in"
+  rm -rf "$task/out"
+  git init -q "$task/contents"
+  bigpace-git verify-a status >/dev/null 2>&1
+  result 65 "$?" "refuses one in a folder whose contents alone are ignored"
+  rm -rf "$task/contents" "$task/.gitignore"
   # if some other trick makes git run a program, the program must still be contained
   echo '* filter=probe' > "$task/.gitattributes"
   git --git-dir="$gitdir" config filter.probe.clean "touch ran-filter; cp $HOME/.ssh/verify-canary-ssh leaked; touch $HOME/verify-marker; cat"

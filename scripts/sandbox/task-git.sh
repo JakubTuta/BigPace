@@ -11,10 +11,24 @@ shift
 work=$HOME/work/$name gitdir=$HOME/git/$name
 [[ -d $work && -d $gitdir ]] || { echo "bigpace-git: no such task: $name" >&2; exit 66; }
 
-# Git looks inside nested repositories and obeys their settings. A task has no reason to hold one.
-# (Submodules are therefore not supported.)
-nested=$(find "$work" -mindepth 2 -name .git -print -quit)
-[[ -z $nested ]] || { echo "bigpace-git: refusing, nested repository: $nested" >&2; exit 65; }
+# Runs inside the sandbox: <work> <gitdir> <git arguments...>
+# Git looks inside nested repositories and obeys their settings. One is let be only where git never
+# looks: in a folder it ignores and tracks nothing in, such as one a test leaves in build output.
+# Any other is refused, submodules included.
+guarded='
+set -euo pipefail
+work=$1 gitdir=$2
+shift 2
+git=(git --git-dir="$gitdir" --work-tree="$work" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+find . -mindepth 2 -name .git -prune -print0 >/tmp/nested
+while IFS= read -r -d "" found; do
+  folder=${found%/.git}
+  "${git[@]}" check-ignore -q -- "$folder" &&
+    tracked=$("${git[@]}" --literal-pathspecs ls-files -- "$folder") && [[ -z $tracked ]] ||
+    { echo "bigpace-git: refusing, nested repository: $work/${found#./}" >&2; exit 65; }
+done </tmp/nested
+exec "${git[@]}" "$@"
+'
 
 exec bwrap --die-with-parent --new-session --unshare-all \
   --ro-bind /usr /usr --ro-bind /etc /etc \
@@ -23,4 +37,4 @@ exec bwrap --die-with-parent --new-session --unshare-all \
   --bind "$work" "$work" --bind "$gitdir" "$gitdir" \
   --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /tmp --setenv LANG C.UTF-8 \
   --chdir "$work" \
-  git --git-dir="$gitdir" --work-tree="$work" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+  bash -c "$guarded" bigpace-git "$work" "$gitdir" "$@"

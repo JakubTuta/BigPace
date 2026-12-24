@@ -61,7 +61,7 @@ What is built in (Node, Python, Rust, npm, pip) is used unless the project asks 
 | `/mnt/wslg/distro` is a second path to the distribution's own disk | A sandboxed command could read the Claude login and other tasks, although their usual paths were blocked | Deny whole trees (`/home`, `/mnt`, `/root`), open exceptions |
 | `/tmp` and the package caches were shared by all tasks | A script in one task could leave a changed package, or other files, for another task to use | Each task has its own |
 | A task could repoint its git folder (`.git/commondir`) | The app's next `git add` ran the task's command outside the sandbox | The git folder lives outside the task folder |
-| A nested repository in a subfolder has its own settings | The app's next `status`, `diff` or `commit` ran them outside the sandbox | The app's git runs in its own sandbox and refuses nested repositories |
+| A nested repository in a subfolder has its own settings | The app's next `status`, `diff` or `commit` ran them outside the sandbox | The app's git runs in its own sandbox and refuses nested repositories, except where git never looks |
 
 The first was found by searching every visible path for canary files, the second by writing a marker into every folder that took one, the other two by trying to make the app's git run something. `verify.sh` repeats all of them.
 
@@ -109,7 +109,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Files in `~/work/<task>`, git folder in `~/git/<task>` (`git init --separate-git-dir`). Not worktrees: they share hooks and config.
 - A review draft reads a pull request in a folder of its own, `review`, removed afterwards. Run nothing in it.
 - Claude keeps each task's conversations in `~/.claude/projects/-home-agent-work-<task>`. They hold project code, so `bigpace-task` deletes them with the task.
-- All git on a task goes through `bigpace-git <task> …`. Exit code 65 means a nested repository: the task becomes *Needs you*. Submodules are therefore not supported.
+- All git on a task goes through `bigpace-git <task> …`. Exit code 65 means a nested repository that git would look into: the task becomes *Needs you*. Submodules are therefore not supported. One in an ignored folder with no tracked files, such as a test's scratch repository in build output, is accepted, so never make git look into ignored folders (`add -f`, `clean -x`).
 - A file the person named for tests (`bigpace-task put`) is written inside a sandbox that holds only the task folder, so a link planted there leads nowhere. After every `git add -A` it is unstaged, so editing `.gitignore` can't get it committed.
 - Move commits out with `bigpace-git <task> bundle create - <range>`, then push from Windows.
 - Later commits of your repository (a moved base branch, what others pushed to a PR) go in through `bigpace-task receive`, which only writes refs under `refs/bigpace/`. Merge them with `bigpace-git`, inside the sandbox.
