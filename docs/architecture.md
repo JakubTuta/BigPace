@@ -90,6 +90,7 @@ crates/engine/      all logic, no UI
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
   lookup.rs         the documentation tools the app serves to agents
+  mcp.rs            connected servers, and how tools are served to agents
   reading.rs        the files one agent hands to the next
   guidelines.rs     the project's instructions, read as Claude Code reads them
   checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
@@ -144,11 +145,13 @@ claude -p --output-format stream-json --verbose
 
 **Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer and review also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
 
+**Connected servers** are remote MCP servers the person added in Settings. The app is their client and serves the ticked tools of those a project turns on the same way, never one the server says changes something, and none to the review of a teammate's pull request ([0048](decisions/0048-connected-servers.md)).
+
 ### What the engine checks on every run
 
 | From | Rule | If not |
 |---|---|---|
-| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; no MCP servers, or only the app's own where the project may look things up | Kill, task *Blocked* |
+| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; no MCP servers, or only the ones the app itself serves to this run | Kill, task *Blocked* |
 | Rate limit event | `isUsingOverage` is `false`; store usage and reset times | Kill, task *Blocked* |
 | Result event | Read `is_error`; `subtype` says `success` even on failure | Treat as failed step |
 

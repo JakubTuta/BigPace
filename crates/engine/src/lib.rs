@@ -17,6 +17,7 @@ pub mod guidelines;
 pub mod inbox;
 pub mod lookup;
 pub mod marks;
+pub mod mcp;
 pub mod models;
 pub mod newtask;
 pub mod notes;

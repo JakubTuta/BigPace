@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent::AgentRunner;
+use crate::agent::{AgentRunner, Reach};
 use crate::billing::{self, Pay};
 use crate::errand::{self, Brief, Errand};
 use crate::github::{Pull, plain};
@@ -555,10 +555,10 @@ fn ask(
             .join("logs")
             .join(FOLDER)
             .join(format!("{date}-{}.jsonl", kind.name())),
-        lookup: None,
+        reach: Reach::default(),
     };
     let prompt = prompt(kind, facts);
-    let (answer, _): (Answer, _) = errand::run(
+    let done: errand::Done<Answer> = errand::run(
         store,
         outside.sandbox,
         outside.agent,
@@ -571,6 +571,7 @@ fn ask(
             })
         },
     )?;
+    let answer = done.answer;
     Ok(answer.lines)
 }
 

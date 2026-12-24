@@ -8,6 +8,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use url::{Host, Url};
 
+use crate::mcp::{self, Reply, Tools};
+
 /// The name agents see the tools under.
 pub const SERVER: &str = "docs";
 
@@ -64,11 +66,6 @@ const MOST_REDIRECTS: usize = 5;
 const LONGEST_ADDRESS: usize = 500;
 /// A question, likewise.
 const LONGEST_QUESTION: usize = 500;
-
-/// Full names of the tools, as Claude knows them.
-pub fn tool_names() -> [String; 3] {
-    [FIND, DOCS, PAGE].map(|tool| format!("mcp__{SERVER}__{tool}"))
-}
 
 /// One answer from the web.
 pub struct Answer {
@@ -164,10 +161,32 @@ pub struct Server<'a> {
     pub key: Option<String>,
 }
 
-/// What the app says back to one message, and what was looked up, to put on the task.
-pub struct Reply {
-    pub message: Value,
-    pub looked_up: Option<String>,
+impl Tools for Server<'_> {
+    fn server(&self) -> &str {
+        SERVER
+    }
+
+    fn names(&self) -> Vec<String> {
+        [FIND, DOCS, PAGE]
+            .map(|tool| format!("mcp__{SERVER}__{tool}"))
+            .to_vec()
+    }
+
+    fn answer(&self, message: &Value) -> Reply {
+        mcp::serve(
+            message,
+            SERVER,
+            || self.tools(),
+            |name, arguments| {
+                let mut looked_up = None;
+                let result = match self.call(name, arguments, &mut looked_up) {
+                    Ok(text) => mcp::said(text, false),
+                    Err(error) => mcp::said(format!("{error:#}"), true),
+                };
+                (result, looked_up)
+            },
+        )
+    }
 }
 
 impl<'a> Server<'a> {
@@ -176,33 +195,6 @@ impl<'a> Server<'a> {
             .ok()
             .filter(|key| !key.trim().is_empty());
         Self { sites, web, key }
-    }
-
-    /// Answers one message of the protocol the tools are served by (MCP).
-    pub fn answer(&self, message: &Value) -> Reply {
-        let mut looked_up = None;
-        let result = match message["method"].as_str() {
-            Some("initialize") => json!({
-                "protocolVersion": message["params"]["protocolVersion"],
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
-            }),
-            Some("tools/list") => json!({ "tools": self.tools() }),
-            Some("tools/call") => {
-                let name = message["params"]["name"].as_str().unwrap_or_default();
-                let arguments = &message["params"]["arguments"];
-                let (said, failed) = match self.call(name, arguments, &mut looked_up) {
-                    Ok(text) => (text, false),
-                    Err(error) => (format!("{error:#}"), true),
-                };
-                json!({"content": [{"type": "text", "text": said}], "isError": failed})
-            }
-            _ => json!({}),
-        };
-        Reply {
-            message: json!({"jsonrpc": "2.0", "id": message["id"], "result": result}),
-            looked_up,
-        }
     }
 
     fn tools(&self) -> Value {
@@ -583,7 +575,7 @@ mod tests {
             .iter()
             .map(|tool| format!("mcp__{SERVER}__{}", tool["name"].as_str().unwrap()))
             .collect();
-        assert_eq!(names, tool_names());
+        assert_eq!(names, server.names());
         assert!(
             tools[2]["description"]
                 .as_str()

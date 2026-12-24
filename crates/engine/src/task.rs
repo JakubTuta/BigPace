@@ -222,6 +222,7 @@ impl Project {
             gate: Gate::default(),
             risky_paths: Vec::new(),
             lookup: false,
+            servers: Vec::new(),
         }
     }
 }
@@ -273,6 +274,9 @@ pub struct Project {
     /// Agents may search the web and read documentation. Their questions leave this PC.
     #[serde(default)]
     pub lookup: bool,
+    /// Connected servers whose tools its agents may use, by name.
+    #[serde(default)]
+    pub servers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

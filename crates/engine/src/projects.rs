@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::AgentRunner;
+use crate::agent::{AgentRunner, Reach};
 use crate::checks::{self, Sources};
 use crate::envfile;
 use crate::errand::{self, Brief, Errand};
@@ -188,6 +188,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         gate,
         risky_paths: Vec::new(),
         lookup: false,
+        servers: Vec::new(),
         repo,
     })
 }
@@ -247,6 +248,7 @@ pub fn keeping(project: Project, before: &Project) -> Project {
         env_file: before.env_file.clone(),
         risky_paths: before.risky_paths.clone(),
         lookup: before.lookup,
+        servers: before.servers.clone(),
         plan_first: before.plan_first,
         max_rounds: before.max_rounds,
         ..project
@@ -299,6 +301,8 @@ pub struct ProjectView {
     pub gate: Gate,
     /// Agents may look things up outside the sandbox.
     pub lookup: bool,
+    /// The connected servers, and whether its agents may use each.
+    pub servers: Vec<ServerChoice>,
     /// Branches of the folder, and the one "Merge into my integration branch" uses.
     pub branches: Vec<String>,
     pub dev_branch: Option<String>,
@@ -329,6 +333,14 @@ pub(crate) fn ensure_branch(repo: &Path, branch: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Serialize)]
+pub struct ServerChoice {
+    pub name: String,
+    /// How many of its tools are ticked in Settings.
+    pub tools: usize,
+    pub on: bool,
+}
+
 pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
     let settings = store.settings()?;
     Ok(store
@@ -356,6 +368,15 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 },
                 gate: project.gate,
                 lookup: project.lookup,
+                servers: settings
+                    .mcp_servers
+                    .iter()
+                    .map(|server| ServerChoice {
+                        name: server.name.clone(),
+                        tools: server.tools.len(),
+                        on: project.servers.contains(&server.name),
+                    })
+                    .collect(),
                 branches: branches(&project.repo).unwrap_or_default(),
                 dev_branch: project.dev_branch,
                 name: project.name,
@@ -384,6 +405,21 @@ pub fn change_checks(store: &Store, name: &str, checks: Checks) -> Result<()> {
 pub fn change_lookup(store: &Store, name: &str, on: bool) -> Result<()> {
     let mut project = store.project(name)?;
     project.lookup = on;
+    store.save_project(&project)
+}
+
+/// Lets the project's agents use a connected server's tools, or stops that.
+pub fn change_server(store: &Store, name: &str, server: &str, on: bool) -> Result<()> {
+    let mut project = store.project(name)?;
+    project.servers.retain(|kept| kept != server);
+    if on {
+        let settings = store.settings()?;
+        ensure!(
+            settings.mcp_servers.iter().any(|one| one.name == server),
+            "there is no server named {server}"
+        );
+        project.servers.push(server.into());
+    }
     store.save_project(&project)
 }
 
@@ -634,16 +670,17 @@ pub fn scout(
         repo: &repo,
         start: &format!("refs/heads/{base}"),
         log: logs.join(SCOUT).join("scout.jsonl"),
-        lookup: None,
+        reach: Reach::default(),
     };
     let asked = "Find the commands that set up, test, lint, type-check and build this project.";
-    let (answer, _): (ScoutAnswer, _) =
+    let done: errand::Done<ScoutAnswer> =
         errand::run(store, sandbox, agent, now(), errand, &mut |_| {
             Ok(Brief {
                 prompt: asked.into(),
                 trusted: "HEAD".into(),
             })
         })?;
+    let answer = done.answer;
     let others = [
         ("lint", answer.lint),
         ("typecheck", answer.typecheck),

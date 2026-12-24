@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 
-use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
+use crate::agent::{AgentEnd, AgentRequest, AgentRunner, Reach};
 use crate::billing::{self, Pay, Ran};
 use crate::git::Repo;
 use crate::guidelines;
@@ -23,8 +23,7 @@ pub struct Errand<'a> {
     pub repo: &'a Path,
     pub start: &'a str,
     pub log: PathBuf,
-    /// The sites it may read pages from, where it may look things up.
-    pub lookup: Option<Vec<String>>,
+    pub reach: Reach,
 }
 
 /// What the agent is told, put together once its folder is there.
@@ -36,8 +35,15 @@ pub struct Brief {
 
 type Briefing<'a> = dyn FnMut(&Repo) -> Result<Brief> + 'a;
 
-/// Has an agent do an errand. Returns its answer and what it looked up, or says why there is
-/// none.
+/// An errand's answer, and what the agent reached for while finding it.
+pub struct Done<T> {
+    pub answer: T,
+    pub looked_up: Vec<String>,
+    /// Connected servers it had to do without.
+    pub unreached: Vec<String>,
+}
+
+/// Has an agent do an errand, or says why it can't.
 pub fn run<T: DeserializeOwned>(
     store: &Store,
     sandbox: &dyn Sandbox,
@@ -45,7 +51,7 @@ pub fn run<T: DeserializeOwned>(
     now: u64,
     errand: Errand,
     brief: &mut Briefing,
-) -> Result<(T, Vec<String>)> {
+) -> Result<Done<T>> {
     // asked before a folder is made for it
     if let Pay::Wait(until) = billing::pay(store, now)? {
         bail!(
@@ -67,7 +73,7 @@ fn ask<T: DeserializeOwned>(
     now: u64,
     errand: &Errand,
     brief: &mut Briefing,
-) -> Result<(T, Vec<String>)> {
+) -> Result<Done<T>> {
     let folder = Repo {
         sandbox,
         task: errand.folder.into(),
@@ -87,9 +93,9 @@ fn ask<T: DeserializeOwned>(
             instructions: prompts::instructions(
                 role,
                 project_instructions.as_deref(),
-                errand.lookup.is_some(),
+                &errand.reach,
             ),
-            lookup: errand.lookup.clone(),
+            reach: errand.reach.clone(),
             schema: prompts::schema(role),
             log: errand.log.clone(),
             resume: None,
@@ -112,7 +118,11 @@ fn ask<T: DeserializeOwned>(
                     role.name()
                 )
             })?;
-            Ok((answer, report.looked_up))
+            Ok(Done {
+                answer,
+                looked_up: report.looked_up,
+                unreached: report.unreached,
+            })
         }
         AgentEnd::UsageLimit { .. } => bail!("the usage limit is reached"),
         AgentEnd::Blocked(reason) | AgentEnd::Failed(reason) | AgentEnd::Unpaid(reason) => {

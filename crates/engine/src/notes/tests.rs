@@ -42,6 +42,7 @@ impl AgentRunner for Scribe {
             usage: None,
             spent: None,
             looked_up: Vec::new(),
+            unreached: Vec::new(),
         })
     }
 }

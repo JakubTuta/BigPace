@@ -358,8 +358,8 @@ impl AgentRunner for FakeAgent {
             .push(request.instructions.clone());
         self.resumed.borrow_mut().push(request.resume.clone());
         self.paid.borrow_mut().push(request.billing);
-        self.lookups.borrow_mut().push(request.lookup.clone());
-        let looked_up = match request.lookup {
+        self.lookups.borrow_mut().push(request.reach.lookup.clone());
+        let looked_up = match request.reach.lookup {
             Some(_) => vec!["page https://docs.rs/ureq".to_string()],
             None => Vec::new(),
         };
@@ -380,6 +380,7 @@ impl AgentRunner for FakeAgent {
                 cost_usd: 0.25,
             }),
             looked_up,
+            unreached: Vec::new(),
         })
     }
 }

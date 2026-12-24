@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::agent::{AgentEnd, AgentRequest, AgentRunner};
+use crate::agent::{AgentEnd, AgentRequest, AgentRunner, Reach};
 use crate::billing::{self, Billing, Ran};
 use crate::checks;
 use crate::envfile;
@@ -239,11 +239,7 @@ impl Engine<'_> {
             .context("the task has no base")?;
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
-        let lookup = if role.looks_things_up() && self.store.project(&task.project)?.lookup {
-            Some(self.store.settings()?.doc_sites)
-        } else {
-            None
-        };
+        let reach = Reach::of(self.store, &self.store.project(&task.project)?, role)?;
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         let mut request = |billing| -> Result<AgentRequest> {
@@ -272,12 +268,8 @@ impl Engine<'_> {
                     Some(_) => prompts::resume(task),
                     None => prompt.clone(),
                 },
-                instructions: prompts::instructions(
-                    role,
-                    project_instructions.as_deref(),
-                    lookup.is_some(),
-                ),
-                lookup: lookup.clone(),
+                instructions: prompts::instructions(role, project_instructions.as_deref(), &reach),
+                reach: reach.clone(),
                 schema: prompts::schema(role),
                 log: self
                     .logs
@@ -305,6 +297,9 @@ impl Engine<'_> {
             }
             Ran::Done { billing, report } => (billing, report),
         };
+        for why in &report.unreached {
+            self.note(task, &format!("{}: {why}", role.name()))?;
+        }
         for what in &report.looked_up {
             self.note(task, &format!("{} looked up {what}", role.name()))?;
         }

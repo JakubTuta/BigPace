@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::billing::Billing;
@@ -34,6 +34,8 @@ pub struct Settings {
     pub risky_areas: Vec<String>,
     /// The sites agents may read pages from, where a project lets them look things up.
     pub doc_sites: Vec<String>,
+    /// Servers whose tools agents may use, in the projects that say so.
+    pub mcp_servers: Vec<McpServer>,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
     pub credits_off: bool,
     /// What agents are paid with.
@@ -42,6 +44,98 @@ pub struct Settings {
     pub switch_at_limit: bool,
     pub notes: NoteSettings,
 }
+
+/// A server the person connected, spoken to over MCP.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServer {
+    /// What a project turns on, and what agents see the tools under.
+    pub name: String,
+    /// Its address, over HTTPS.
+    pub url: String,
+    /// The environment variable its token is in, if it needs one. The token itself is never
+    /// saved.
+    pub token_env: Option<String>,
+    /// The tools agents may use. One the server says changes something is never used.
+    pub tools: Vec<String>,
+}
+
+/// Servers as they are kept.
+fn servers(written: &[McpServer]) -> Result<Vec<McpServer>> {
+    ensure!(
+        written.len() <= MOST_SERVERS,
+        "at most {MOST_SERVERS} servers"
+    );
+    let mut kept: Vec<McpServer> = Vec::new();
+    for server in written {
+        let name = server.name.trim().to_ascii_lowercase();
+        ensure!(
+            (1..=20).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+            "a server's name is up to 20 letters, digits and dashes"
+        );
+        ensure!(
+            name != lookup::SERVER && kept.iter().all(|other| other.name != name),
+            "there is a server named {name} already"
+        );
+        let url = server.url.trim().to_string();
+        let parsed = url::Url::parse(&url).context("the server's address is not a web address")?;
+        ensure!(
+            url.len() <= 500
+                && parsed.scheme() == "https"
+                && parsed.username().is_empty()
+                && parsed.password().is_none(),
+            "a server's address starts with https:// and carries no login"
+        );
+        let token_env = server
+            .token_env
+            .as_deref()
+            .map(str::trim)
+            .filter(|variable| !variable.is_empty())
+            .map(String::from);
+        if let Some(variable) = &token_env {
+            ensure!(
+                variable
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+                "give the name of an environment variable, not the token"
+            );
+            // Claude's own keys are not to be sent anywhere else
+            let upper = variable.to_ascii_uppercase();
+            ensure!(
+                !upper.starts_with("ANTHROPIC") && !upper.starts_with("CLAUDE"),
+                "{variable} is Claude's own: it can't be sent to a server"
+            );
+        }
+        let mut tools = server.tools.clone();
+        tools.sort();
+        tools.dedup();
+        ensure!(
+            tools.len() <= MOST_TOOLS,
+            "at most {MOST_TOOLS} tools of a server"
+        );
+        kept.push(McpServer {
+            name,
+            url,
+            token_env,
+            tools,
+        });
+    }
+    Ok(kept)
+}
+
+/// One server as it would be kept, or why it can't be.
+pub fn server(written: &McpServer) -> Result<McpServer> {
+    servers(std::slice::from_ref(written))?
+        .pop()
+        .context("there is no server")
+}
+
+const MOST_SERVERS: usize = 10;
+/// Tools an agent is given from connected servers: more would crowd out its work.
+pub const MOST_TOOLS: usize = 24;
 
 /// When a kind of meeting note is written by itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +230,7 @@ impl Default for Settings {
                 .iter()
                 .map(|site| site.to_string())
                 .collect(),
+            mcp_servers: Vec::new(),
             credits_off: false,
             billing: Billing::Plan,
             switch_at_limit: false,
@@ -178,6 +273,7 @@ impl Settings {
         }
         self.risky_areas = areas;
         self.doc_sites = sites(&self.doc_sites)?;
+        self.mcp_servers = servers(&self.mcp_servers)?;
         self.notes = self.notes.cleaned()?;
         Ok(self)
     }

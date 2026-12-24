@@ -1513,6 +1513,15 @@ code {
   background: var(--surface-window);
 }
 
+/* a connected server, or the form that adds one */
+.server {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
 /* questions about a project */
 .ask .command-line {
   align-items: flex-start;

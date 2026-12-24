@@ -94,6 +94,7 @@ function project(name: string, lookup: boolean): Project {
     env_file: null,
     gate: 'tests',
     lookup,
+    servers: [{ name: 'errors', tools: 1, on: lookup }],
     branches: ['main'],
     dev_branch: 'dev/me',
   };
@@ -111,6 +112,14 @@ const settings: SettingsPage = {
     pause_queue: true,
     risky_areas: ['Authentication and permissions', 'Payments'],
     doc_sites: ['developer.mozilla.org', 'docs.python.org', 'docs.rs', 'react.dev'],
+    mcp_servers: [
+      {
+        name: 'errors',
+        url: 'https://errors.example/mcp',
+        token_env: 'ERRORS_TOKEN',
+        tools: ['get_error'],
+      },
+    ],
     credits_off: true,
     billing: 'plan',
     switch_at_limit: false,
@@ -209,6 +218,11 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
   save_settings: (args) => args.settings,
   api_key_saved: () => false,
   read_today: () => waits,
+  server_tools: () => [
+    { name: 'get_error', description: 'One error with its stack trace.', reads: true },
+    { name: 'search_docs', description: 'Searches the docs.', reads: null },
+    { name: 'resolve_error', description: 'Marks an error as resolved.', reads: false },
+  ],
   read_review: () => null,
   read_questions: () => asked,
   list_notes: () => [],

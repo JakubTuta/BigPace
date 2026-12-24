@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::AgentRunner;
+use crate::agent::{AgentRunner, Reach};
 use crate::errand::{self, Brief, Errand};
 use crate::github::{Forge, Requested, quiet};
 use crate::models::Role;
@@ -153,21 +153,18 @@ pub fn draft(
     ensure!(pull.state == "OPEN", "pull request {number} is not open");
     let head = outside.forge.fetch_pull(&project.repo, number)?;
     let base = outside.forge.fetch(&project.repo, &pull.base)?;
-    let lookup = match project.lookup {
-        true => Some(store.settings()?.doc_sites),
-        false => None,
-    };
+    let reach = Reach::of(store, &project, Role::Review)?;
     let errand = Errand {
         role: Role::Review,
         folder: FOLDER,
         repo: &project.repo,
         start: &head,
         log: logs.join(FOLDER).join(format!("{number}.jsonl")),
-        lookup,
+        reach,
     };
     let mut read_at = String::new();
     let mut cut = false;
-    let (answer, _): (Answer, _) = errand::run(
+    let done: errand::Done<Answer> = errand::run(
         store,
         outside.sandbox,
         outside.agent,
@@ -189,6 +186,7 @@ pub fn draft(
             })
         },
     )?;
+    let answer = done.answer;
     let draft = Draft {
         project: project.name.clone(),
         number,

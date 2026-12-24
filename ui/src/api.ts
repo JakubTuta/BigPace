@@ -397,6 +397,8 @@ export interface Project {
   gate: Gate;
   /** Agents may search the web and read documentation. */
   lookup: boolean;
+  /** The connected servers, and whether its agents may use each. */
+  servers: { name: string; tools: number; on: boolean }[];
   branches: string[];
   /** The integration branch. */
   dev_branch: string | null;
@@ -500,6 +502,8 @@ export interface Settings {
   risky_areas: string[];
   /** The sites agents may read pages from, where a project lets them look things up. */
   doc_sites: string[];
+  /** Servers whose tools agents may use, in the projects that say so. */
+  mcp_servers: McpServer[];
   credits_off: boolean;
   billing: Billing;
   /** While the plan is at its limit, go on with API credits instead of waiting. */
@@ -784,4 +788,29 @@ export function askQuestion(project: string, question: string): Promise<Asked> {
 
 export function deleteQuestion(id: number): Promise<void> {
   return invoke('delete_question', { id });
+}
+
+/** A server you connected, spoken to over MCP. */
+export interface McpServer {
+  name: string;
+  url: string;
+  /** The environment variable its token is in; the token is never saved. */
+  token_env: string | null;
+  /** The tools agents may use. */
+  tools: string[];
+}
+
+export interface RemoteTool {
+  name: string;
+  description: string;
+  /** Whether the server says it only reads; null where it says nothing. */
+  reads: boolean | null;
+}
+
+export function serverTools(server: McpServer): Promise<RemoteTool[]> {
+  return invoke<RemoteTool[]>('server_tools', { server });
+}
+
+export function changeServer(name: string, server: string, on: boolean): Promise<void> {
+  return invoke('change_server', { name, server, on });
 }

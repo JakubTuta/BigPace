@@ -64,6 +64,16 @@ It is off until you turn it on, because **what agents ask leaves your PC**: sear
 
 Context7 answers a limited number of questions a month without a key. With a free key from their site in the `CONTEXT7_API_KEY` environment variable, it answers more. Restart the app after setting it.
 
+## Connected tools
+
+Agents can also read from services you use, such as an issue tracker or an error monitor, through their remote MCP servers.
+
+1. In **Settings > Connected tools**, add the server: a short name, its `https://` address and, if it needs a token, the name of the environment variable that holds it. Set the variable in Windows and restart Big Pace. The token is never saved by the app.
+2. **Choose tools** and tick what agents may use. A tool the server says can change things can't be ticked.
+3. On a project's page, turn the server on.
+
+The task's Timeline shows each call. Add only servers you trust: the app can't check what a tool really does, and what it returns may hold text that others wrote. A server that asks you to sign in through the browser instead of taking a token doesn't work yet.
+
 ## Tasks
 
 **New task** (Ctrl+N) takes a project, a title, a description and a **Done when** list.
@@ -141,6 +151,7 @@ Today lists open pull requests in your projects that ask for your review, direct
 | Models | Shows what setup suggests for each role, by task size. You change it on a task |
 | Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
 | Documentation | The sites whose pages agents can read, where a project lets them look things up |
+| Connected tools | Remote MCP servers, and the tools of each that agents may use |
 | Notes | When notes are written and where |
 | App | Start at login |
 | System check | What is installed and signed in, with the command that fixes what isn't |

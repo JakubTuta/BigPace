@@ -20,6 +20,7 @@ import { ApiKey } from './ApiKey';
 import { effortNames } from './effort';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
+import { Servers } from './Servers';
 import { Switch } from './Switch';
 
 const sections = [
@@ -28,6 +29,7 @@ const sections = [
   'Models',
   'Risky areas',
   'Documentation',
+  'Connected tools',
   'Notes',
   'App',
   'System check',
@@ -647,6 +649,12 @@ export function Settings({ shown, fixing, onShown }: Props) {
         )}
         {page && section === 'Documentation' && (
           <Documentation values={page.settings} change={change} />
+        )}
+        {page && section === 'Connected tools' && (
+          <Servers
+            servers={page.settings.mcp_servers}
+            onChange={(mcp_servers) => change({ mcp_servers })}
+          />
         )}
         {page && section === 'Notes' && (
           <NoteSettings

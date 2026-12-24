@@ -168,6 +168,7 @@ mod tests {
                     usage: None,
                     spent: None,
                     looked_up: Vec::new(),
+                    unreached: Vec::new(),
                 })
             }
         }
@@ -187,7 +188,7 @@ mod tests {
                 log: folder.path().join("log"),
                 resume: None,
                 billing,
-                lookup: None,
+                reach: Default::default(),
             })
         };
         run(&store, &Limited, 1, started, &mut request, &mut |_| Ok(())).unwrap();

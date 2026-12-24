@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::billing::Billing;
 use crate::models::Role;
-use crate::task::Effort;
+use crate::settings::McpServer;
+use crate::store::Store;
+use crate::task::{Effort, Project};
 
 pub struct AgentRequest {
     pub task: String,
@@ -26,8 +28,33 @@ pub struct AgentRequest {
     /// The session of an interrupted run, to continue it.
     pub resume: Option<String>,
     pub billing: Billing,
-    /// The sites it may read pages from, where the project lets agents look things up.
+    pub reach: Reach,
+}
+
+/// What a run may reach outside the sandbox. The app serves all of it.
+#[derive(Debug, Clone, Default)]
+pub struct Reach {
+    /// The sites it may read pages from, where it may look things up.
     pub lookup: Option<Vec<String>>,
+    /// The connected servers whose tools it may use.
+    pub servers: Vec<McpServer>,
+}
+
+impl Reach {
+    /// What an agent of this role may reach in this project.
+    pub fn of(store: &Store, project: &Project, role: Role) -> Result<Self> {
+        let settings = store.settings()?;
+        let lookup = (role.looks_things_up() && project.lookup).then_some(settings.doc_sites);
+        // not for a teammate's pull request: what is written in it mustn't get at your servers
+        let connects = role.looks_things_up() && role != Role::Review;
+        let servers = settings
+            .mcp_servers
+            .into_iter()
+            .filter(|server| connects && project.servers.contains(&server.name))
+            .filter(|server| !server.tools.is_empty())
+            .collect();
+        Ok(Self { lookup, servers })
+    }
 }
 
 /// How much of the plan's limits is used, as fractions.
@@ -76,6 +103,8 @@ pub struct AgentReport {
     pub spent: Option<Spent>,
     /// What it searched, asked and read outside the sandbox, a line each.
     pub looked_up: Vec<String>,
+    /// Connected servers it had to do without, and why.
+    pub unreached: Vec<String>,
 }
 
 pub trait AgentRunner {

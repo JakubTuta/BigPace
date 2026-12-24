@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use anyhow::Result;
 use bigpace_engine::billing::Billing;
 use bigpace_engine::claude::{self, ClaudeCli};
+use bigpace_engine::mcp::{self, RemoteTool};
 use bigpace_engine::models::{self, ModelRow};
 use bigpace_engine::notes;
-use bigpace_engine::settings::Settings;
+use bigpace_engine::settings::{self, McpServer, Settings};
 use bigpace_engine::store::Spend;
 use bigpace_engine::system::{self, Tool};
 use bigpace_engine::worker::now;
@@ -40,6 +41,12 @@ pub fn read_settings(app: AppHandle) -> Result<Page, String> {
             documents_notes: notes::folder(&Default::default(), &documents),
         })
     })())
+}
+
+/// What a connected server offers, for its tools to be ticked.
+#[tauri::command(async)]
+pub fn server_tools(server: McpServer) -> Result<Vec<RemoteTool>, String> {
+    said(settings::server(&server).and_then(|server| mcp::offered(&mcp::Https, &server)))
 }
 
 /// Returns the settings as they were saved.

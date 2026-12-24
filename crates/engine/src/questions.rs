@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::AgentRunner;
+use crate::agent::{AgentRunner, Reach};
 use crate::errand::{self, Brief, Errand};
 use crate::models::Role;
 use crate::prompts;
@@ -35,6 +35,9 @@ pub struct Question {
     /// What the agent searched, asked and read outside the sandbox.
     #[serde(default)]
     pub looked_up: Vec<String>,
+    /// Connected servers it had to do without.
+    #[serde(default)]
+    pub unreached: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,10 +63,7 @@ pub fn ask(
         "a question is at most {LONGEST} characters"
     );
     let project = store.project(project)?;
-    let lookup = match project.lookup {
-        true => Some(store.settings()?.doc_sites),
-        false => None,
-    };
+    let reach = Reach::of(store, &project, Role::Question)?;
     let start = format!("refs/heads/{}", project.base);
     let errand = Errand {
         role: Role::Question,
@@ -71,10 +71,10 @@ pub fn ask(
         repo: &project.repo,
         start: &start,
         log: logs.join(FOLDER).join(format!("{now}.jsonl")),
-        lookup,
+        reach,
     };
     let mut commit = String::new();
-    let (answer, looked_up): (Answer, _) =
+    let done: errand::Done<Answer> =
         errand::run(store, sandbox, agent, now, errand, &mut |folder| {
             commit = folder
                 .head()
@@ -84,6 +84,7 @@ pub fn ask(
                 trusted: commit.clone(),
             })
         })?;
+    let answer = done.answer;
     let mut asked = Question {
         id: 0,
         project: project.name,
@@ -92,7 +93,8 @@ pub fn ask(
         files: answer.files,
         commit,
         at: now,
-        looked_up,
+        looked_up: done.looked_up,
+        unreached: done.unreached,
     };
     store.save_question(&mut asked)?;
     Ok(asked)
@@ -146,6 +148,7 @@ mod tests {
                 usage: None,
                 spent: None,
                 looked_up: Vec::new(),
+                unreached: Vec::new(),
             })
         }
     }

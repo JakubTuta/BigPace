@@ -7,6 +7,7 @@ import {
   changeChecks,
   changeEnvFile,
   changeLookup,
+  changeServer,
   changeOverrides,
   readProjects,
   removeProject,
@@ -99,11 +100,9 @@ interface BranchProps {
 /** Whether the project's agents may search the web and read documentation. */
 function Lookup({ project, onSaved }: { project: Project; onSaved: () => Promise<void> }) {
   const [error, setError] = useState<string | null>(null);
-  const change = (on: boolean) => {
+  const save = (saved: Promise<void>) => {
     setError(null);
-    changeLookup(project.name, on)
-      .then(onSaved)
-      .catch((reason) => setError(String(reason)));
+    saved.then(onSaved).catch((reason) => setError(String(reason)));
   };
   return (
     <section className="commands">
@@ -118,8 +117,21 @@ function Lookup({ project, onSaved }: { project: Project; onSaved: () => Promise
         name="Let agents look things up"
         hint="Web search, library documentation from Context7, and pages of the sites in Settings."
         on={project.lookup}
-        onChange={change}
+        onChange={(on) => save(changeLookup(project.name, on))}
       />
+      {project.servers.map((server) => (
+        <Switch
+          key={server.name}
+          name={`Let agents use ${server.name}`}
+          hint={
+            server.tools
+              ? `A server you connected. Ticked in Settings: ${server.tools} of its tools.`
+              : 'No tool of this server is ticked in Settings yet.'
+          }
+          on={server.on}
+          onChange={(on) => save(changeServer(project.name, server.name, on))}
+        />
+      ))}
       <ErrorLine error={error} />
     </section>
   );
