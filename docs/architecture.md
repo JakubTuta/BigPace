@@ -86,6 +86,8 @@ crates/engine/      all logic, no UI
   billing.rs settings.rs system.rs   what pays, the app's settings, the system check
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
+  lookup.rs         the documentation tools the app serves to agents
+  guidelines.rs     the project's instructions, read as Claude Code reads them
   checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `bigpace`: drives the engine without screens
 scripts/sandbox/    builds and checks the WSL2 distribution
@@ -124,6 +126,8 @@ claude -p --output-format stream-json --verbose
   --permission-mode auto                   tester, implementer
   --json-schema <schema>                   every role
   --resume <session-id>                    when continuing
+  --input-format stream-json               where the project may look things up
+  --allowedTools <search and doc tools>    where the project may look things up
 ```
 
 | Role | Tools |
@@ -134,11 +138,13 @@ claude -p --output-format stream-json --verbose
 
 `--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself: the files Claude Code would read, out of the base commit ([0044](decisions/0044-instructions-are-read-as-claude-code-reads-them.md)).
 
+**Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer and review also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
+
 ### What the engine checks on every run
 
 | From | Rule | If not |
 |---|---|---|
-| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; no MCP servers | Kill, task *Blocked* |
+| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; no MCP servers, or only the app's own where the project may look things up | Kill, task *Blocked* |
 | Rate limit event | `isUsingOverage` is `false`; store usage and reset times | Kill, task *Blocked* |
 | Result event | Read `is_error`; `subtype` says `success` even on failure | Treat as failed step |
 

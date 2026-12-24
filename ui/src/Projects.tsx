@@ -5,6 +5,7 @@ import {
   changeBranches,
   changeChecks,
   changeEnvFile,
+  changeLookup,
   changeOverrides,
   readProjects,
   removeProject,
@@ -29,6 +30,7 @@ import {
 import { ErrorLine } from './ErrorLine';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
+import { Switch } from './Switch';
 import { moveFocus } from './TaskList';
 
 const gateLabel: Record<Gate, string> = {
@@ -91,6 +93,35 @@ function EnvFile({ project, onSaved }: { project: Project; onSaved: () => Promis
 interface BranchProps {
   project: Project;
   onSaved: () => Promise<void>;
+}
+
+/** Whether the project's agents may search the web and read documentation. */
+function Lookup({ project, onSaved }: { project: Project; onSaved: () => Promise<void> }) {
+  const [error, setError] = useState<string | null>(null);
+  const change = (on: boolean) => {
+    setError(null);
+    changeLookup(project.name, on)
+      .then(onSaved)
+      .catch((reason) => setError(String(reason)));
+  };
+  return (
+    <section className="commands">
+      <div>
+        <h2>Looking things up</h2>
+        <p>
+          Their searches and questions leave this PC. Think before turning this on for company
+          code. Commands in the sandbox stay offline either way.
+        </p>
+      </div>
+      <Switch
+        name="Let agents look things up"
+        hint="Web search, library documentation from Context7, and pages of the sites in Settings."
+        on={project.lookup}
+        onChange={change}
+      />
+      <ErrorLine error={error} />
+    </section>
+  );
 }
 
 /** Where tasks start from, and the branch they can be merged into. */
@@ -360,6 +391,8 @@ function ProjectPanel(props: PanelProps) {
       />
 
       <EnvFile project={project} onSaved={props.onSaved} />
+
+      <Lookup project={project} onSaved={props.onSaved} />
 
       <section className="commands">
         <div>

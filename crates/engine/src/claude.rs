@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::agent::{AgentEnd, AgentReport, AgentRequest, AgentRunner, Spent, Usage};
 use crate::billing::Billing;
+use crate::lookup;
 use crate::models::Role;
 use crate::process::{self, Cancel};
 use crate::sandbox::{task_paths, wsl};
@@ -41,7 +42,16 @@ pub fn arguments(request: &AgentRequest) -> Vec<String> {
     ]
     .map(String::from)
     .to_vec();
-    args.push(request.role.tools().join(","));
+    args.push(built_in_tools(request.role, request.lookup.is_some()).join(","));
+    if request.lookup.is_some() {
+        // the app is talked with over the same streams: it serves the documentation tools
+        args.extend(["--input-format".into(), "stream-json".into()]);
+        let allowed: Vec<String> = [lookup::SEARCH.to_string()]
+            .into_iter()
+            .chain(lookup::tool_names())
+            .collect();
+        args.extend(["--allowedTools".into(), allowed.join(",")]);
+    }
     args.push("--append-system-prompt-file".into());
     args.push(format!("{runs}/instructions.md"));
     args.push("--json-schema".into());
@@ -60,10 +70,59 @@ pub fn arguments(request: &AgentRequest) -> Vec<String> {
     args
 }
 
+/// The built-in tools of a run.
+fn built_in_tools(role: Role, looks_up: bool) -> Vec<&'static str> {
+    let mut tools = role.tools().to_vec();
+    if looks_up {
+        tools.push(lookup::SEARCH);
+    }
+    tools
+}
+
+/// What a run that may look things up is told first: that the app serves the documentation
+/// tools, and then the task.
+fn opening(prompt: &str) -> Vec<u8> {
+    let tools = json!({"type": "control_request", "request_id": "start",
+        "request": {"subtype": "initialize", "sdkMcpServers": [lookup::SERVER]}});
+    let task = json!({"type": "user", "session_id": "", "parent_tool_use_id": null,
+        "message": {"role": "user", "content": prompt}});
+    format!("{tools}\n{task}\n").into_bytes()
+}
+
+/// What the app answers where Claude asks it something during a run, as a line to send.
+/// `started` says the run passed its checks: nothing is looked up before that.
+fn answer(
+    event: &Value,
+    server: &lookup::Server,
+    started: bool,
+) -> Option<(Vec<u8>, Option<String>)> {
+    if event["type"] != "control_request" {
+        return None;
+    }
+    let id = &event["request_id"];
+    let message = &event["request"]["message"];
+    let asked = event["request"]["subtype"] == "mcp_message"
+        && (started || message["method"] != "tools/call");
+    let (response, looked_up) = if asked {
+        let reply = server.answer(message);
+        let response = json!({"subtype": "success", "request_id": id,
+            "response": {"mcp_response": reply.message}});
+        (response, reply.looked_up)
+    } else {
+        // such as asking permission: there is nobody to ask here
+        let response = json!({"subtype": "error", "request_id": id, "error": "not available"});
+        (response, None)
+    };
+    let line = json!({"type": "control_response", "response": response});
+    Some((format!("{line}\n").into_bytes(), looked_up))
+}
+
 /// Reads the event stream of one run and decides whether it may continue.
 pub struct StreamCheck {
     role: Role,
     billing: Billing,
+    looks_up: bool,
+    looked_up: Vec<String>,
     started: bool,
     limit_reset: Option<u64>,
     usage: Option<Usage>,
@@ -73,10 +132,12 @@ pub struct StreamCheck {
 }
 
 impl StreamCheck {
-    pub fn new(role: Role, billing: Billing) -> Self {
+    pub fn new(role: Role, billing: Billing, looks_up: bool) -> Self {
         Self {
             role,
             billing,
+            looks_up,
+            looked_up: Vec::new(),
             started: false,
             limit_reset: None,
             usage: None,
@@ -104,9 +165,30 @@ impl StreamCheck {
             (Some("system"), Some("init")) => return self.start(&event),
             (Some("rate_limit_event"), _) => return self.rate_limit(&event["rate_limit_info"]),
             (Some("result"), _) => self.result(&event),
+            (Some("assistant"), _) => self.searched(&event["message"]["content"]),
             _ => {}
         }
         ControlFlow::Continue(())
+    }
+
+    /// Notes something looked up, as long as the list stays readable.
+    fn note(&mut self, what: String) {
+        const MOST: usize = 40;
+        if self.looked_up.len() < MOST {
+            self.looked_up.push(what);
+        }
+    }
+
+    /// The web searches Claude runs itself.
+    fn searched(&mut self, content: &Value) {
+        for part in content.as_array().into_iter().flatten() {
+            if part["type"] == "tool_use"
+                && part["name"] == lookup::SEARCH
+                && let Some(query) = part["input"]["query"].as_str()
+            {
+                self.note(format!("the web: {query}"));
+            }
+        }
     }
 
     fn start(&mut self, event: &Value) -> ControlFlow<()> {
@@ -124,10 +206,20 @@ impl StreamCheck {
         if event["sandbox_enabled"] != true {
             return self.block("Claude started without its sandbox");
         }
-        if event["mcp_servers"]
-            .as_array()
-            .is_none_or(|a| !a.is_empty())
-        {
+        // none, or the one the app itself serves
+        let expected: &[&str] = if self.looks_up {
+            &[lookup::SERVER]
+        } else {
+            &[]
+        };
+        let as_expected = event["mcp_servers"].as_array().is_some_and(|servers| {
+            servers.len() == expected.len()
+                && servers
+                    .iter()
+                    .zip(expected)
+                    .all(|(server, &name)| server["name"] == name && server["source"] == "sdk")
+        });
+        if !as_expected {
             return self.block("Claude started with connectors");
         }
         let mut tools: Vec<&str> = event["tools"]
@@ -138,7 +230,11 @@ impl StreamCheck {
             .filter(|&tool| tool != "StructuredOutput")
             .collect();
         tools.sort_unstable();
-        let mut wanted = self.role.tools().to_vec();
+        let served = lookup::tool_names();
+        let mut wanted = built_in_tools(self.role, self.looks_up);
+        if self.looks_up {
+            wanted.extend(served.iter().map(String::as_str));
+        }
         wanted.sort_unstable();
         if tools != wanted {
             return self.block(format!("Claude started with the wrong tools: {tools:?}"));
@@ -232,6 +328,7 @@ impl StreamCheck {
             end,
             usage: self.usage,
             spent: self.spent,
+            looked_up: self.looked_up,
         }
     }
 }
@@ -378,6 +475,7 @@ impl AgentRunner for ClaudeCli {
                 end: AgentEnd::Unpaid("No API key is saved. Add one in Settings > Billing".into()),
                 usage: None,
                 spent: None,
+                looked_up: Vec::new(),
             });
         }
         Self::check_login(request.billing)?;
@@ -396,28 +494,66 @@ impl AgentRunner for ClaudeCli {
         command
             .args([agent, &request.task])
             .args(arguments(request));
-        let mut check = StreamCheck::new(request.role, request.billing);
+        let looks_up = request.lookup.is_some();
+        let mut check = StreamCheck::new(request.role, request.billing, looks_up);
+        let server = request
+            .lookup
+            .as_deref()
+            .map(|sites| lookup::Server::new(sites, &lookup::Http));
         let mut reported = false;
-        let finished = process::run(
-            command,
-            request.prompt.as_bytes(),
-            request.role.time_limit(),
-            &self.cancel,
-            |line| {
-                let _ = log.write_all(line);
-                let flow = check.line(line);
-                if let Some(session) = check.session().filter(|_| !reported) {
-                    started(session);
-                    reported = true;
-                }
-                flow
-            },
-        )?;
+        let mut read = |line: &[u8]| {
+            let _ = log.write_all(line);
+            let flow = check.line(line);
+            if let Some(session) = check.session().filter(|_| !reported) {
+                started(session);
+                reported = true;
+            }
+            flow
+        };
+        let limit = request.role.time_limit();
+        let mut looked_up = Vec::new();
+        let finished = match &server {
+            None => process::run(
+                command,
+                request.prompt.as_bytes(),
+                limit,
+                &self.cancel,
+                &mut read,
+            )?,
+            Some(server) => {
+                let mut passed = false;
+                process::converse(
+                    command,
+                    &opening(&request.prompt),
+                    limit,
+                    &self.cancel,
+                    |line, input| {
+                        let flow = read(line);
+                        let Ok(event) = serde_json::from_slice::<Value>(line) else {
+                            return flow;
+                        };
+                        passed |= event["subtype"] == "init" && flow.is_continue();
+                        if let Some((said, what)) = answer(&event, server, passed) {
+                            looked_up.extend(what);
+                            input.send(said);
+                        }
+                        // with its input open, Claude would wait for another task
+                        if event["type"] == "result" {
+                            input.close();
+                        }
+                        flow
+                    },
+                )?
+            }
+        };
         let stopped = if finished.timed_out {
             "it took too long".to_string()
         } else {
             finished.stderr.trim().to_string()
         };
+        for what in looked_up {
+            check.note(what);
+        }
         Ok(check.finish(&stopped))
     }
 }
@@ -439,6 +575,7 @@ mod tests {
             log: Default::default(),
             resume: None,
             billing: Billing::Plan,
+            lookup: None,
         }
     }
 
@@ -452,7 +589,7 @@ mod tests {
     }
 
     fn paid(billing: Billing, role: Role, lines: &[&str]) -> AgentReport {
-        let mut check = StreamCheck::new(role, billing);
+        let mut check = StreamCheck::new(role, billing, false);
         for line in lines {
             if check.line(line.as_bytes()).is_break() {
                 break;
@@ -505,7 +642,7 @@ mod tests {
         ] {
             let init = INIT.replace(from, to);
             assert_ne!(init, INIT, "{name}");
-            let mut check = StreamCheck::new(Role::Planner, Billing::Plan);
+            let mut check = StreamCheck::new(Role::Planner, Billing::Plan, false);
             assert!(check.line(init.as_bytes()).is_break(), "{name}");
             assert!(
                 matches!(check.finish("").end, AgentEnd::Blocked(_)),
@@ -603,7 +740,7 @@ mod tests {
         let position = args.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(args[position + 1], "abc");
 
-        let mut check = StreamCheck::new(Role::Planner, Billing::Plan);
+        let mut check = StreamCheck::new(Role::Planner, Billing::Plan, false);
         let init = INIT.replace("{\"type\"", "{\"session_id\":\"s-1\",\"type\"");
         let _ = check.line(init.as_bytes());
         assert_eq!(check.session(), Some("s-1"));
@@ -617,15 +754,176 @@ mod tests {
 
         let init = INIT.replace(r#""Glob","Grep","Read","#, "");
         assert!(
-            StreamCheck::new(Role::Notes, Billing::Plan)
+            StreamCheck::new(Role::Notes, Billing::Plan, false)
                 .line(init.as_bytes())
                 .is_continue()
         );
         assert!(
-            StreamCheck::new(Role::Notes, Billing::Plan)
+            StreamCheck::new(Role::Notes, Billing::Plan, false)
                 .line(INIT.as_bytes())
                 .is_break()
         );
+    }
+
+    /// The whole way there and back with a real agent, which uses a little of the plan:
+    /// `cargo test -p bigpace-engine -- --ignored looks_something_up`.
+    #[test]
+    #[ignore = "needs the bigpace WSL distribution, the network and the plan"]
+    fn a_real_agent_looks_something_up() {
+        use crate::sandbox::{Sandbox, WslSandbox, host_git};
+
+        let folder = tempfile::tempdir().unwrap();
+        let repo = folder.path();
+        host_git(repo, &["init", "-q", "-b", "main"]).unwrap();
+        let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+        let commit = ["commit", "-q", "--allow-empty", "-m", "start"];
+        host_git(repo, &[&who[..], &commit[..]].concat()).unwrap();
+        let sandbox = WslSandbox {
+            temp: repo.to_path_buf(),
+            cancel: Cancel::default(),
+        };
+        let task = "test-lookup";
+        sandbox.create(task, repo, "main", "work").unwrap();
+
+        let mut asking = request(Role::Planner);
+        asking.task = task.into();
+        asking.model = "haiku";
+        asking.effort = Effort::Low;
+        asking.lookup = Some(vec!["docs.rs".into()]);
+        asking.instructions = crate::prompts::instructions(Role::Planner, None, true);
+        asking.prompt = "Do all three, in order: find_library for the Rust library ureq; \
+                         library_docs about turning redirects off, with the id you found; \
+                         read_page https://docs.rs/ureq. Then answer with that id."
+            .into();
+        asking.schema = json!({"type": "object", "properties": {"id": {"type": "string"}},
+            "required": ["id"]});
+        asking.log = repo.join("run.jsonl");
+        let report = ClaudeCli::default().run(&asking, &mut |_| {}).unwrap();
+        sandbox.remove(task).unwrap();
+
+        let log = std::fs::read_to_string(repo.join("run.jsonl")).unwrap_or_default();
+        assert!(
+            matches!(report.end, AgentEnd::Ok(_)),
+            "{:?}\n{log}",
+            report.end
+        );
+        let looked_up = report.looked_up.join("\n");
+        for wanted in [
+            "libraries called",
+            "Context7 /",
+            "page https://docs.rs/ureq",
+        ] {
+            assert!(looked_up.contains(wanted), "{looked_up}");
+        }
+        // the tools answered, not only were called
+        assert!(!log.contains("\"is_error\":true,\"tool_use_id\""), "{log}");
+        println!("{looked_up}");
+    }
+
+    #[test]
+    fn looking_up_adds_only_the_search_and_the_app_s_own_tools() {
+        let mut asking = request(Role::Reviewer);
+        asking.lookup = Some(vec!["docs.rs".into()]);
+        let args = arguments(&asking);
+        let value = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert_eq!(value("--tools"), "Read,Grep,Glob,WebSearch");
+        assert_eq!(
+            value("--allowedTools"),
+            "WebSearch,mcp__docs__find_library,mcp__docs__library_docs,mcp__docs__read_page"
+        );
+        assert_eq!(value("--input-format"), "stream-json");
+        // the isolation is the same
+        for flag in ["--restricted", "--safe-mode", "--strict-mcp-config"] {
+            assert!(args.iter().any(|a| a == flag), "{flag}");
+        }
+        assert!(
+            !arguments(&request(Role::Reviewer))
+                .iter()
+                .any(|a| a == "--input-format")
+        );
+
+        // the run is told of the server first, then of the task
+        let opening = String::from_utf8(opening("Do \"it\"\nnow")).unwrap();
+        let lines: Vec<Value> = opening
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["request"]["sdkMcpServers"], json!(["docs"]));
+        assert_eq!(lines[1]["message"]["content"], "Do \"it\"\nnow");
+    }
+
+    #[test]
+    fn a_run_that_looks_up_must_start_with_exactly_that() {
+        let init = json!({"type": "system", "subtype": "init", "apiKeySource": "none",
+            "sandbox_enabled": true,
+            "mcp_servers": [{"name": "docs", "status": "connected", "source": "sdk"}],
+            "tools": ["Glob", "Grep", "Read", "StructuredOutput", "WebSearch",
+                "mcp__docs__find_library", "mcp__docs__library_docs", "mcp__docs__read_page"]})
+        .to_string();
+        let starts = |init: &str, looks_up: bool| {
+            StreamCheck::new(Role::Planner, Billing::Plan, looks_up)
+                .line(init.as_bytes())
+                .is_continue()
+        };
+        assert!(starts(&init, true));
+        // not where the project doesn't allow it
+        assert!(!starts(&init, false));
+        // and nothing else in the server's place
+        for (from, to) in [
+            (r#""name":"docs""#, r#""name":"notion""#),
+            (r#""source":"sdk""#, r#""source":"claudeai""#),
+            (
+                r#"[{"name":"docs""#,
+                r#"[{"name":"extra","source":"sdk"},{"name":"docs""#,
+            ),
+            (r#""WebSearch""#, r#""WebSearch","WebFetch""#),
+        ] {
+            let other = init.replace(from, to);
+            assert_ne!(other, init, "{from}");
+            assert!(!starts(&other, true), "{to}");
+        }
+        // without the tools it was promised, the run is stopped as well
+        assert!(!starts(INIT, true));
+    }
+
+    #[test]
+    fn the_app_answers_for_its_server_once_the_start_passed() {
+        let sites = vec!["docs.rs".to_string()];
+        let server = lookup::Server::new(&sites, &lookup::Http);
+        let ask = |method: &str, started: bool| -> Value {
+            let event = json!({"type": "control_request", "request_id": "r1",
+                "request": {"subtype": "mcp_message", "server_name": "docs",
+                    "message": {"jsonrpc": "2.0", "id": 1, "method": method,
+                        "params": {"name": "nothing", "arguments": {}}}}});
+            let (said, _) = answer(&event, &server, started).unwrap();
+            serde_json::from_slice(&said).unwrap()
+        };
+        let listed = ask("tools/list", false);
+        assert_eq!(listed["response"]["request_id"], "r1");
+        let tools = &listed["response"]["response"]["mcp_response"]["result"]["tools"];
+        assert_eq!(tools.as_array().unwrap().len(), 3);
+        // no call before the run is known to be what it should be
+        assert_eq!(ask("tools/call", false)["response"]["subtype"], "error");
+        assert_eq!(ask("tools/call", true)["response"]["subtype"], "success");
+
+        let permission = json!({"type": "control_request", "request_id": "r2",
+            "request": {"subtype": "can_use_tool", "tool_name": "WebFetch"}});
+        let (said, _) = answer(&permission, &server, true).unwrap();
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        assert_eq!(said["response"]["subtype"], "error");
+        assert!(answer(&json!({"type": "assistant"}), &server, true).is_none());
+    }
+
+    #[test]
+    fn web_searches_are_noted() {
+        let searched = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Looking."},
+            {"type": "tool_use", "name": "WebSearch", "input": {"query": "ureq redirects"}},
+        ]}})
+        .to_string();
+        let report = report(Role::Planner, &[INIT, &searched, DONE]);
+        assert_eq!(report.looked_up, ["the web: ureq redirects"]);
     }
 
     #[test]

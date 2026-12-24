@@ -221,6 +221,7 @@ impl Project {
             env_file: None,
             gate: Gate::default(),
             risky_paths: Vec::new(),
+            lookup: false,
         }
     }
 }
@@ -269,6 +270,9 @@ pub struct Project {
     /// Folders and files where a change is risky.
     #[serde(default)]
     pub risky_paths: Vec<String>,
+    /// Agents may search the web and read documentation. Their questions leave this PC.
+    #[serde(default)]
+    pub lookup: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

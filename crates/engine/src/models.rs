@@ -36,6 +36,15 @@ impl Role {
         }
     }
 
+    /// Whether it may look things up, where the project allows that: the roles that work from
+    /// the code. The others have no use for it.
+    pub fn looks_things_up(self) -> bool {
+        matches!(
+            self,
+            Role::Planner | Role::Tester | Role::Implementer | Role::Reviewer | Role::Review
+        )
+    }
+
     /// Planner and reviewer can't change or run anything.
     pub fn writes(self) -> bool {
         matches!(self, Role::Tester | Role::Implementer)

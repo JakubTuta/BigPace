@@ -89,7 +89,7 @@ fn expect_ok(finished: &Finished, what: &str) -> Result<()> {
     Ok(())
 }
 
-fn host_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(crate) fn host_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut command = process::command("git");
     command.arg("-C").arg(repo).args(args);
     let (finished, stdout) = capture(command, b"", GIT_LIMIT, &Cancel::default())?;

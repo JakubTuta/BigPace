@@ -13,6 +13,8 @@ cargo build --release -p bigpace    # builds the command line
 
 Quit the app from its tray menu before building: Windows locks a running program.
 
+To look at the screens without the app, run `npm run dev` and open <http://localhost:1420/preview.html>: made-up data stands in for the Rust side (`ui/preview/`). `?open=Settings|Documentation` presses those buttons for you, which suits a screenshot.
+
 To try something without touching your own tasks, set `BIGPACE_HOME` to an empty folder. Don't run or delete tasks there: the sandbox folders are shared by task number.
 
 ## Check a change

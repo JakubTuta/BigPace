@@ -68,6 +68,11 @@ pub fn change_overrides(name: String, overrides: Overrides) -> Result<(), String
 }
 
 #[tauri::command(async)]
+pub fn change_lookup(name: String, on: bool) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_lookup(&store, &name, on)))
+}
+
+#[tauri::command(async)]
 pub fn change_branches(
     name: String,
     base: String,

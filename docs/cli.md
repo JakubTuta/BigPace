@@ -46,6 +46,7 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 |---|---|
 | `bigpace project add <path>` | Adds a repository, or adds it again keeping your choices |
 | `bigpace project list` | Projects, their commands and the tools they will get |
+| `bigpace project lookup <name>` | Lets the project's agents search the web and read documentation; `--off` stops that |
 
 `project add` takes `--name`, `--base`, `--setup`, `--test`, `--check name=command`, `--when-done pr|auto-merge|dev-branch|keep-branch`, `--dev-branch` and `--yes`.
 

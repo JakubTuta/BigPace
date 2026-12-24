@@ -101,6 +101,14 @@ enum ProjectCommand {
         yes: bool,
     },
     List,
+    /// Let a project's agents search the web and read documentation; their questions leave
+    /// this PC
+    Lookup {
+        name: String,
+        /// Stop that again
+        #[arg(long)]
+        off: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -511,6 +519,17 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                 print_project(&project, &settings);
             }
         }
+        ProjectCommand::Lookup { name, off } => {
+            projects::change_lookup(store, &name, !off)?;
+            if off {
+                println!("Agents in {name} can no longer look things up.");
+            } else {
+                println!(
+                    "Agents in {name} can search the web and read documentation. Their questions \
+                     leave this PC."
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -530,6 +549,9 @@ fn print_project(project: &Project, app: &Settings) {
         project.repo.display(),
         project.base
     );
+    if project.lookup {
+        println!("  agents can look things up");
+    }
     if let Some(setup) = &project.checks.setup {
         println!("  setup: {setup}");
     }

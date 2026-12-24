@@ -227,6 +227,11 @@ impl Engine<'_> {
             .context("the task has no base")?;
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
+        let lookup = if role.looks_things_up() && self.store.project(&task.project)?.lookup {
+            Some(self.store.settings()?.doc_sites)
+        } else {
+            None
+        };
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         let step = format!("{:?}", task.state);
@@ -256,7 +261,12 @@ impl Engine<'_> {
                     Some(_) => prompts::resume(task),
                     None => prompt.clone(),
                 },
-                instructions: prompts::instructions(role, project_instructions.as_deref()),
+                instructions: prompts::instructions(
+                    role,
+                    project_instructions.as_deref(),
+                    lookup.is_some(),
+                ),
+                lookup: lookup.clone(),
                 schema: prompts::schema(role),
                 log: self
                     .logs
@@ -284,6 +294,9 @@ impl Engine<'_> {
             }
             Ran::Done { billing, report } => (billing, report),
         };
+        for what in &report.looked_up {
+            self.note(task, &format!("{} looked up {what}", role.name()))?;
+        }
         if let Some(usage) = report.usage {
             let text = format!(
                 "usage: 5-hour {:.0}%, week {:.0}%",

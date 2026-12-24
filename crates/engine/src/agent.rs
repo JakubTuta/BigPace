@@ -26,6 +26,8 @@ pub struct AgentRequest {
     /// The session of an interrupted run, to continue it.
     pub resume: Option<String>,
     pub billing: Billing,
+    /// The sites it may read pages from, where the project lets agents look things up.
+    pub lookup: Option<Vec<String>>,
 }
 
 /// How much of the plan's limits is used, as fractions.
@@ -72,6 +74,8 @@ pub struct AgentReport {
     pub usage: Option<Usage>,
     /// Missing for a run that was cut off.
     pub spent: Option<Spent>,
+    /// What it searched, asked and read outside the sandbox, a line each.
+    pub looked_up: Vec<String>,
 }
 
 pub trait AgentRunner {

@@ -15,6 +15,7 @@ pub mod git;
 pub mod github;
 pub mod guidelines;
 pub mod inbox;
+pub mod lookup;
 pub mod marks;
 pub mod models;
 pub mod newtask;

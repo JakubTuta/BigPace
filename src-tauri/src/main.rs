@@ -335,6 +335,7 @@ fn main() {
             project_page::scout_project,
             project_page::change_overrides,
             project_page::change_env_file,
+            project_page::change_lookup,
             project_page::try_command,
             settings_page::read_settings,
             settings_page::setup_needed,

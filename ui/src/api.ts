@@ -395,6 +395,8 @@ export interface Project {
   /** A file of test values that each task gets a copy of. */
   env_file: string | null;
   gate: Gate;
+  /** Agents may search the web and read documentation. */
+  lookup: boolean;
   branches: string[];
   /** The integration branch. */
   dev_branch: string | null;
@@ -472,6 +474,10 @@ export function changeEnvFile(name: string, path: string | null): Promise<void> 
   return invoke('change_env_file', { name, path });
 }
 
+export function changeLookup(name: string, on: boolean): Promise<void> {
+  return invoke('change_lookup', { name, on });
+}
+
 export function changeOverrides(name: string, overrides: Overrides): Promise<void> {
   return invoke('change_overrides', { name, overrides });
 }
@@ -492,6 +498,8 @@ export interface Settings {
   limit_parallel: boolean;
   pause_queue: boolean;
   risky_areas: string[];
+  /** The sites agents may read pages from, where a project lets them look things up. */
+  doc_sites: string[];
   credits_off: boolean;
   billing: Billing;
   /** While the plan is at its limit, go on with API credits instead of waiting. */

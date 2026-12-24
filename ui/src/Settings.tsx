@@ -27,6 +27,7 @@ const sections = [
   'Task defaults',
   'Models',
   'Risky areas',
+  'Documentation',
   'Notes',
   'App',
   'System check',
@@ -279,52 +280,93 @@ function Models({ models }: { models: SettingsPage['models'] }) {
   );
 }
 
-function RiskyAreas({ values, change }: Change) {
-  const [area, setArea] = useState('');
-  const add = (event: FormEvent) => {
+interface NamesProps {
+  names: string[];
+  /** What the field under the list is called. */
+  add: string;
+  longest: number;
+  onChange: (names: string[]) => void;
+}
+
+/** A list of short names that can be added to and taken from. */
+function Names({ names, add, longest, onChange }: NamesProps) {
+  const [name, setName] = useState('');
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!area.trim()) return;
-    change({ risky_areas: [...values.risky_areas, area] });
-    setArea('');
+    if (!name.trim()) return;
+    onChange([...names, name]);
+    setName('');
   };
   return (
     <>
-      <div className="panel-head">
-        <h1>Risky areas</h1>
-        <p className="panel-note">A task that touches one of these always waits for you to approve its plan.</p>
-      </div>
       <ul className="areas">
-        {values.risky_areas.map((name) => (
-          <li key={name}>
-            {name}
+        {names.map((one) => (
+          <li key={one}>
+            {one}
             <button
               type="button"
               className="icon-button layered"
-              aria-label={`Remove ${name}`}
-              onClick={() =>
-                change({ risky_areas: values.risky_areas.filter((other) => other !== name) })
-              }
+              aria-label={`Remove ${one}`}
+              onClick={() => onChange(names.filter((other) => other !== one))}
             >
               <Icon name="close" size={16} />
             </button>
           </li>
         ))}
       </ul>
-      <form className="field" onSubmit={add}>
-        <label htmlFor="area">Add an area</label>
+      <form className="field" onSubmit={submit}>
+        <label htmlFor="new-name">{add}</label>
         <div className="command-line">
           <input
-            id="area"
+            id="new-name"
             type="text"
-            maxLength={80}
-            value={area}
-            onChange={(event) => setArea(event.target.value)}
+            spellCheck={false}
+            maxLength={longest}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
           />
           <button type="submit" className="button neutral">
             Add
           </button>
         </div>
       </form>
+    </>
+  );
+}
+
+function RiskyAreas({ values, change }: Change) {
+  return (
+    <>
+      <div className="panel-head">
+        <h1>Risky areas</h1>
+        <p className="panel-note">A task that touches one of these always waits for you to approve its plan.</p>
+      </div>
+      <Names
+        names={values.risky_areas}
+        add="Add an area"
+        longest={80}
+        onChange={(risky_areas) => change({ risky_areas })}
+      />
+    </>
+  );
+}
+
+function Documentation({ values, change }: Change) {
+  return (
+    <>
+      <div className="panel-head">
+        <h1>Documentation</h1>
+        <p className="panel-note">
+          Where a project lets agents look things up, these are the sites whose pages they can
+          read, subdomains included. Add only sites you trust: what an agent reads can mislead it.
+        </p>
+      </div>
+      <Names
+        names={values.doc_sites}
+        add="Add a site"
+        longest={100}
+        onChange={(doc_sites) => change({ doc_sites })}
+      />
     </>
   );
 }
@@ -602,6 +644,9 @@ export function Settings({ shown, fixing, onShown }: Props) {
         {page && section === 'Models' && <Models models={page.models} />}
         {page && section === 'Risky areas' && (
           <RiskyAreas values={page.settings} change={change} />
+        )}
+        {page && section === 'Documentation' && (
+          <Documentation values={page.settings} change={change} />
         )}
         {page && section === 'Notes' && (
           <NoteSettings

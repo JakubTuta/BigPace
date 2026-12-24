@@ -337,6 +337,8 @@ struct FakeAgent {
     resumed: RefCell<Vec<Option<String>>>,
     /// What each run was paid with.
     paid: RefCell<Vec<Billing>>,
+    /// The sites each run was allowed to read, where it could look things up.
+    lookups: RefCell<Vec<Option<Vec<String>>>>,
     /// A request a person makes while the next run is going.
     interrupt: RefCell<Option<(PathBuf, Request)>>,
 }
@@ -356,6 +358,11 @@ impl AgentRunner for FakeAgent {
             .push(request.instructions.clone());
         self.resumed.borrow_mut().push(request.resume.clone());
         self.paid.borrow_mut().push(request.billing);
+        self.lookups.borrow_mut().push(request.lookup.clone());
+        let looked_up = match request.lookup {
+            Some(_) => vec!["page https://docs.rs/ureq".to_string()],
+            None => Vec::new(),
+        };
         let number = self.resumed.borrow().len();
         started(&format!("session-{number}"));
         if let Some((database, what)) = self.interrupt.borrow_mut().take() {
@@ -372,6 +379,7 @@ impl AgentRunner for FakeAgent {
                 output_tokens: 1,
                 cost_usd: 0.25,
             }),
+            looked_up,
         })
     }
 }
@@ -483,6 +491,7 @@ impl Fixture {
             instructed: RefCell::default(),
             resumed: RefCell::default(),
             paid: RefCell::default(),
+            lookups: RefCell::default(),
             interrupt: RefCell::default(),
         };
         Self {
@@ -620,6 +629,40 @@ fn a_task_goes_from_plan_to_a_branch_in_the_users_repository() {
     assert_eq!(files, "feature.txt\ntests/expected.txt\n", "no test output");
     // the user's checkout is left alone
     assert_eq!(fixture.project(&["branch", "--show-current"]), "main\n");
+}
+
+#[test]
+fn agents_look_things_up_only_where_the_project_allows_it() {
+    let turns = || {
+        vec![
+            plan("feature"),
+            tester(),
+            good_implementer(),
+            reviewer(true),
+        ]
+    };
+    let without = Fixture::new(false, turns());
+    without.run();
+    assert_eq!(*without.agent.lookups.borrow(), vec![None; 4]);
+    assert!(!without.agent.instructed.borrow()[0].contains("look things up"));
+
+    let allowed = Fixture::new(false, turns());
+    let mut project = allowed.store.project("demo").unwrap();
+    project.lookup = true;
+    allowed.store.save_project(&project).unwrap();
+    allowed.run();
+    let sites = allowed.store.settings().unwrap().doc_sites;
+    assert_eq!(*allowed.agent.lookups.borrow(), vec![Some(sites); 4]);
+    assert!(allowed.agent.instructed.borrow()[0].contains("look things up"));
+    // the person can see afterwards what left their PC
+    let history = allowed.store.history(allowed.task).unwrap();
+    let noted: Vec<&str> = history
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .filter(|text| text.contains("looked up"))
+        .collect();
+    assert_eq!(noted.len(), 4);
+    assert_eq!(noted[0], "planner looked up page https://docs.rs/ureq");
 }
 
 #[test]

@@ -60,14 +60,57 @@ impl Finished {
     }
 }
 
+/// The way back to a running process that is being talked with.
+pub struct Input(Option<mpsc::Sender<Vec<u8>>>);
+
+impl Input {
+    pub fn send(&self, bytes: Vec<u8>) {
+        if let Some(sender) = &self.0 {
+            // a process that has stopped listening is found out by its output ending
+            let _ = sender.send(bytes);
+        }
+    }
+
+    /// Nothing more will be said: the process sees the end of its input.
+    pub fn close(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// Runs `command`, feeding it `stdin` and passing each line of stdout (newline included) to
 /// `on_line`. Returning `Break` kills the process, as does `cancel`.
 pub fn run(
-    mut command: Command,
+    command: Command,
     stdin: &[u8],
     limit: Duration,
     cancel: &Cancel,
     mut on_line: impl FnMut(&[u8]) -> ControlFlow<()>,
+) -> Result<Finished> {
+    start(command, stdin, false, limit, cancel, |line, _| {
+        on_line(line)
+    })
+}
+
+/// Like `run`, but what the process is told can go on: `on_line` may answer through its input,
+/// which stays open until it is closed. A process that prints nothing before reading to the end
+/// of its input would wait here until the time limit: use `run` for those.
+pub fn converse(
+    command: Command,
+    stdin: &[u8],
+    limit: Duration,
+    cancel: &Cancel,
+    on_line: impl FnMut(&[u8], &mut Input) -> ControlFlow<()>,
+) -> Result<Finished> {
+    start(command, stdin, true, limit, cancel, on_line)
+}
+
+fn start(
+    mut command: Command,
+    stdin: &[u8],
+    keep_open: bool,
+    limit: Duration,
+    cancel: &Cancel,
+    mut on_line: impl FnMut(&[u8], &mut Input) -> ControlFlow<()>,
 ) -> Result<Finished> {
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
@@ -78,15 +121,25 @@ pub fn run(
         .with_context(|| format!("could not start {program}"))?;
 
     let pid = child.id();
-    let mut input = child.stdin.take().context("no stdin")?;
+    let mut pipe = child.stdin.take().context("no stdin")?;
     let mut errors = child.stderr.take().context("no stderr")?;
     let mut output = BufReader::new(child.stdout.take().context("no stdout")?);
+
+    let (sender, to_write) = mpsc::channel::<Vec<u8>>();
+    sender
+        .send(stdin.to_vec())
+        .context("nothing to send with")?;
+    let mut input = Input(keep_open.then_some(sender));
 
     thread::scope(|scope| {
         // Separate threads, so a full pipe in one direction can't block the others.
         scope.spawn(move || {
             // A process that exits without reading its input is not an error here.
-            let _ = input.write_all(stdin);
+            for bytes in to_write {
+                if pipe.write_all(&bytes).is_err() || pipe.flush().is_err() {
+                    break;
+                }
+            }
         });
         let stderr = scope.spawn(move || {
             let mut bytes = Vec::new();
@@ -107,16 +160,21 @@ pub fn run(
         });
 
         let mut line = Vec::new();
-        loop {
+        let read = loop {
             line.clear();
-            if output.read_until(b'\n', &mut line)? == 0 {
-                break;
+            match output.read_until(b'\n', &mut line) {
+                Ok(0) => break Ok(()),
+                Ok(_) => {}
+                Err(error) => break Err(error),
             }
-            if on_line(&line).is_break() {
+            if on_line(&line, &mut input).is_break() {
                 kill_tree(pid);
-                break;
+                break Ok(());
             }
-        }
+        };
+        // the writer waits for more until this is done
+        input.close();
+        read?;
         let status = child.wait()?;
         drop(done);
 
@@ -214,6 +272,37 @@ mod tests {
             command.arg("30");
             command
         }
+    }
+
+    #[test]
+    fn a_process_can_be_answered_while_it_runs() {
+        // git answers each line as it comes, on every system
+        let folder = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let mut command = Command::new("git");
+            command.arg("-C").arg(folder.path()).args(args);
+            command
+        };
+        assert!(git(&["init", "-q"]).status().unwrap().success());
+
+        let mut heard = Vec::new();
+        let finished = converse(
+            git(&["cat-file", "--batch-check"]),
+            b"one\n",
+            Duration::from_secs(30),
+            &Cancel::default(),
+            |line, input| {
+                heard.push(String::from_utf8_lossy(line).trim().to_string());
+                match heard.len() {
+                    1 => input.send(b"two\n".to_vec()),
+                    _ => input.close(),
+                }
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+        assert!(finished.ok(), "{}", finished.stderr);
+        assert_eq!(heard, ["one missing", "two missing"]);
     }
 
     #[test]

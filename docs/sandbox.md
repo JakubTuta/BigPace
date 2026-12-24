@@ -137,6 +137,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 
 ## Limits of this sandbox
 - The `claude` process itself is not inside the command sandbox. It has network and its own login, or the API key; agents reach those only through its tools.
+- Where a project lets agents look things up, their searches, questions and page addresses leave the PC, through Claude or through the app ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
 - The setup step runs package install scripts with registry access.
 - Every task downloads its dependencies again, and its caches take disk space until it is removed.
 - Distributions share one Linux kernel. This contains mistakes and ordinary malicious code, not a kernel exploit.

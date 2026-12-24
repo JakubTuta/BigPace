@@ -7,6 +7,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::billing::Billing;
+use crate::lookup;
 use crate::newtask;
 use crate::notes::Kind;
 use crate::store::clock_time;
@@ -31,6 +32,8 @@ pub struct Settings {
     pub pause_queue: bool,
     /// A plan that touches one of these waits for approval.
     pub risky_areas: Vec<String>,
+    /// The sites agents may read pages from, where a project lets them look things up.
+    pub doc_sites: Vec<String>,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
     pub credits_off: bool,
     /// What agents are paid with.
@@ -129,6 +132,10 @@ impl Default for Settings {
             ]
             .map(String::from)
             .to_vec(),
+            doc_sites: lookup::DEFAULT_SITES
+                .iter()
+                .map(|site| site.to_string())
+                .collect(),
             credits_off: false,
             billing: Billing::Plan,
             switch_at_limit: false,
@@ -170,9 +177,39 @@ impl Settings {
             }
         }
         self.risky_areas = areas;
+        self.doc_sites = sites(&self.doc_sites)?;
         self.notes = self.notes.cleaned()?;
         Ok(self)
     }
+}
+
+/// Site names as they are kept: without "https://" or a path, in small letters, each once.
+fn sites(written: &[String]) -> Result<Vec<String>> {
+    let mut sites: Vec<String> = Vec::new();
+    for site in written {
+        let site = site.trim().to_ascii_lowercase();
+        let site = site.strip_prefix("https://").unwrap_or(&site);
+        let site = site.split('/').next().unwrap_or_default();
+        let site = site.trim_matches('.');
+        if site.is_empty() {
+            continue;
+        }
+        // a name with a dot in it, so that neither a whole ending nor a number gets through
+        ensure!(
+            site.len() <= 100
+                && site.contains('.')
+                && site.chars().any(|c| c.is_ascii_alphabetic())
+                && site
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'),
+            "{site} is not the name of a site"
+        );
+        if !sites.iter().any(|other| other == site) {
+            sites.push(site.into());
+        }
+    }
+    ensure!(sites.len() <= 100, "at most 100 sites");
+    Ok(sites)
 }
 
 /// What a new task in a project starts with.
@@ -244,6 +281,18 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(messy.cleaned().unwrap().risky_areas, ["Payments"]);
+        let with = |sites: &[&str]| Settings {
+            doc_sites: sites.iter().map(|site| site.to_string()).collect(),
+            ..Settings::default()
+        };
+        let written = with(&[" https://Docs.RS/ureq/ ", "docs.rs", "", "react.dev."]);
+        assert_eq!(
+            written.cleaned().unwrap().doc_sites,
+            ["docs.rs", "react.dev"]
+        );
+        for wrong in ["com", "127.0.0.1", "a b.dev", "me@docs.rs", "docs.rs:8443"] {
+            assert!(with(&[wrong]).cleaned().is_err(), "{wrong}");
+        }
         let too_many = Settings {
             parallel: 9,
             ..Settings::default()

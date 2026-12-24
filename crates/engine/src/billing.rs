@@ -167,6 +167,7 @@ mod tests {
                     end: AgentEnd::UsageLimit { resets_at: 0 },
                     usage: None,
                     spent: None,
+                    looked_up: Vec::new(),
                 })
             }
         }
@@ -186,6 +187,7 @@ mod tests {
                 log: folder.path().join("log"),
                 resume: None,
                 billing,
+                lookup: None,
             })
         };
         run(&store, &Limited, 1, started, &mut request, &mut |_| Ok(())).unwrap();

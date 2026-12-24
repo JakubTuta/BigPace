@@ -555,6 +555,7 @@ fn ask(
             .join("logs")
             .join(FOLDER)
             .join(format!("{date}-{}.jsonl", kind.name())),
+        lookup: None,
     };
     let prompt = prompt(kind, facts);
     let answer: Answer = errand::run(

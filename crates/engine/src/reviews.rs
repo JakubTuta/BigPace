@@ -153,12 +153,17 @@ pub fn draft(
     ensure!(pull.state == "OPEN", "pull request {number} is not open");
     let head = outside.forge.fetch_pull(&project.repo, number)?;
     let base = outside.forge.fetch(&project.repo, &pull.base)?;
+    let lookup = match project.lookup {
+        true => Some(store.settings()?.doc_sites),
+        false => None,
+    };
     let errand = Errand {
         role: Role::Review,
         folder: FOLDER,
         repo: &project.repo,
         start: &head,
         log: logs.join(FOLDER).join(format!("{number}.jsonl")),
+        lookup,
     };
     let mut read_at = String::new();
     let mut cut = false;

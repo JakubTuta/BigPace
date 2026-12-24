@@ -23,6 +23,8 @@ pub struct Errand<'a> {
     pub repo: &'a Path,
     pub start: &'a str,
     pub log: PathBuf,
+    /// The sites it may read pages from, where it may look things up.
+    pub lookup: Option<Vec<String>>,
 }
 
 /// What the agent is told, put together once its folder is there.
@@ -81,7 +83,12 @@ fn ask<T: DeserializeOwned>(
             model: role.model(Default::default(), false),
             effort: role.effort(Default::default()),
             prompt: prompt.clone(),
-            instructions: prompts::instructions(role, project_instructions.as_deref()),
+            instructions: prompts::instructions(
+                role,
+                project_instructions.as_deref(),
+                errand.lookup.is_some(),
+            ),
+            lookup: errand.lookup.clone(),
             schema: prompts::schema(role),
             log: errand.log.clone(),
             resume: None,

@@ -187,6 +187,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         env_file: None,
         gate,
         risky_paths: Vec::new(),
+        lookup: false,
         repo,
     })
 }
@@ -245,6 +246,7 @@ pub fn keeping(project: Project, before: &Project) -> Project {
         name: before.name.clone(),
         env_file: before.env_file.clone(),
         risky_paths: before.risky_paths.clone(),
+        lookup: before.lookup,
         plan_first: before.plan_first,
         max_rounds: before.max_rounds,
         ..project
@@ -295,6 +297,8 @@ pub struct ProjectView {
     pub missing: bool,
     pub env_file: Option<String>,
     pub gate: Gate,
+    /// Agents may look things up outside the sandbox.
+    pub lookup: bool,
     /// Branches of the folder, and the one "Merge into my integration branch" uses.
     pub branches: Vec<String>,
     pub dev_branch: Option<String>,
@@ -351,6 +355,7 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                     risky_paths: project.risky_paths,
                 },
                 gate: project.gate,
+                lookup: project.lookup,
                 branches: branches(&project.repo).unwrap_or_default(),
                 dev_branch: project.dev_branch,
                 name: project.name,
@@ -371,6 +376,14 @@ pub fn change_checks(store: &Store, name: &str, checks: Checks) -> Result<()> {
         project.gate = Gate::Tests;
     }
     project.checks = cleaned(checks, project.gate)?;
+    store.save_project(&project)
+}
+
+/// Lets the project's agents search the web and read documentation, or stops that. It counts
+/// from a task's next step on.
+pub fn change_lookup(store: &Store, name: &str, on: bool) -> Result<()> {
+    let mut project = store.project(name)?;
+    project.lookup = on;
     store.save_project(&project)
 }
 
@@ -621,6 +634,7 @@ pub fn scout(
         repo: &repo,
         start: &format!("refs/heads/{base}"),
         log: logs.join(SCOUT).join("scout.jsonl"),
+        lookup: None,
     };
     let asked = "Find the commands that set up, test, lint, type-check and build this project.";
     let answer: ScoutAnswer = errand::run(store, sandbox, agent, now(), errand, &mut |_| {

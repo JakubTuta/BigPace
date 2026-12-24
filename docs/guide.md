@@ -33,6 +33,18 @@ Agents follow what your repository already tells coding agents. Big Pace reads i
 - **Large repositories:** instructions for subfolders and paths are included up to about 60,000 characters. Agents are given the names of the rest.
 - Files in `node_modules`, `vendor` and `third_party` are skipped.
 
+## Looking things up
+
+Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, and the one that drafts reviews, can then:
+
+- search the web,
+- get a library's current documentation from [Context7](https://context7.com),
+- read pages of the sites listed under **Settings > Documentation**.
+
+It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page. Commands in the sandbox stay offline either way.
+
+Context7 answers a limited number of questions a month without a key. With a free key from their site in the `CONTEXT7_API_KEY` environment variable, it answers more. Restart the app after setting it.
+
 ## Tasks
 
 **New task** (Ctrl+N) takes a project, a title, a description and a **Done when** list.
@@ -107,6 +119,7 @@ Lists open pull requests in your projects that ask for your review, directly or 
 | Task defaults | Plan approval, fix rounds, when it's done, tasks at once |
 | Models | Shows what setup suggests for each role, by task size. You change it on a task |
 | Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
+| Documentation | The sites whose pages agents can read, where a project lets them look things up |
 | Notes | When notes are written and where |
 | App | Start at login |
 | System check | What is installed and signed in, with the command that fixes what isn't |
