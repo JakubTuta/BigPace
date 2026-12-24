@@ -36,6 +36,7 @@ pub mod reviews;
 pub mod runtime;
 pub mod sandbox;
 pub mod settings;
+pub mod skills;
 pub mod state;
 pub mod stats;
 pub mod store;

@@ -10,6 +10,7 @@ use crate::billing::Billing;
 use crate::lookup;
 use crate::newtask;
 use crate::notes::Kind;
+use crate::skills;
 use crate::store::clock_time;
 use crate::task::{Finish, Project};
 
@@ -81,7 +82,8 @@ fn servers(written: &[McpServer]) -> Result<Vec<McpServer>> {
             "a server's name is up to 20 letters, digits and dashes"
         );
         ensure!(
-            name != lookup::SERVER && kept.iter().all(|other| other.name != name),
+            ![lookup::SERVER, skills::SERVER].contains(&name.as_str())
+                && kept.iter().all(|other| other.name != name),
             "there is a server named {name} already"
         );
         let url = server.url.trim().to_string();

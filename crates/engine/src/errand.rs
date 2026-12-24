@@ -13,6 +13,7 @@ use crate::guidelines;
 use crate::models::Role;
 use crate::prompts;
 use crate::sandbox::Sandbox;
+use crate::skills;
 use crate::store::Store;
 
 pub struct Errand<'a> {
@@ -85,6 +86,10 @@ fn ask<T: DeserializeOwned>(
     let role = errand.role;
     // from the commit, not the folder: what is in a folder can't change what agents are told
     let project_instructions = guidelines::read(&folder, &trusted, role)?;
+    let mut reach = errand.reach.clone();
+    if role.looks_things_up() {
+        reach.skills = skills::read(&folder, &trusted)?;
+    }
     let mut request = |billing| -> Result<AgentRequest> {
         Ok(AgentRequest {
             task: errand.folder.into(),
@@ -96,9 +101,9 @@ fn ask<T: DeserializeOwned>(
                 role,
                 project_instructions.as_deref(),
                 errand.own.as_deref(),
-                &errand.reach,
+                &reach,
             ),
-            reach: errand.reach.clone(),
+            reach: reach.clone(),
             schema: prompts::schema(role),
             log: errand.log.clone(),
             resume: None,

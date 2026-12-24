@@ -23,6 +23,7 @@ use crate::protect;
 use crate::publish;
 use crate::reading::{self, For};
 use crate::sandbox::{Profile, Sandbox};
+use crate::skills;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{
@@ -241,7 +242,10 @@ impl Engine<'_> {
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
         let project = self.store.project(&task.project)?;
         let own = guidelines::own(&self.store.settings()?, &project);
-        let reach = Reach::of(self.store, &project, role)?;
+        let mut reach = Reach::of(self.store, &project, role)?;
+        if role.looks_things_up() {
+            reach.skills = skills::read(&self.repo(task), base)?;
+        }
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         let mut request = |billing| -> Result<AgentRequest> {

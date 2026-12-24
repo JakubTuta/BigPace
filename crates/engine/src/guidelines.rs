@@ -28,7 +28,7 @@ const CURSOR_RULES: &str = ".cursor/rules/";
 /// The longest of those that is put in the prompt whole: they say much that isn't for agents.
 const LONGEST_ELSEWHERE: usize = 20_000;
 /// Folders of other people's code, whose instructions are not this project's.
-const NOT_OURS: [&str; 3] = ["node_modules", "vendor", "third_party"];
+pub(crate) const NOT_OURS: [&str; 3] = ["node_modules", "vendor", "third_party"];
 /// How many imports deep a file is followed, as in Claude Code.
 const IMPORT_HOPS: usize = 4;
 /// How much text that applies to only a part of the project goes into the prompt. What is past it
@@ -37,11 +37,7 @@ const PART_LIMIT: usize = 60_000;
 
 /// What the project tells an agent in `role` at `commit`, if anything.
 pub fn read(repo: &Repo, commit: &str, role: Role) -> Result<Option<String>> {
-    let reader = Reader {
-        repo,
-        commit,
-        files: repo.files(commit)?,
-    };
+    let reader = Reader::new(repo, commit)?;
     let mut files = Vec::new();
     for (folder, path) in find(&reader.files) {
         let Some(mut file) = reader.load(&path)? else {
@@ -254,14 +250,32 @@ struct File {
     text: String,
 }
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     repo: &'a Repo<'a>,
     commit: &'a str,
     /// Every file of the commit, and whether it is a link.
     files: BTreeMap<String, bool>,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub(crate) fn new(repo: &'a Repo<'a>, commit: &'a str) -> Result<Self> {
+        Ok(Self {
+            repo,
+            commit,
+            files: repo.files(commit)?,
+        })
+    }
+
+    /// Every file of the commit.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
+    /// The text `path` stands for, if it is a file of the repository and text.
+    pub(crate) fn text(&self, path: &str) -> Result<Option<String>> {
+        Ok(self.load(path)?.map(|file| file.text))
+    }
+
     fn blob(&self, path: &str) -> Result<String> {
         self.repo
             .show(self.commit, path)
@@ -356,11 +370,11 @@ fn join(folder: &str, relative: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// A rule file's text, and the files its frontmatter keeps it to.
-fn frontmatter(content: &str) -> (&str, Option<String>) {
+/// A file's frontmatter, if it starts with one, and what follows it.
+pub(crate) fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
     let opened = content.strip_prefix("---\n");
     let Some(rest) = opened.or_else(|| content.strip_prefix("---\r\n")) else {
-        return (content, None);
+        return (None, content);
     };
     let mut end = 0;
     for line in rest.split_inclusive('\n') {
@@ -368,19 +382,25 @@ fn frontmatter(content: &str) -> (&str, Option<String>) {
             end += line.len();
             continue;
         }
-        let yaml = YamlLoader::load_from_str(&rest[..end]).ok();
-        let paths = yaml.as_ref().and_then(|all| all.first());
-        let globs = match paths.map(|yaml| &yaml["paths"]) {
-            Some(Yaml::String(one)) => Some(one.clone()),
-            Some(Yaml::Array(all)) => {
-                let all: Vec<&str> = all.iter().filter_map(Yaml::as_str).collect();
-                (!all.is_empty()).then(|| all.join(", "))
-            }
-            _ => None,
-        };
-        return (&rest[end + line.len()..], globs);
+        return (Some(&rest[..end]), &rest[end + line.len()..]);
     }
-    (content, None)
+    (None, content)
+}
+
+/// A rule file's text, and the files its frontmatter keeps it to.
+fn frontmatter(content: &str) -> (&str, Option<String>) {
+    let (frontmatter, body) = split_frontmatter(content);
+    let yaml = frontmatter.and_then(|text| YamlLoader::load_from_str(text).ok());
+    let paths = yaml.as_ref().and_then(|all| all.first());
+    let globs = match paths.map(|yaml| &yaml["paths"]) {
+        Some(Yaml::String(one)) => Some(one.clone()),
+        Some(Yaml::Array(all)) => {
+            let all: Vec<&str> = all.iter().filter_map(Yaml::as_str).collect();
+            (!all.is_empty()).then(|| all.join(", "))
+        }
+        _ => None,
+    };
+    (body, globs)
 }
 
 /// A file as an agent gets it, without the maintainers' HTML comments, and the paths it imports
@@ -479,41 +499,13 @@ fn without_code_spans(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
 
     use super::*;
-    use crate::pipeline::tests::LocalSandbox;
-    use crate::sandbox::Sandbox;
+    use crate::pipeline::tests::repository_with;
 
     /// What an agent is told in a repository that holds `files`, and `links` to other files.
     fn told(files: &[(&str, &str)], links: &[(&str, &str)]) -> String {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join("t");
-        fs::create_dir_all(&folder).unwrap();
-        let sandbox = LocalSandbox::new(root.path().into());
-        let git = |args: &[&str]| sandbox.git("t", args).unwrap();
-        git(&["init", "-q"]);
-        for (path, content) in files {
-            let file = folder.join(path);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, content).unwrap();
-        }
-        git(&["add", "-A"]);
-        // made in git alone: Windows may not let a test make a real link
-        for (path, target) in links {
-            fs::write(folder.join(".git/link"), target).unwrap();
-            let blob = git(&["hash-object", "-w", "--no-filters", ".git/link"]);
-            let entry = format!("120000,{},{path}", blob.trim());
-            git(&["update-index", "--add", "--cacheinfo", &entry]);
-        }
-        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
-        git(&[&who[..], &["commit", "-qm", "x", "--no-gpg-sign"]].concat());
-        let repo = Repo {
-            sandbox: &sandbox,
-            task: "t".into(),
-            keep_out: Vec::new(),
-        };
-        read(&repo, "HEAD", Role::Implementer)
+        repository_with(files, links, |repo| read(repo, "HEAD", Role::Implementer))
             .unwrap()
             .unwrap_or_default()
     }

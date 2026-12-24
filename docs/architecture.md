@@ -143,6 +143,8 @@ claude -p --output-format stream-json --verbose
 
 `--safe-mode` and `--restricted` stop Claude Code loading `CLAUDE.md`, so the app reads the project's instructions and passes them itself: the files Claude Code would read, out of the base commit ([0044](decisions/0044-instructions-are-read-as-claude-code-reads-them.md)).
 
+**Skills.** The project's `.claude/skills` and `.claude/commands` are listed in the instructions, and the app serves a tool that opens one, from the same commit ([0051](decisions/0051-the-app-serves-the-projects-skills.md)).
+
 **The person's own instructions**, for all projects and for one, are kept by the app and passed the same way. Only the person adds to them ([0050](decisions/0050-your-own-instructions.md)).
 
 **Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer and review also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).

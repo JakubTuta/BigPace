@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::billing::Billing;
 use crate::models::Role;
 use crate::settings::McpServer;
+use crate::skills::Skill;
 use crate::store::Store;
 use crate::task::{Effort, Project};
 
@@ -38,6 +39,8 @@ pub struct Reach {
     pub lookup: Option<Vec<String>>,
     /// The connected servers whose tools it may use.
     pub servers: Vec<McpServer>,
+    /// The project's skills, which it may open. Read from a commit once there is one.
+    pub skills: Vec<Skill>,
 }
 
 impl Reach {
@@ -53,7 +56,11 @@ impl Reach {
             .filter(|server| connects && project.servers.contains(&server.name))
             .filter(|server| !server.tools.is_empty())
             .collect();
-        Ok(Self { lookup, servers })
+        Ok(Self {
+            lookup,
+            servers,
+            skills: Vec::new(),
+        })
     }
 }
 

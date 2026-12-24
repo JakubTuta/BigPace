@@ -16,6 +16,7 @@ use crate::models::Role;
 use crate::process::{self, Cancel};
 use crate::sandbox::{task_paths, wsl};
 use crate::settings::MOST_TOOLS;
+use crate::skills;
 
 const SETUP_LIMIT: Duration = Duration::from_secs(60);
 /// The variable a run on API credits gets its key in, and what Claude then says it uses.
@@ -519,6 +520,9 @@ impl AgentRunner for ClaudeCli {
         if let Some(sites) = &request.reach.lookup {
             served.push(Box::new(lookup::Server::new(sites, &lookup::Http)));
         }
+        if !request.reach.skills.is_empty() {
+            served.push(Box::new(skills::Server(&request.reach.skills)));
+        }
         let mut unreached = Vec::new();
         let mut room = MOST_TOOLS;
         for server in &request.reach.servers {
@@ -605,6 +609,17 @@ mod tests {
     use crate::agent::Reach;
     use crate::settings::McpServer;
     use crate::task::Effort;
+
+    #[test]
+    fn the_skills_tool_is_one_the_app_serves() {
+        let skills = [skills::Skill::default()];
+        let served: Vec<Box<dyn Tools + '_>> = vec![Box::new(skills::Server(&skills))];
+        let args = arguments(&request(Role::Planner), &Expected::of(false, &served));
+        let after = |flag: &str| &args[args.iter().position(|a| a == flag).unwrap() + 1];
+        assert_eq!(after("--allowedTools"), "mcp__skills__open");
+        // no search comes with it: looking things up is a project's own choice
+        assert_eq!(after("--tools"), "Read,Grep,Glob");
+    }
 
     /// The documentation tools, as a run that may look things up is served them.
     fn docs(sites: &[String]) -> Vec<Box<dyn Tools + '_>> {

@@ -159,6 +159,16 @@ pub fn instructions(
             names.join(", ")
         ));
     }
+    if !reach.skills.is_empty() {
+        text.push_str(
+            "\n# The project's skills\n\nThe project wrote step-by-step instructions for these \
+             kinds of work. Before you start work that one of them is for, open it with the \
+             skills tool and follow it where the rules above allow.\n\n",
+        );
+        for skill in &reach.skills {
+            text.push_str(&format!("- {}: {}\n", skill.name, skill.description));
+        }
+    }
     if let Some(project) = project_instructions {
         // said as firmly as Claude Code says it, or they are read as background
         text.push_str(

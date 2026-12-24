@@ -322,6 +322,40 @@ impl Forge for FakeForge {
     }
 }
 
+/// Makes a repository with these files and links in one commit, and lets `then` read it.
+pub(crate) fn repository_with<T>(
+    files: &[(&str, &str)],
+    links: &[(&str, &str)],
+    then: impl FnOnce(&Repo) -> T,
+) -> T {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("t");
+    fs::create_dir_all(&folder).unwrap();
+    let sandbox = LocalSandbox::new(root.path().into());
+    let git = |args: &[&str]| sandbox.git("t", args).unwrap();
+    git(&["init", "-q"]);
+    for (path, content) in files {
+        let file = folder.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    git(&["add", "-A"]);
+    // made in git alone: Windows may not let a test make a real link
+    for (path, target) in links {
+        fs::write(folder.join(".git/link"), target).unwrap();
+        let blob = git(&["hash-object", "-w", "--no-filters", ".git/link"]);
+        let entry = format!("120000,{},{path}", blob.trim());
+        git(&["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(&[&who[..], &["commit", "-qm", "x", "--no-gpg-sign"]].concat());
+    then(&Repo {
+        sandbox: &sandbox,
+        task: "t".into(),
+        keep_out: Vec::new(),
+    })
+}
+
 /// One scripted agent run: the files it writes and how it ends.
 struct Turn {
     role: Role,
@@ -646,6 +680,18 @@ fn agents_are_told_what_the_person_wrote_and_had_them_remember() {
     fixture.advance();
     assert!(fixture.agent.instructed.borrow()[1].contains("- Name it plainly"));
     assert!(projects::change_instructions(&fixture.store, "demo", &"x".repeat(10_001)).is_err());
+}
+
+#[test]
+fn agents_are_told_of_the_skills_the_project_has() {
+    let fixture = Fixture::new(true, vec![plan("docs")]);
+    let skill = "---\ndescription: How we release\n---\nTag it.\n";
+    fs::create_dir_all(fixture.folder.path().join("project/.claude/skills/release")).unwrap();
+    commit_to_main(&fixture, ".claude/skills/release/SKILL.md", skill);
+    fixture.run();
+    let told = fixture.agent.instructed.borrow()[0].clone();
+    assert!(told.contains("# The project's skills"), "{told}");
+    assert!(told.contains("- release: How we release\n"), "{told}");
 }
 
 #[test]
