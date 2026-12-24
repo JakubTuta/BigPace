@@ -58,8 +58,10 @@ pub fn instructions(role: Role, project_instructions: Option<&str>, reach: &Reac
         Role::Tester => {
             "You write tests for a change that is not implemented yet. Write or edit test files \
              only; changes to any other file are thrown away. The tests must check each \
-             \"Done when\" item that a test can check. Don't implement the change. Your commands \
-             have no network and you can't add dependencies. Don't write a test that checks nothing just to \
+             \"Done when\" item that a test can check. Test what the software does, not how \
+             documentation or comments are worded: such a test breaks on any rephrasing, and the \
+             reviewer judges those. Don't implement the change. Your commands have no network \
+             and you can't add dependencies. Don't write a test that checks nothing just to \
              have one. If you write no test file, fill in no_tests: reason says why in one or \
              two sentences for the person, and expected is true only where this change needs no \
              new test (nothing a test could check, or the tests there already cover it), false \

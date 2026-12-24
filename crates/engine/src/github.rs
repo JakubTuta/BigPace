@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::process::{self, Cancel, capture};
+use crate::process::{self, Cancel, Finished, capture};
 
 const LIMIT: Duration = Duration::from_secs(5 * 60);
 /// The end of a failing CI log that is passed to the implementer.
@@ -160,9 +160,19 @@ fn run(mut command: Command, stdin: &str) -> Result<String> {
     );
     let (finished, stdout) = capture(command, stdin.as_bytes(), LIMIT, &Cancel::default())?;
     if !finished.ok() {
-        bail!("{what} failed: {}", finished.stderr.trim());
+        bail!("{what} failed: {}", why_it_failed(&finished));
     }
     Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// What to say of a command that failed, which may have said nothing itself.
+fn why_it_failed(finished: &Finished) -> String {
+    match (finished.timed_out, finished.stderr.trim(), finished.code) {
+        (true, _, _) => format!("it took longer than {} seconds", LIMIT.as_secs()),
+        (false, "", Some(code)) => format!("it ended with code {code} and said nothing"),
+        (false, "", None) => "something else ended it".into(),
+        (false, said, _) => said.into(),
+    }
 }
 
 fn gh(args: &[&str], stdin: &str) -> Result<String> {
@@ -902,6 +912,26 @@ mod tests {
             (found[0].author.as_str(), found[0].head.as_str()),
             ("sam", "abc")
         );
+    }
+
+    #[test]
+    fn a_failure_is_explained_even_when_the_command_said_nothing() {
+        let failed = |code, stderr: &str, timed_out| {
+            why_it_failed(&Finished {
+                code,
+                stderr: stderr.into(),
+                timed_out,
+            })
+        };
+        assert_eq!(
+            failed(Some(1), " no such pull request \n", false),
+            "no such pull request"
+        );
+        assert_eq!(
+            failed(Some(4), "", false),
+            "it ended with code 4 and said nothing"
+        );
+        assert!(failed(None, "", true).starts_with("it took longer than"));
     }
 
     #[test]
