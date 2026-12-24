@@ -29,8 +29,7 @@ struct Setup {
 
 impl Setup {
     fn new(name: &str) -> Self {
-        let folder =
-            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         let repo = folder.join("project");
         fs::create_dir_all(&repo).unwrap();
