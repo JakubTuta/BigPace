@@ -22,6 +22,10 @@ fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
         task.start_at = None;
         task.after_reset = false;
     }
+    // what is stopped or set up again doesn't go on from an earlier answer
+    if matches!(event, Event::Stop | Event::SetUp) {
+        task.answered = None;
+    }
     task.state = transition(&task.state, event, task.max_rounds)?;
     if !keeps && !task.state.keeps_session() {
         store.clear_session(task.id)?;
@@ -182,6 +186,8 @@ pub fn start(store: &Store, id: u64, note: Option<String>) -> Result<Task> {
         }
         if let Some(note) = &note {
             store.log(id, &format!("you told the agents: {note}"))?;
+            // an agent has to hear it before anything goes on
+            task.answered = None;
         }
         task.notes.extend(note);
         task.limit_hits = 0;

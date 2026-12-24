@@ -204,6 +204,8 @@ fn every_piece_of_work_is_told_once_in_its_own_section() {
             test_approach: String::new(),
             add_tests: false,
             no_tests: false,
+            reading: Vec::new(),
+            notes: String::new(),
         });
     });
     fixture.task("shop", "Invoices", |task| {

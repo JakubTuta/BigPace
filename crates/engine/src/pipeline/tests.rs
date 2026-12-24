@@ -666,6 +666,96 @@ fn agents_look_things_up_only_where_the_project_allows_it() {
 }
 
 #[test]
+fn the_planner_s_reading_reaches_the_agents_after_it() {
+    let planner = Turn {
+        role: Role::Planner,
+        files: vec![],
+        end: AgentEnd::Ok(json!({"summary": "add it", "task_type": "feature",
+            "steps": [], "risky_areas": [], "questions": [],
+            "reading": [{"file": "readme.txt", "why": "says what this is", "edit": false}],
+            "notes": "greetings are kept in feature.txt"})),
+    };
+    let fixture = Fixture::new(
+        false,
+        vec![planner, tester(), good_implementer(), reviewer(true)],
+    );
+    assert_eq!(fixture.run().state, State::Done);
+    let prompts = fixture.agent.prompts.borrow();
+    let shown = "<file path=\"readme.txt\">: says what this is\n1\ta project\n</file>";
+    for worker in [&prompts[1], &prompts[2]] {
+        assert!(worker.contains(shown), "{worker}");
+        assert!(worker.contains("From the planner:\ngreetings are kept in feature.txt"));
+    }
+    // the implementer hears what the tester reported
+    assert!(prompts[2].contains("The step before this one reports:\nwrote a test"));
+    // the reviewer gets the file, and judges without the planner's view of it
+    let review = &prompts[3];
+    assert!(review.contains("<file path=\"readme.txt\">\n1\ta project\n</file>"));
+    assert!(!review.contains("greetings are kept") && !review.contains("says what this is"));
+}
+
+#[test]
+fn a_retry_after_the_app_failed_goes_on_with_the_answer_it_has() {
+    let fixture = Fixture::new(
+        false,
+        vec![
+            plan("feature"),
+            tester(),
+            // the lock makes the app's own `git add` fail, after the agent has answered
+            implementer(vec![("feature.txt", "hello"), (".git/index.lock", "")]),
+            reviewer(true),
+        ],
+    );
+    let stuck = fixture.run();
+    assert!(
+        matches!(need(&stuck), Need::StepFailed { .. }),
+        "{:?}",
+        stuck.state
+    );
+
+    let lock = fixture
+        .sandbox
+        .root
+        .join(stuck.key())
+        .join(".git/index.lock");
+    fs::remove_file(lock).unwrap();
+    commands::start(&fixture.store, fixture.task, None).unwrap();
+    assert_eq!(fixture.advance().state, State::Done);
+    // the implementer ran once: the retry only did what had failed
+    assert_eq!(fixture.agent.prompts.borrow().len(), 4);
+    let history = fixture.store.history(fixture.task).unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|e| e.text == "going on with what the implementer had answered")
+    );
+}
+
+#[test]
+fn what_the_person_says_with_a_retry_reaches_an_agent() {
+    let fixture = Fixture::new(
+        false,
+        vec![
+            plan("feature"),
+            tester(),
+            implementer(vec![("feature.txt", "hello"), (".git/index.lock", "")]),
+            good_implementer(),
+            reviewer(true),
+        ],
+    );
+    let stuck = fixture.run();
+    let lock = fixture
+        .sandbox
+        .root
+        .join(stuck.key())
+        .join(".git/index.lock");
+    fs::remove_file(lock).unwrap();
+    commands::start(&fixture.store, fixture.task, Some("say it louder".into())).unwrap();
+    assert_eq!(fixture.advance().state, State::Done);
+    assert!(fixture.agent.prompts.borrow()[3].contains("say it louder"));
+}
+
+#[test]
 fn the_tools_the_base_commit_asks_for_are_fetched() {
     let fixture = Fixture::new(
         false,

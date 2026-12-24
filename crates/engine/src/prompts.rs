@@ -46,7 +46,11 @@ pub fn instructions(role: Role, project_instructions: Option<&str>, looks_up: bo
              need, then answer with a short, concrete plan. Choose task_type honestly: new \
              behaviour is a feature, a correction is a bugfix. List in risky_areas each of the \
              risky areas named after the task that this change really touches, and nothing if it \
-             touches none. The implementer can't write tests. For a \
+             touches none. The agents after you start fresh and haven't seen what you read. In \
+             reading, name the files they need, at most fifteen, with the lines that matter and \
+             edit true for those to be changed. In notes, say what you learned that they would \
+             otherwise have to work out again: how the code there works, what to follow, what \
+             to watch out for. The implementer can't write tests. For a \
              refactor, docs, style or dependencies task that needs new tests, set add_tests. Ask \
              questions only if the task can't be done without the answer."
         }
@@ -172,6 +176,29 @@ fn plan_text(plan: &Plan) -> String {
     text
 }
 
+/// What the planner learned, and what the step before this one reported.
+fn handed_over(task: &Task) -> String {
+    let mut text = String::new();
+    if let Some(plan) = task
+        .plan
+        .as_ref()
+        .filter(|plan| !plan.notes.trim().is_empty())
+    {
+        text.push_str(&format!("\nFrom the planner:\n{}\n", plan.notes.trim()));
+    }
+    if let Some(said) = task
+        .handover
+        .as_deref()
+        .filter(|said| !said.trim().is_empty())
+    {
+        text.push_str(&format!(
+            "\nThe step before this one reports:\n{}\n",
+            said.trim()
+        ));
+    }
+    text
+}
+
 fn checks_text(project: &Project) -> String {
     let mut text = match project.checks.test.as_str() {
         "" => String::from("\nThe project has no test command.\n"),
@@ -267,17 +294,25 @@ pub fn planner(task: &Task, project: &Project, risky_areas: &[String]) -> String
     )
 }
 
-pub fn worker(task: &Task, project: &Project) -> String {
+/// `files` are what the plan names, already laid out.
+pub fn worker(task: &Task, project: &Project, files: &str) -> String {
     let plan = task.plan.as_ref().map(plan_text).unwrap_or_default();
     format!(
-        "{}{plan}{}{}",
+        "{}{plan}{}{files}{}{}",
         task_text(task),
+        handed_over(task),
         checks_text(project),
         feedback_text(task)
     )
 }
 
-pub fn tester(task: &Task, project: &Project, expected: Expected, set_up: bool) -> String {
+pub fn tester(
+    task: &Task,
+    project: &Project,
+    expected: Expected,
+    set_up: bool,
+    files: &str,
+) -> String {
     let expected = match expected {
         Expected::Fail => "Your tests must fail now, because the change is missing.",
         Expected::Pass => {
@@ -297,7 +332,7 @@ pub fn tester(task: &Task, project: &Project, expected: Expected, set_up: bool) 
     } else {
         ""
     };
-    format!("{}\n{set_up}{expected}\n", worker(task, project))
+    format!("{}\n{set_up}{expected}\n", worker(task, project, files))
 }
 
 /// A diff as far as it goes into a prompt, and what to say where it was cut.
@@ -329,7 +364,7 @@ pub fn review(title: &str, author: &str, body: &str, diff: &str) -> String {
     )
 }
 
-pub fn reviewer(task: &Task, diff: &str) -> String {
+pub fn reviewer(task: &Task, diff: &str, files: &str) -> String {
     let check_report = task.check_report.as_deref().unwrap_or("no checks were run");
     let (diff, cut) = limited(diff);
     let plan = task.plan.as_ref().map(plan_text).unwrap_or_default();
@@ -339,7 +374,7 @@ pub fn reviewer(task: &Task, diff: &str) -> String {
         .map(|w| format!("Look at this: {w}\n"))
         .collect();
     format!(
-        "{}{plan}\nCheck results:\n{check_report}\n{warnings}\n<diff>\n{}{cut}\n</diff>\n",
+        "{}{plan}{files}\nCheck results:\n{check_report}\n{warnings}\n<diff>\n{}{cut}\n</diff>\n",
         task_text(task),
         diff
     )
@@ -382,8 +417,23 @@ pub fn schema(role: Role) -> Value {
                     ["feature", "bugfix", "refactor", "docs", "style", "dependencies"]},
                 "steps": list, "interfaces": list, "risky_areas": list, "questions": list,
                 "test_approach": text, "add_tests": {"type": "boolean"},
+                "reading": {"type": "array", "items": object(
+                    json!({"file": text, "from": {"type": "integer"},
+                        "to": {"type": "integer"}, "why": text,
+                        "edit": {"type": "boolean"}}),
+                    json!(["file", "why", "edit"]),
+                )},
+                "notes": text,
             }),
-            json!(["summary", "task_type", "steps", "risky_areas", "questions"]),
+            json!([
+                "summary",
+                "task_type",
+                "steps",
+                "risky_areas",
+                "questions",
+                "reading",
+                "notes"
+            ]),
         ),
         Role::Tester => object(
             json!({"summary": text, "question": text, "test_command": text,

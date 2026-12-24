@@ -30,6 +30,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | 8 | PR | App | Push, open PR with "Closes #n", watch CI. A CI failure uses a round, with the log. A change to `.github/` is pushed only after I allow it, one in my own commits included |
 | 9 | Finish | Me or GitHub | Section 5. Task folder removed after merge |
 
+- **What one step hands the next.** The plan names the files and lines that matter, which the app puts into the later prompts, and each agent's report goes to the next. The reviewer gets the files, not the planner's opinion of them ([0046](decisions/0046-agents-hand-on-what-they-read.md)).
 - **Projects without tests** run either with no test gate (a warning on every task, so nothing merges by itself) or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
 - **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
 - **Changes to an open PR** go through steps 6 to 8 again. With **Tests need to change too**, the tester goes first, and its tests may pass or fail at the start ([0033](decisions/0033-tests-in-change-requests.md)). Without it, a change that only touched tests stops at *Needs you*.
@@ -87,6 +88,7 @@ crates/engine/      all logic, no UI
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
   lookup.rs         the documentation tools the app serves to agents
+  reading.rs        the files one agent hands to the next
   guidelines.rs     the project's instructions, read as Claude Code reads them
   checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
 crates/cli/         `bigpace`: drives the engine without screens

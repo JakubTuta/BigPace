@@ -57,6 +57,8 @@ Context7 answers a limited number of questions a month without a key. With a fre
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
 | **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
 
+If the app itself fails after an agent has answered, trying again picks up from that answer, without paying for the agent's work twice. A note given with the retry sends the agent in again.
+
 A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
 
 ### A task's page

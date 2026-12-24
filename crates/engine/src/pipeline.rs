@@ -21,10 +21,13 @@ use crate::projects;
 use crate::prompts;
 use crate::protect;
 use crate::publish;
+use crate::reading::{self, For};
 use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
-use crate::task::{Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType};
+use crate::task::{
+    Answered, Gate, Models, Plan, Project, Review, SetupNotes, Size, Task, TaskType,
+};
 use crate::tools;
 use crate::worker::now;
 
@@ -136,6 +139,9 @@ impl Engine<'_> {
                 task = self.store.task(id)?;
                 continue;
             }
+            if result.is_ok() {
+                task.answered = None;
+            }
             let event = result.unwrap_or_else(|error| {
                 Event::Stuck(Need::StepFailed {
                     reason: format!("{error:#}"),
@@ -221,6 +227,12 @@ impl Engine<'_> {
         prompt: String,
         last_round: bool,
     ) -> Result<Answer<T>> {
+        let step = format!("{:?}", task.state);
+        if let Some(before) = task.answered.take_if(|before| before.step == step) {
+            let who = role.name();
+            self.note(task, &format!("going on with what the {who} had answered"))?;
+            return Ok(Answer::Got(parse(role, before.value)?));
+        }
         let base = task
             .base_commit
             .as_deref()
@@ -234,7 +246,6 @@ impl Engine<'_> {
         };
         let model = models::of_task(task, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
-        let step = format!("{:?}", task.state);
         let mut request = |billing| -> Result<AgentRequest> {
             let number = self.store.history(task.id)?.len();
             let resume = self.store.session(task.id, &step)?;
@@ -312,7 +323,9 @@ impl Engine<'_> {
         Ok(match report.end {
             AgentEnd::Ok(value) => {
                 task.limit_hits = 0;
-                Answer::Got(parse(role, value)?)
+                let answer = parse(role, value.clone())?;
+                task.answered = Some(Answered { step, value });
+                Answer::Got(answer)
             }
             AgentEnd::UsageLimit { .. } => {
                 let until = self.store.limit_until()?;
@@ -426,6 +439,8 @@ impl Engine<'_> {
         task.feedback = None;
         task.merging = None;
         task.check_report = None;
+        task.handover = None;
+        task.answered = None;
         task.warnings.clear();
         task.warnings.extend(behind);
         task.results.clear();
@@ -501,6 +516,8 @@ impl Engine<'_> {
             test_approach: String::new(),
             add_tests: false,
             no_tests: false,
+            reading: Vec::new(),
+            notes: String::new(),
         };
         allow_for_gate(&mut plan, project);
         let write_tests = plan.writes_tests();
@@ -683,7 +700,8 @@ impl Engine<'_> {
         expected: Expected,
     ) -> Result<ControlFlow<Event, NoTests>> {
         let set_up = project.gate == Gate::SetUp;
-        let prompt = prompts::tester(task, project, expected, set_up);
+        let files = self.files_for(task, For::Worker);
+        let prompt = prompts::tester(task, project, expected, set_up, &files);
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(ControlFlow::Break(stuck));
         }
@@ -694,6 +712,7 @@ impl Engine<'_> {
         if let Some(question) = answer.question() {
             return Ok(ControlFlow::Break(question));
         }
+        task.handover.clone_from(&answer.summary);
         let mut said = answer.no_tests.unwrap_or_default();
         if said.reason.trim().is_empty() {
             said.reason = answer.summary.unwrap_or_default();
@@ -729,8 +748,14 @@ impl Engine<'_> {
         })))
     }
 
+    /// The files the plan names, as they are now.
+    fn files_for(&self, task: &Task, who: For) -> String {
+        let reading = task.plan.as_ref().map(|plan| plan.reading.as_slice());
+        reading::of(&self.repo(task), reading.unwrap_or_default(), who)
+    }
+
     fn implement(&self, task: &mut Task, project: &Project, round: u32) -> Result<Event> {
-        let prompt = prompts::worker(task, project);
+        let prompt = prompts::worker(task, project, &self.files_for(task, For::Worker));
         if let Some(stuck) = self.place_env(task, project)? {
             return Ok(stuck);
         }
@@ -742,6 +767,7 @@ impl Engine<'_> {
         if let Some(question) = answer.question() {
             return Ok(question);
         }
+        task.handover.clone_from(&answer.summary);
         let key = task.key();
         let repo = self.repo(task);
         if let Some(dispute) = answer.disputed_test {
@@ -921,12 +947,15 @@ impl Engine<'_> {
 
     fn review(&self, task: &mut Task, _project: &Project) -> Result<Event> {
         let from = self.reviewed_from(task)?;
-        let prompt = prompts::reviewer(task, &self.repo(task).diff(&from)?);
+        let diff = self.repo(task).diff(&from)?;
+        let prompt = prompts::reviewer(task, &diff, &self.files_for(task, For::Reviewer));
         let review: Review = match self.ask(task, Role::Reviewer, prompt, false)? {
             Answer::Got(review) => review,
             Answer::Stop(event) => return Ok(event),
         };
         if review.done_when.len() != task.done_when.len() {
+            // no use starting a retry from this answer
+            task.answered = None;
             bail!("the reviewer didn't judge every \"Done when\" item");
         }
         let passes = review.passes(task.done_when.len());

@@ -346,6 +346,11 @@ pub struct Task {
     pub review: Option<Review>,
     /// Results of the last passing check run, for the reviewer.
     pub check_report: Option<String>,
+    /// What the last agent that changed something reported, for the next one.
+    #[serde(default)]
+    pub handover: Option<String>,
+    #[serde(default)]
+    pub answered: Option<Answered>,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
     /// What the user said after adding the task: answers, retry notes, plan changes. Every
@@ -465,6 +470,8 @@ impl Task {
             feedback: None,
             review: None,
             check_report: None,
+            handover: None,
+            answered: None,
             warnings: Vec::new(),
             notes: Vec::new(),
             results: Vec::new(),
@@ -517,6 +524,31 @@ impl TaskType {
     }
 }
 
+/// A file the planner says the agents after it need.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    pub file: String,
+    /// The lines that matter; the whole file where none are named.
+    #[serde(default)]
+    pub from: Option<usize>,
+    #[serde(default)]
+    pub to: Option<usize>,
+    #[serde(default)]
+    pub why: String,
+    /// The change is to be made in it.
+    #[serde(default)]
+    pub edit: bool,
+}
+
+/// An agent's answer that the app failed to act on. A retry starts from it, instead of paying
+/// for the same work again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Answered {
+    /// The state it answered in.
+    pub step: String,
+    pub value: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Plan {
     pub summary: String,
@@ -536,6 +568,12 @@ pub struct Plan {
     /// Set by the app: the project runs without tests.
     #[serde(default)]
     pub no_tests: bool,
+    /// What the agents after the planner should have in front of them.
+    #[serde(default)]
+    pub reading: Vec<Reading>,
+    /// What the planner learned that they would otherwise have to work out again.
+    #[serde(default)]
+    pub notes: String,
 }
 
 impl Plan {
