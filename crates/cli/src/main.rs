@@ -335,7 +335,7 @@ fn stats_report(store: &Store) -> Result<()> {
             "{:>4}  {:<30}  {:>6}  {:>4}  {:>7.1}  {:>6.1}k  {:>9.2}  {:>5.0}%  {}",
             task.id,
             label(store, &task)?,
-            stats::rounds(&runs),
+            stats::rounds(&runs, task.polished),
             total.runs,
             total.seconds / 60.0,
             total.output_tokens as f64 / 1000.0,

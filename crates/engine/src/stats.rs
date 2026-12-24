@@ -52,10 +52,15 @@ impl Total {
     }
 }
 
-/// How many times the implementer finished a round.
-pub fn rounds(runs: &[Run]) -> usize {
+/// How many times the implementer finished a round. `polished`: one of its runs fixed the small
+/// findings of a change that had passed, which is no round.
+pub fn rounds(runs: &[Run], polished: bool) -> usize {
     let finished = |run: &&Run| run.role == "implementer" && run.answered;
-    runs.iter().filter(finished).count()
+    let count = runs.iter().filter(finished).count();
+    match polished && count > 1 {
+        true => count - 1,
+        false => count,
+    }
 }
 
 /// Percentage points of the 5-hour window used while these runs, oldest first, were going: in
@@ -115,7 +120,8 @@ mod tests {
         assert_eq!((total.runs, total.unanswered), (3, 1));
         assert_eq!((total.seconds, total.output_tokens), (30.0, 150));
         assert_eq!(total.cost_usd, 0.75);
-        assert_eq!(rounds(&runs), 1);
+        assert_eq!(rounds(&runs, false), 1);
+        assert_eq!(rounds(&runs, true), 1, "the only one was a round");
         assert_eq!(window_points(&runs).round(), 8.0);
     }
 }
