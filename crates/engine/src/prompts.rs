@@ -13,6 +13,10 @@ use crate::task::{Conversation, Plan, Project, Size, Task};
 const LIKE_THE_PROJECT: &str = " Write code that reads like the code around it: the same naming, \
 structure, error handling and amount of comments.";
 
+/// Said to a role that may run commands.
+const COMMANDS: &str = " Open a file with the Read tool rather than printing it with a command: \
+long output is cut.";
+
 /// Said to a role that may look things up.
 const LOOKING_UP: &str = "
 You can look things up: search the web, ask Context7 for a library's documentation, and read pages \
@@ -51,8 +55,10 @@ pub fn instructions(
              that can be checked."
         }
         Role::Planner => {
-            "You plan one change to the code in this folder. You can only read. Read what you \
-             need, then answer with a short, concrete plan. Choose task_type honestly: new \
+            "You plan one change to the code in this folder. You change nothing: you may run \
+             commands, to read the git history or to try something out, and what they change in \
+             the folder is put back. Keep experiments in /tmp: your commands have no network. \
+             Read what you need, then answer with a short, concrete plan. Choose task_type honestly: new \
              behaviour is a feature, a correction is a bugfix. List in risky_areas each of the \
              risky areas named after the task that this change really touches, and nothing if it \
              touches none. The agents after you start fresh and haven't seen what you read. In \
@@ -124,7 +130,11 @@ pub fn instructions(
                 .into();
         }
         Role::Reviewer => {
-            "You review a change someone else made. You can only read. Judge each \"Done when\" \
+            "You review a change someone else made. You change nothing: you may run commands, \
+             to prove a suspected defect or to look at the git history, and what they change in \
+             the folder is put back. Keep experiments in /tmp: your commands have no network. \
+             The app has run the checks already, and their results come with the change: don't \
+             run them all again. Judge each \"Done when\" \
              item separately, in the order given, with concrete evidence from the code or tests. \
              A finding is blocking only if it is a real defect: wrong behaviour, a security \
              problem, a weakened test or check, or a change the task didn't ask for that could \
@@ -137,6 +147,9 @@ pub fn instructions(
     let mut text = format!("{role_text}{ask}");
     if role.writes() {
         text.push_str(LIKE_THE_PROJECT);
+    }
+    if role.runs_commands() {
+        text.push_str(COMMANDS);
     }
     text.push('\n');
     // a review and a question have no task

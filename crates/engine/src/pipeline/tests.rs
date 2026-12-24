@@ -1223,6 +1223,30 @@ fn a_conversation_is_gone_on_with_only_while_it_is_warm() {
 }
 
 #[test]
+fn what_a_planner_or_a_reviewer_leaves_in_the_folder_is_gone() {
+    let planner = Turn {
+        files: vec![("tried.txt", "an experiment")],
+        ..plan("docs")
+    };
+    let review = Turn {
+        files: vec![("feature.txt", "broken"), ("probe.sh", "echo")],
+        ..reviewer(true)
+    };
+    let fixture = Fixture::new(false, vec![planner, good_implementer(), review]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+
+    let folder = fixture.folder.path().join("sandbox").join(task.key());
+    assert_eq!(
+        fs::read_to_string(folder.join("feature.txt")).unwrap(),
+        "hello"
+    );
+    assert!(!folder.join("tried.txt").exists() && !folder.join("probe.sh").exists());
+    let kept = fixture.project(&["ls-tree", "--name-only", &task.branch]);
+    assert!(!kept.contains("tried.txt"), "{kept}");
+}
+
+#[test]
 fn a_usage_limit_waits_and_continues_the_same_session() {
     let fixture = Fixture::new(false, vec![limit(Role::Planner)]);
     let task = fixture.run();

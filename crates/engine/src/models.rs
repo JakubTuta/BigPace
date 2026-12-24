@@ -53,9 +53,17 @@ impl Role {
         )
     }
 
-    /// Planner and reviewer can't change or run anything.
+    /// Whether what it writes is part of the change. Planner and reviewer have no tool that
+    /// edits, and what their commands change is put back.
     pub fn writes(self) -> bool {
         matches!(self, Role::Tester | Role::Implementer)
+    }
+
+    /// Whether it may run commands, in the command sandbox: the steps of a task that work from
+    /// its code. Not the roles that read a teammate's pull request or answer a question, as
+    /// nothing of what those read is run.
+    pub fn runs_commands(self) -> bool {
+        self.writes() || matches!(self, Role::Planner | Role::Reviewer)
     }
 
     pub fn tools(self) -> &'static [&'static str] {
@@ -64,6 +72,8 @@ impl Role {
             &[]
         } else if self.writes() {
             &["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
+        } else if self.runs_commands() {
+            &["Read", "Grep", "Glob", "Bash"]
         } else {
             &["Read", "Grep", "Glob"]
         }
@@ -73,7 +83,7 @@ impl Role {
         let minutes = match self {
             Role::Scout | Role::Notes => 5,
             Role::Setup => 10,
-            _ if self.writes() => 30,
+            _ if self.runs_commands() => 30,
             _ => 15,
         };
         Duration::from_secs(minutes * 60)

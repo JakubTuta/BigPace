@@ -64,7 +64,7 @@ pub fn arguments(request: &AgentRequest, served: &Expected) -> Vec<String> {
     if let Some(session) = &request.resume {
         args.extend(["--resume".into(), session.clone()]);
     }
-    if request.role.writes() {
+    if request.role.runs_commands() {
         // Without this the sandbox hides the task's own folders from shell commands.
         let open = json!({"sandbox": {"filesystem": {
             "allowRead": [work, git, "/home/agent/.cargo"]
@@ -618,7 +618,7 @@ mod tests {
         let after = |flag: &str| &args[args.iter().position(|a| a == flag).unwrap() + 1];
         assert_eq!(after("--allowedTools"), "mcp__skills__open");
         // no search comes with it: looking things up is a project's own choice
-        assert_eq!(after("--tools"), "Read,Grep,Glob");
+        assert_eq!(after("--tools"), "Read,Grep,Glob,Bash");
     }
 
     /// The documentation tools, as a run that may look things up is served them.
@@ -654,7 +654,7 @@ mod tests {
     }
 
     // Shaped like a real run of Claude Code 2.1.355 in the sandbox.
-    const INIT: &str = r#"{"type":"system","subtype":"init","apiKeySource":"none","sandbox_enabled":true,"mcp_servers":[],"tools":["Glob","Grep","Read","StructuredOutput"]}"#;
+    const INIT: &str = r#"{"type":"system","subtype":"init","apiKeySource":"none","sandbox_enabled":true,"mcp_servers":[],"tools":["Bash","Glob","Grep","Read","StructuredOutput"]}"#;
     const LIMITS: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797963000,"isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.17},"seven_day":{"utilization":0.02}}}}"#;
     const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"structured_output":{"codeword":"BLUE"},"result":"x","duration_ms":7500,"num_turns":3,"total_cost_usd":0.5,"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":40}}"#;
 
@@ -711,7 +711,7 @@ mod tests {
                 r#""sandbox_enabled":false"#,
             ),
             ("connector", r#""mcp_servers":[]"#, r#""mcp_servers":[{}]"#),
-            ("extra tool", r#""Read""#, r#""Read","Bash""#),
+            ("extra tool", r#""Read""#, r#""Read","Edit""#),
             ("missing tool", r#""Grep","#, ""),
         ] {
             let init = INIT.replace(from, to);
@@ -826,7 +826,7 @@ mod tests {
         let position = args.iter().position(|a| a == "--tools").unwrap();
         assert_eq!(args[position + 1], "");
 
-        let init = INIT.replace(r#""Glob","Grep","Read","#, "");
+        let init = INIT.replace(r#""Bash","Glob","Grep","Read","#, "");
         assert!(
             StreamCheck::new(Role::Notes, Billing::Plan, Expected::default())
                 .line(init.as_bytes())
@@ -922,7 +922,7 @@ mod tests {
         asking.reach.lookup = Some(vec!["docs.rs".into()]);
         let args = arguments(&asking, &served(true));
         let value = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-        assert_eq!(value("--tools"), "Read,Grep,Glob,WebSearch");
+        assert_eq!(value("--tools"), "Read,Grep,Glob,Bash,WebSearch");
         assert_eq!(
             value("--allowedTools"),
             "WebSearch,mcp__docs__find_library,mcp__docs__library_docs,mcp__docs__read_page"
@@ -955,7 +955,7 @@ mod tests {
         let init = json!({"type": "system", "subtype": "init", "apiKeySource": "none",
             "sandbox_enabled": true,
             "mcp_servers": [{"name": "docs", "status": "connected", "source": "sdk"}],
-            "tools": ["Glob", "Grep", "Read", "StructuredOutput", "WebSearch",
+            "tools": ["Bash", "Glob", "Grep", "Read", "StructuredOutput", "WebSearch",
                 "mcp__docs__find_library", "mcp__docs__library_docs", "mcp__docs__read_page"]})
         .to_string();
         let starts = |init: &str, looks_up: bool| {
@@ -1041,7 +1041,8 @@ mod tests {
             let position = args.iter().position(|a| a == "--effort");
             assert_eq!(args[position.unwrap() + 1], "medium");
             assert!(!args.iter().any(|a| a.contains("dangerously")));
-            assert_eq!(args.iter().any(|a| a == "--settings"), role.writes());
+            // only a role that runs commands needs the task's folders opened to them
+            assert_eq!(args.iter().any(|a| a == "--settings"), role.runs_commands());
         }
     }
 }

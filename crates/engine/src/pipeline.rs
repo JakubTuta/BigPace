@@ -630,7 +630,9 @@ impl Engine<'_> {
 
     fn plan(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let prompt = prompts::planner(task, project, &self.risky_areas(project)?);
-        let mut plan: Plan = match self.ask(task, Role::Planner, prompt, None, false)? {
+        let answer = self.ask(task, Role::Planner, prompt, None, false);
+        self.restore_folder(task)?;
+        let mut plan: Plan = match answer? {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
@@ -651,6 +653,23 @@ impl Engine<'_> {
         let line = format!("Round {round}: {ended}");
         self.note(task, &line)?;
         task.results.push(line);
+        Ok(())
+    }
+
+    /// Puts the folder back to the last commit: what was tried there, by a planner's or a
+    /// reviewer's commands among others, is no part of the work.
+    pub(crate) fn restore_folder(&self, task: &Task) -> Result<()> {
+        let key = task.key();
+        self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
+        // the test values stay, whatever .gitignore has come to say about them
+        let kept: Vec<String> = task
+            .env_files
+            .iter()
+            .map(|path| format!("--exclude={}", literal_pattern(path).trim_end()))
+            .collect();
+        let mut clean = vec!["clean", "-fdq"];
+        clean.extend(kept.iter().map(String::as_str));
+        self.sandbox.git(&key, &clean)?;
         Ok(())
     }
 
@@ -687,9 +706,7 @@ impl Engine<'_> {
         };
         if std::mem::take(&mut task.skip_tests) {
             // what the tester left, such as a test configuration, is no part of the change
-            let key = task.key();
-            self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
-            self.sandbox.git(&key, &["clean", "-fdq"])?;
+            self.restore_folder(task)?;
             return Ok(Event::TestsSkipped);
         }
         let mut none = NoTests::default();
@@ -892,8 +909,7 @@ impl Engine<'_> {
             }
             // The attempt is built on a test that may be wrong: start again from the commit.
             task.conversations.clear();
-            self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
-            self.sandbox.git(&key, &["clean", "-fdq"])?;
+            self.restore_folder(task)?;
             task.feedback = Some(format!(
                 "The implementer says the test in {} is wrong: {}. Check it, and fix it if so.",
                 dispute.file, dispute.reason
@@ -1069,7 +1085,9 @@ impl Engine<'_> {
             }
             None => None,
         };
-        let mut review: Review = match self.ask(task, Role::Reviewer, prompt, again, false)? {
+        let answer = self.ask(task, Role::Reviewer, prompt, again, false);
+        self.restore_folder(task)?;
+        let mut review: Review = match answer? {
             Answer::Got(review) => review,
             Answer::Stop(event) => return Ok(event),
         };

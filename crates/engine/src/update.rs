@@ -137,8 +137,7 @@ impl Engine<'_> {
             if repo.merging() {
                 repo.abort_merge()?;
             }
-            self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
-            self.sandbox.git(&key, &["clean", "-fdq"])?;
+            self.restore_folder(task)?;
         } else {
             self.sandbox
                 .create(&key, &project.repo, pushed, &task.branch)?;
