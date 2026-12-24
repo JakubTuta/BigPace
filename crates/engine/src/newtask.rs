@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands;
 use crate::inbox;
 use crate::models;
+use crate::projects;
 use crate::queue::{self, Advance, LONGEST_NAME, Queue};
 use crate::settings::{self, MOST_ROUNDS};
 use crate::state::{Event, State, transition};
@@ -154,6 +155,10 @@ pub struct NewTask {
     /// The task this is a duplicate of.
     #[serde(default)]
     pub copy_of: Option<u64>,
+    /// The person's own branch to start from. Empty for the project's base branch; None keeps
+    /// what the task being changed or duplicated has.
+    #[serde(default)]
+    pub from_branch: Option<String>,
 }
 
 /// A task as the form shows it, to change it or to make another like it.
@@ -165,6 +170,7 @@ pub struct Form {
     pub done_when: Vec<String>,
     pub issue: Option<u64>,
     pub note: String,
+    pub from_branch: Option<String>,
 }
 
 pub fn form(store: &Store, id: u64) -> Result<Form> {
@@ -183,6 +189,7 @@ pub fn form(store: &Store, id: u64) -> Result<Form> {
         done_when: task.done_when,
         issue: task.issue,
         note,
+        from_branch: task.from_branch,
     })
 }
 
@@ -192,6 +199,7 @@ struct Checked {
     title: String,
     description: String,
     done_when: Vec<String>,
+    from_branch: Option<String>,
 }
 
 /// The "Done when" items that say something.
@@ -203,7 +211,8 @@ fn items(written: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `kept` is the task whose issue this one may share: the one being changed or duplicated.
+/// `kept` is the task whose issue and branch this one may share: the one being changed or
+/// duplicated.
 fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked> {
     let project = store.project(&new.project)?;
     let title = new.title.trim().to_string();
@@ -222,11 +231,22 @@ fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked>
         // an issue may come without a list: setup suggests one
         ensure!(!done_when.is_empty(), "add at least one \"Done when\"");
     }
+    let from_branch = match &new.from_branch {
+        Some(branch) => Some(branch.trim().to_string()).filter(|branch| !branch.is_empty()),
+        // a branch belongs to its project
+        None => kept
+            .filter(|task| task.project == project.name)
+            .and_then(|task| task.from_branch.clone()),
+    };
+    if let Some(branch) = &from_branch {
+        projects::ensure_branch(&project.repo, branch)?;
+    }
     Ok(Checked {
         project,
         title,
         description,
         done_when,
+        from_branch,
     })
 }
 
@@ -237,6 +257,7 @@ fn fill(task: &mut Task, new: &NewTask, checked: Checked) {
     task.title = checked.title;
     task.description = checked.description;
     task.done_when = checked.done_when;
+    task.from_branch = checked.from_branch;
     task.issue = new.issue;
     task.notes.clear();
     let note = new.note.trim();
@@ -537,6 +558,7 @@ mod tests {
             issue: None,
             note: String::new(),
             copy_of: None,
+            from_branch: None,
         }
     }
 

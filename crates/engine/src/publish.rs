@@ -45,9 +45,20 @@ impl Engine<'_> {
             // nothing new to show CI
             return Ok(Event::Stuck(Need::CiFailing));
         }
-        let allowed = task.ci_approved.as_deref().unwrap_or(&base);
+        let allowed = match (&task.ci_approved, &task.from_branch) {
+            (Some(approved), _) => approved.clone(),
+            // The person's own commits are pushed for the first time too, so everything the pull
+            // request adds counts, not only what the agents did.
+            (None, Some(_)) => {
+                let into = self.forge.fetch(&project.repo, task.pr_base(project))?;
+                self.sandbox
+                    .receive(&task.key(), &project.repo, &[(&into, "base")])?;
+                repo.merge_base("refs/bigpace/base", "HEAD")?
+            }
+            (None, None) => base,
+        };
         let ci_files: Vec<String> = repo
-            .changed(allowed)?
+            .changed(&allowed)?
             .into_iter()
             .filter(|path| path.starts_with(CI_FOLDER))
             .collect();
@@ -556,6 +567,13 @@ fn description(task: &Task) -> String {
         for warning in &task.warnings {
             text.push_str(&format!("- {}\n", quiet(warning)));
         }
+    }
+    if let Some(branch) = &task.from_branch {
+        let line = format!(
+            "This work started from the branch `{branch}`. Its commits are part of this pull \
+             request."
+        );
+        text.push_str(&format!("\n{}\n", quiet(&line)));
     }
     if let Some(issue) = task.issue {
         text.push_str(&format!("\nCloses #{issue}\n"));

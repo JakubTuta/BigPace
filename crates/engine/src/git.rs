@@ -145,6 +145,21 @@ impl Repo<'_> {
         Ok(self.git(&["write-tree"])?.trim().to_string())
     }
 
+    /// The tree that merging two commits makes, without touching the folder. Where both changed
+    /// the same lines, `other` wins. Fails where git can't combine them even so.
+    pub fn merged_tree(&self, one: &str, other: &str) -> Result<String> {
+        let tree = self.git(&[
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            "-X",
+            "theirs",
+            one,
+            other,
+        ])?;
+        Ok(tree.trim().to_string())
+    }
+
     /// A file as it was at `commit`, never as it is in the folder, where it could be a link.
     pub fn show(&self, commit: &str, path: &str) -> Option<String> {
         self.git(&["show", &format!("{commit}:{path}")]).ok()

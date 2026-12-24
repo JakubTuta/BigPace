@@ -147,6 +147,11 @@ pub struct Outcome {
     pub failed: Vec<String>,
 }
 
+/// Whether the test command is among what failed in a report. It always comes first there.
+pub(crate) fn tests_failed(report: &str) -> bool {
+    report.starts_with("test: FAILED")
+}
+
 pub(crate) fn tail(text: &str) -> &str {
     let mut start = text.len().saturating_sub(KEPT);
     while !text.is_char_boundary(start) {
