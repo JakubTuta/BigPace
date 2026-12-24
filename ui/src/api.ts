@@ -249,6 +249,8 @@ export interface NewTask {
   note: string;
   /** The task this is a duplicate of. */
   copy_of: number | null;
+  /** The branch to start from; empty for the project's base branch. */
+  from_branch: string;
 }
 
 export type Model = 'haiku' | 'sonnet' | 'opus';
@@ -318,6 +320,8 @@ export interface TaskForm {
   done_when: string[];
   issue: number | null;
   note: string;
+  /** null for the project's base branch. */
+  from_branch: string | null;
 }
 
 export function readTaskForm(id: number): Promise<TaskForm> {
@@ -342,7 +346,8 @@ export type When =
   | { kind: 'at'; time: string };
 
 export interface TaskOptions {
-  projects: string[];
+  /** `branches` has the base branch first. */
+  projects: { name: string; branches: string[] }[];
 }
 
 export function readTaskOptions(): Promise<TaskOptions> {

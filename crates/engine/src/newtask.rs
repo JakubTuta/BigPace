@@ -18,7 +18,14 @@ use crate::worker::now;
 /// Everything the New task form offers.
 #[derive(Debug, Serialize)]
 pub struct Options {
-    pub projects: Vec<String>,
+    pub projects: Vec<ProjectOption>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectOption {
+    pub name: String,
+    /// What a task can start from: the base branch first, then the person's own.
+    pub branches: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,8 +82,20 @@ fn next_reset(store: &Store, now: u64) -> Result<Option<u64>> {
 
 pub fn options(store: &Store) -> Result<Options> {
     Ok(Options {
-        projects: store.projects()?.into_iter().map(|p| p.name).collect(),
+        projects: store.projects()?.into_iter().map(offered).collect(),
     })
+}
+
+fn offered(project: Project) -> ProjectOption {
+    // a folder that can't be read still offers its base, and leaves the other projects alone
+    let own = projects::branches(&project.repo)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|branch| *branch != project.base && !branch.starts_with("agent/"));
+    ProjectOption {
+        branches: std::iter::once(project.base.clone()).chain(own).collect(),
+        name: project.name,
+    }
 }
 
 /// When a new task starts.
@@ -182,6 +201,8 @@ pub fn form(store: &Store, id: u64) -> Result<Form> {
         }
         _ => String::new(),
     };
+    // the base branch is the form's usual choice, not one of the others
+    let base = store.project(&task.project)?.base;
     Ok(Form {
         project: task.project,
         title: task.title,
@@ -189,7 +210,7 @@ pub fn form(store: &Store, id: u64) -> Result<Form> {
         done_when: task.done_when,
         issue: task.issue,
         note,
-        from_branch: task.from_branch,
+        from_branch: task.from_branch.filter(|branch| *branch != base),
     })
 }
 

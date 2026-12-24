@@ -20,6 +20,8 @@ A repository that gets a GitHub remote later is noticed when you open this page.
 
 **New task** (Ctrl+N) takes a project, a title, a description and a **Done when** list.
 
+**Start from** says where the task's work begins. The usual choice is the project's base branch. The others are your local branches, without the ones Big Pace made for tasks (`agent/...`). Your branch stays as it is, and changes you haven't committed are not included. Where the task starts from another branch than the base, its **Setup** tab names it.
+
 | Step | What you do |
 |---|---|
 | **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Press **Confirm and start** when it suits you |
