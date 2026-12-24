@@ -216,7 +216,10 @@ impl Repo<'_> {
     }
 
     pub fn diff(&self, from: &str) -> Result<String> {
-        self.git(&["diff", "--no-ext-diff", "--no-textconv", from, "HEAD"])
+        // names as they are, not in escapes, as they are shown to a reviewer
+        let plainly = ["-c", "core.quotePath=false"];
+        let diff = ["diff", "--no-ext-diff", "--no-textconv", from, "HEAD"];
+        self.git(&[&plainly[..], &diff[..]].concat())
     }
 
     /// The paths that differ between `from` and the last commit.

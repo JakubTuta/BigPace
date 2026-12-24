@@ -69,6 +69,25 @@ pub fn is_under(path: &str, under: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// A package manager's record of what it installed: long, and not written by hand.
+pub fn is_lock_file(path: &str) -> bool {
+    matches!(
+        name_of(path),
+        "package-lock.json"
+            | "npm-shrinkwrap.json"
+            | "pnpm-lock.yaml"
+            | "yarn.lock"
+            | "bun.lock"
+            | "Cargo.lock"
+            | "uv.lock"
+            | "poetry.lock"
+            | "Pipfile.lock"
+            | "composer.lock"
+            | "Gemfile.lock"
+            | "go.sum"
+    )
+}
+
 /// A change here means dependencies may have changed, so setup has to run again.
 pub fn is_manifest(path: &str) -> bool {
     let name = name_of(path);

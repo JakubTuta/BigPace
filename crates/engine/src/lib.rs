@@ -9,6 +9,7 @@ pub mod claude;
 pub mod commands;
 pub mod comments;
 pub mod detail;
+mod diff;
 pub mod envfile;
 pub mod errand;
 pub mod format;

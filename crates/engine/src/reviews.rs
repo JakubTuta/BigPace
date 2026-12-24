@@ -7,6 +7,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentRunner, Reach};
+use crate::diff;
 use crate::errand::{self, Brief, Errand};
 use crate::github::{Forge, Requested, quiet};
 use crate::guidelines;
@@ -180,8 +181,9 @@ pub fn draft(
             // where it left the base branch: what it changes is what differs from there, and
             // the project's instructions are read from there too, never from the pull request
             let from = folder.merge_base("refs/bigpace/base", "HEAD")?;
-            let diff = folder.diff(&from)?;
-            cut = diff.len() > prompts::DIFF_LIMIT;
+            // no command for what is left out: nothing of this folder is run
+            let diff = diff::shown(&folder.diff(&from)?, None);
+            cut = diff.cut;
             Ok(Brief {
                 prompt: prompts::review(&pull.title, &pull.author, &pull.body, &diff),
                 trusted: from,

@@ -1002,7 +1002,7 @@ impl Engine<'_> {
     fn review(&self, task: &mut Task, _project: &Project) -> Result<Event> {
         let from = self.reviewed_from(task)?;
         let diff = self.repo(task).diff(&from)?;
-        let prompt = prompts::reviewer(task, &diff, &self.files_for(task, For::Reviewer));
+        let prompt = prompts::reviewer(task, &from, &diff, &self.files_for(task, For::Reviewer));
         let review: Review = match self.ask(task, Role::Reviewer, prompt, false)? {
             Answer::Got(review) => review,
             Answer::Stop(event) => return Ok(event),
