@@ -11,6 +11,9 @@ SRT_VERSION=0.0.84
 RUSTUP_VERSION=1.29.4
 RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 RUST_VERSION=1.100.1
+# Chrome's headless shell, for `screenshot` (Chrome for Testing)
+BROWSER_VERSION=159.0.8154.112
+BROWSER_SHA256=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802
 AGENT=agent
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,7 +33,8 @@ apt-get update -qq
 apt-get upgrade -y -qq >/dev/null
 apt-get install -y -qq --no-install-recommends \
   bubblewrap socat ripgrep git curl ca-certificates xz-utils build-essential \
-  python3 python3-venv python3-pip >/dev/null
+  python3 python3-venv python3-pip \
+  libnss3 libnspr4 libasound2t64 fonts-liberation fonts-noto-color-emoji >/dev/null
 
 step "Node $NODE_VERSION"
 if [ "$(node --version 2>/dev/null || true)" != "$NODE_VERSION" ]; then
@@ -62,6 +66,19 @@ export PATH="$PATH:/opt/rust/cargo/bin"
 PROFILE
 unset RUSTUP_HOME CARGO_HOME
 
+step "headless browser $BROWSER_VERSION"
+# root-owned, so agent code can't change it
+if [ "$(cat /opt/bigpace-browser/version 2>/dev/null || true)" != "$BROWSER_VERSION" ]; then
+  fetch "https://storage.googleapis.com/chrome-for-testing-public/$BROWSER_VERSION/linux64/chrome-headless-shell-linux64.zip" "$BROWSER_SHA256" "$tmp/browser.zip"
+  python3 -m zipfile -e "$tmp/browser.zip" "$tmp/browser"
+  rm -rf /opt/bigpace-browser
+  mv "$tmp/browser/chrome-headless-shell-linux64" /opt/bigpace-browser
+  find /opt/bigpace-browser -maxdepth 1 -type f -name 'chrome*' -exec chmod 755 {} +
+  echo "$BROWSER_VERSION" > /opt/bigpace-browser/version
+  chown -R root:root /opt/bigpace-browser
+  chmod -R a+rX,go-w /opt/bigpace-browser
+fi
+
 step "agent user"
 id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$AGENT"
 passwd --lock "$AGENT" >/dev/null
@@ -87,6 +104,7 @@ install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/bigpace/srt-check
 install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/bigpace/srt-setup.json
 install -D -o root -g root -m 644 "$here/srt-tools.json" /etc/bigpace/srt-tools.json
 install -o root -g root -m 755 "$here/tools.sh" /usr/local/bin/bigpace-tools
+install -o root -g root -m 755 "$here/screenshot.sh" /usr/local/bin/screenshot
 install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/bigpace-git
 install -o root -g root -m 755 "$here/task.sh" /usr/local/bin/bigpace-task
 install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf

@@ -164,6 +164,8 @@ Closing the window hides it and work goes on. The tray icon shows whether a task
 
 ## Languages and tools
 
+Where a change shows on a web page, the agent writing it can start the app inside the sandbox, take a screenshot and look at it. After updating the app, rebuild the sandbox once for this: `bash scripts/sandbox/provision.sh`.
+
 Node 26 with npm, Python 3.12 with pip, and Rust 1.100.1 are built in. Other versions a project asks for are downloaded before its first task, then reused.
 
 | Tool | Read from |

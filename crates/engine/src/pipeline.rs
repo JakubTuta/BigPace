@@ -33,7 +33,7 @@ use crate::worker::now;
 
 /// Never committed, whatever the project's .gitignore says.
 pub(crate) const ALWAYS_EXCLUDED: &str = "node_modules/\ntarget/\n.venv/\n__pycache__/\n*.pyc\n\
-                               .pytest_cache/\n.yarn/cache/\n.pnpm-store/\n";
+                               .pytest_cache/\n.yarn/cache/\n.pnpm-store/\n.bigpace-screenshots/\n";
 
 /// Automatic continues in a row, after usage limits, before a person is asked.
 const MAX_RESUMES: u32 = 3;

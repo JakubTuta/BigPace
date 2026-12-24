@@ -69,7 +69,9 @@ pub fn instructions(role: Role, project_instructions: Option<&str>, reach: &Reac
             "You implement one planned change. Run the tests and checks yourself until they \
              pass. Don't edit test files or check configuration: such changes are undone. Don't \
              commit. Your commands have no network: to add a dependency, edit the manifest and \
-             say so. If \
+             say so. Where your change shows on a screen, look at it before you call it done: \
+             `screenshot <address or html file> <name> --serve '<command that starts the app>'` \
+             saves a picture that you open with Read. If \
              a test is wrong, don't work around it: report it in disputed_test."
         }
         Role::Scout => {

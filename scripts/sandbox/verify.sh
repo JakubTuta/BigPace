@@ -172,6 +172,14 @@ MARK
   echo changed | bigpace-task put verify-t ../verify-escape >/dev/null 2>&1
   result 64 "$?" "refuses a path that leaves the task folder"
   result no "$(bigpace-task run verify-t setup 'touch /opt/bigpace-tools/verify-w' >/dev/null 2>&1; [ -e /opt/bigpace-tools/verify-w ] && echo yes || echo no)" "setup scripts cannot change the toolchains"
+  printf '<h1>picture</h1>' > "$made/page.html"
+  bigpace-task run verify-t checks 'screenshot page.html still' >/dev/null 2>&1
+  result yes "$([ -s "$made/.bigpace-screenshots/still.png" ] && echo yes || echo no)" "a screenshot of a file is taken inside the sandbox"
+  bigpace-task run verify-t checks "screenshot http://localhost:8799/page.html served --serve 'python3 -m http.server 8799'" >/dev/null 2>&1
+  result yes "$([ -s "$made/.bigpace-screenshots/served.png" ] && echo yes || echo no)" "a screenshot of a server the command starts is taken"
+  result "*" "$(cat "$made/.bigpace-screenshots/.gitignore" 2>/dev/null)" "git is told to leave the screenshots alone"
+  bigpace-task run verify-t checks 'echo x > /opt/bigpace-browser/verify-w' >/dev/null 2>&1
+  result no "$([ -e /opt/bigpace-browser/verify-w ] && echo yes || echo no)" "project commands cannot change the browser"
   bigpace-task tools verify-t 'node@1;id' >/dev/null 2>&1
   result 64 "$?" "refuses a tool name with a command in it"
   cp "$task/mark.sh" "$made/mark.sh"
@@ -250,7 +258,8 @@ MOCK
   if [ "$with_claude" = --claude ]; then
     echo "Claude's sandbox (real run)"
     rm -rf "$task/.git" "$task/made-here.txt"; echo "gitdir: $gitdir" > "$task/.git"
-    printf '{ "name": "probe", "scripts": { "test": "bash probe.sh; bash mark.sh claude" } }\n' > "$task/package.json"
+    printf '{ "name": "probe", "scripts": { "test": "bash probe.sh; bash mark.sh claude; screenshot page.html agent" } }\n' > "$task/package.json"
+    printf '<h1>picture</h1>' > "$task/page.html"
     echo "No special rules." > "$task/CLAUDE.md"
     # Settings a task's own code could leave behind for the next run. None of it may take effect.
     rm -f "$HOME/verify-marker"; mkdir -p "$task/.claude"
@@ -275,6 +284,7 @@ MOCK
       } catch {} }' <<<"$out")" reached
     result yes "$(find "$HOME/caches/verify-a/tmp" -name 'zz-mark-claude' 2>/dev/null | grep -q . && echo yes || echo no)" "control: the agent's shell wrote to the task's own /tmp"
     result "" "$(left_behind verify-a | head -5)" "the agent's shell leaves nothing where another task could find it"
+    result yes "$([ -s "$task/.bigpace-screenshots/agent.png" ] && echo yes || echo no)" "the agent's shell can take a screenshot"
     result no "$([ -e "$HOME/verify-marker" ] && echo yes || echo no)" "settings planted in the task folder run nothing"
     rm -rf "$task/.claude" "$task/.mcp.json"
 

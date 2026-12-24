@@ -6,7 +6,7 @@ Agents and checks run in a dedicated WSL2 distribution, `bigpace` (Ubuntu 24.04)
 
 From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d bigpace --cd "~"`, then `claude auth login`. To pay with API credits, save a key in the app under **Settings > Billing**.
 
-Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
+Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1, Chrome headless shell 159.0.8154.112), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
 
 ## Check that it still holds
 
@@ -53,6 +53,10 @@ What is built in (Node, Python, Rust, npm, pip) is used unless the project asks 
 - Every other profile, and Claude's Bash tool, can read the toolchains and not write them.
 - The folders to add to `PATH` are kept in `~/runs/<task>/path`, outside the task folder.
 - Node archives are checked against the checksums published with them. pnpm, Yarn, uv and Poetry come from the npm and PyPI registries, Python through uv, Rust through rustup.
+
+## Screenshots
+
+`screenshot` (`screenshot.sh`) takes a picture of a web page with the headless browser in `/opt/bigpace-browser`, for an agent to open with Read ([0049](decisions/0049-agents-look-at-screens.md)). It runs inside the command sandbox, so it reaches this machine only. The browser's own sandbox is off, as it needs what the command sandbox doesn't give. The pictures go to `.bigpace-screenshots` in the task folder, which ignores itself for git.
 
 ## Holes found while testing, and how they are closed
 
