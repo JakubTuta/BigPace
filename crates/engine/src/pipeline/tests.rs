@@ -4028,3 +4028,18 @@ fn tests_that_sit_with_the_code_count_as_tests() {
     assert!(fixture.all_turns_used());
     assert_eq!(about_tests(&task), [""; 0]);
 }
+
+#[test]
+fn what_is_not_small_is_planned_by_opus() {
+    for (size, planned) in [("small", false), ("normal", true)] {
+        let fixture = not_set_up(Fixture::new(false, vec![setup_turn(size, false, &[])]));
+        commands::set_up(&fixture.store, fixture.task).unwrap();
+        let task = fixture.advance();
+        assert_eq!(task.state, State::SetupReady);
+        assert_eq!(task.plan_step, planned, "{size}");
+        // planned, but no more to approve than before
+        assert!(!task.plan_advised());
+        let planner = task.models.unwrap().planner;
+        assert_eq!(planner == Model::Opus, planned, "{size}");
+    }
+}

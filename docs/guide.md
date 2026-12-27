@@ -110,7 +110,7 @@ The task's Timeline shows each call. Add only servers you trust: the app can't c
 
 | Step | What you do |
 |---|---|
-| **Run setup** | An agent suggests size, plan or not, whether new tests are needed, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Press **Confirm and start** when it suits you |
+| **Run setup** | An agent suggests size, plan or not, whether new tests are needed, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Normal and Critical tasks are planned by Opus unless you switch the plan off. Press **Confirm and start** when it suits you |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
 | **Needs you** | The task says why: a question, failing tests after all rounds, a test two agents disagree about, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
 
@@ -124,6 +124,8 @@ While a task works:
 - A second round goes on where the first left off, so it doesn't read everything again.
 
 If the app itself fails after an agent has answered, trying again picks up from that answer, without paying for the agent's work twice. A note given with the retry sends the agent in again.
+
+On a task that kept its branch, **Request changes** has the agents work on that branch again, on top of anything you committed to it.
 
 A task can be edited until it starts, paused, stopped, duplicated, and deleted once stopped. Ctrl+F searches. Right-click a row for its actions.
 

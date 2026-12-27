@@ -9,6 +9,20 @@ use crate::pipeline::Expected;
 use crate::state::State;
 use crate::task::{Conversation, Gate, Plan, Project, Size, Task};
 
+/// Said to the planner: what a change is designed by.
+const PLAN_QUESTIONS: &str = " Design decides how good the change is, so answer these in notes: \
+how often does this run, and with how much data? What runs at the same time, and shares files or \
+data with it? What happens when something it depends on fails? Which existing part should it \
+resemble?";
+
+/// Said to the reviewer: the same four, asked of what was built.
+const REVIEW_QUESTIONS: &str = " Check the change against four questions too: how often it runs \
+and with how much data, such as one request at a time where one would do for all; what runs at \
+the same time and shares files or data with it; what happens when something it depends on fails; \
+and whether it works the way the existing part it resembles does. A real defect found this way \
+is blocking, also where older code does the same. A test of how documentation or comments are \
+worded is a defect.";
+
 /// Said to the roles that write code.
 const LIKE_THE_PROJECT: &str = " Write code that reads like the code around it: the same naming, \
 structure, error handling and amount of comments.";
@@ -55,8 +69,8 @@ pub fn instructions(
              suggest how to work on it. You can only read. Look only as far as you need to judge; \
              don't plan the change in detail. size: small (a few lines or one file, no design \
              decisions), normal, or critical (serious harm if it is wrong: access, payments, \
-             stored data, security, or very wide reach). plan: false only where what to do is \
-             obvious from the task. tests_first: true for new behaviour and fixes. models: the \
+             stored data, security, or very wide reach). plan: a small task can do without one \
+             where what to do is obvious from it; the others always get one. tests_first: true for new behaviour and fixes. models: the \
              cheapest of haiku, sonnet and opus that will do each phase well, starting from the \
              usual choice for the size. risky_areas: of the areas named after the task, those the \
              change really touches. brief: a few sentences on where the change goes, for whoever \
@@ -183,9 +197,8 @@ pub fn instructions(
              cause harm. Blocking too: breaking a rule that the instructions below state, and \
              writing again what the project already has. Look for that. Your own style \
              preferences are not blocking. Who wrote the change wrote its tests too: judge them as \
-             strictly as the code. A test that would pass without the change, or that checks how \
-             documentation is worded, is a defect, and so is an older test loosened without the \
-             task asking for it. Where tests sit in the same file as the code, the app couldn't \
+             strictly as the code. A test that would pass without the change is a defect, and \
+             so is an older test loosened without the task asking for it. Where tests sit in the same file as the code, the app couldn't \
              try them without the change: do that yourself, by breaking the code they test and \
              seeing them fail. Set tests true on a finding about a test. Set fix true on a \
              finding that isn't blocking but is small and clearly right: those are fixed once \
@@ -210,6 +223,11 @@ pub fn instructions(
         }
     };
     let mut text = format!("{role_text}{ask}");
+    match role {
+        Role::Planner => text.push_str(PLAN_QUESTIONS),
+        Role::Reviewer => text.push_str(REVIEW_QUESTIONS),
+        _ => {}
+    }
     if role.writes() {
         text.push_str(LIKE_THE_PROJECT);
     }

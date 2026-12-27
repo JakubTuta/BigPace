@@ -322,6 +322,8 @@ function Fields(props: Props & { form: SetupForm }) {
                       size: size.value,
                       models: usual(size.value).models,
                       efforts: usual(size.value).efforts,
+                      // what isn't small is planned, unless the plan is switched off again
+                      ...(size.value !== 'small' && { plan: true }),
                     })
                   }
                 >

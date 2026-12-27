@@ -32,8 +32,8 @@ use crate::skills;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{
-    Answered, Conversation, Gate, Models, Plan, Polish, Project, Review, SetupNotes, Size, Task,
-    TaskType,
+    Answered, Conversation, Gate, Model, Models, Plan, Polish, Project, Review, SetupNotes, Size,
+    Task, TaskType,
 };
 use crate::tools;
 use crate::worker::now;
@@ -1482,7 +1482,13 @@ fn allow_for_gate(plan: &mut Plan, project: &Project) {
 /// of rounds stay the person's: a task's text may be anyone's.
 fn suggest(task: &mut Task, answer: SetupAnswer, own: &OwnModels) {
     task.size = answer.size;
-    task.models = Some(own.over(answer.models));
+    let mut models = own.over(answer.models);
+    // what isn't small has design to get right, which the best model plans
+    let designed = task.size != Size::Small;
+    if designed && own.planner.is_none() {
+        models.planner = Model::Opus;
+    }
+    task.models = Some(models);
     // a new suggestion starts again from what is usual for its size
     task.efforts = None;
     task.tests_first = answer.tests_first;
@@ -1501,7 +1507,7 @@ fn suggest(task: &mut Task, answer: SetupAnswer, own: &OwnModels) {
         risky_areas: answer.risky_areas,
     });
     let advised = task.plan_advised();
-    task.plan_step = answer.plan || advised;
+    task.plan_step = answer.plan || advised || designed;
     task.plan_first |= advised;
 }
 
