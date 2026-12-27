@@ -131,6 +131,14 @@ enum ProjectCommand {
         yes: bool,
     },
     List,
+    /// Trust a project: its tasks run without confirmations, and their commands may reach the
+    /// internet
+    Trust {
+        name: String,
+        /// Stop that again
+        #[arg(long)]
+        off: bool,
+    },
     /// Let a project's agents search the web and read documentation; their questions leave
     /// this PC
     Lookup {
@@ -710,6 +718,17 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                 print_project(&project, &settings);
             }
         }
+        ProjectCommand::Trust { name, off } => {
+            projects::change_trusted(store, &name, !off)?;
+            if off {
+                println!("Tasks in {name} wait for you again, and their commands are offline.");
+            } else {
+                println!(
+                    "Tasks in {name} run by themselves. Their commands can reach the internet, \
+                     each call checked, and agents can look things up."
+                );
+            }
+        }
         ProjectCommand::Lookup { name, off } => {
             projects::change_lookup(store, &name, !off)?;
             if off {
@@ -740,6 +759,9 @@ fn print_project(project: &Project, app: &Settings) {
         project.repo.display(),
         project.base
     );
+    if project.trusted {
+        println!("  trusted: tasks run by themselves, and their commands reach the internet");
+    }
     if project.lookup {
         println!("  agents can look things up");
     }
@@ -803,7 +825,7 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                 Some(issue) => (issue.body.clone(), description),
                 None => (description, String::new()),
             };
-            let mut task = newtask::create(
+            let task = newtask::create(
                 store,
                 NewTask {
                     project,
@@ -814,24 +836,25 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
                     note,
                     copy_of: None,
                     from_branch: from,
+                    finish,
                 },
             )?;
-            if let Some(finish) = finish {
-                task = store.update_task(task.id, |task| {
-                    task.finish = finish;
-                    Ok(())
-                })?;
-            }
             if task.issue.is_some() {
                 println!("{}", task.title);
                 for item in &task.done_when {
                     println!("Done when: {item}");
                 }
             }
-            println!(
-                "Added task {0}. Set it up with: bigpace task run {0}",
-                task.id
-            );
+            match task.state {
+                State::SettingUp => println!(
+                    "Added task {0}. Its project is trusted: work it with: bigpace task run {0}",
+                    task.id
+                ),
+                _ => println!(
+                    "Added task {0}. Set it up with: bigpace task run {0}",
+                    task.id
+                ),
+            }
         }
         TaskCommand::List => list(store)?,
         TaskCommand::Show { id } => {

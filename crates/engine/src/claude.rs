@@ -75,6 +75,22 @@ pub fn arguments(request: &AgentRequest, served: &Expected) -> Vec<String> {
     args
 }
 
+/// What `bigpace-task` is called with: how the run is paid for, its task, whether its commands
+/// get the network, and then what Claude is launched with.
+fn task_arguments(request: &AgentRequest, served: &Expected) -> Vec<String> {
+    // only this way in gets the key
+    let agent = match request.billing {
+        Billing::Plan => "agent",
+        Billing::Credits => "api-agent",
+    };
+    let mut args = vec![agent.to_string(), request.task.clone()];
+    if request.reach.open_network {
+        args.push("--open-network".into());
+    }
+    args.extend(arguments(request, served));
+    args
+}
+
 /// The built-in tools of a run.
 fn built_in_tools(role: Role, looks_up: bool) -> Vec<&'static str> {
     let mut tools = role.tools().to_vec();
@@ -544,14 +560,7 @@ impl AgentRunner for ClaudeCli {
         let expected = Expected::of(looks_up, &served);
 
         let mut command = wsl("bigpace-task");
-        // only this way in gets the key
-        let agent = match request.billing {
-            Billing::Plan => "agent",
-            Billing::Credits => "api-agent",
-        };
-        command
-            .args([agent, &request.task])
-            .args(arguments(request, &expected));
+        command.args(task_arguments(request, &expected));
         let serves = expected.any();
         let prompt = if serves {
             opening(&request.prompt, &expected.servers)
@@ -612,6 +621,20 @@ mod tests {
     use crate::agent::Reach;
     use crate::settings::McpServer;
     use crate::task::Effort;
+
+    #[test]
+    fn only_a_trusted_project_s_run_gets_the_network() {
+        let mut asked = request(Role::Implementer);
+        let plain = task_arguments(&asked, &Expected::default());
+        assert_eq!(plain[..3], ["agent", "t-1", "-p"]);
+
+        asked.reach.open_network = true;
+        asked.billing = Billing::Credits;
+        let open = task_arguments(&asked, &Expected::default());
+        assert_eq!(open[..4], ["api-agent", "t-1", "--open-network", "-p"]);
+        // the launch flags themselves are the same
+        assert_eq!(open[3..], plain[2..]);
+    }
 
     #[test]
     fn the_skills_tool_is_one_the_app_serves() {

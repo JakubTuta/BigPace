@@ -526,9 +526,10 @@ pub(crate) fn merges_itself(task: &Task) -> bool {
 /// Why this change should not be merged without a person looking: what would have checked it
 /// can't be relied on. How big or risky it is was the person's to weigh when they chose.
 fn doubt(task: &Task) -> Option<&'static str> {
+    // where the app confirmed for them, nobody has weighed a risky path either
     task.warnings
         .iter()
-        .any(|warning| !about_a_risky_path(warning))
+        .any(|warning| task.self_confirmed || !about_a_risky_path(warning))
         .then_some("there is something to check first")
 }
 

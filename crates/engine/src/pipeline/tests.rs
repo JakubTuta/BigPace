@@ -195,6 +195,8 @@ struct FakeForge {
     repo: PathBuf,
     /// Branch merges asked for, as the branch merged into and the one merged from.
     branch_merges: RefCell<Vec<(String, String)>>,
+    /// The issue was written by the person themself.
+    own_issue: Cell<bool>,
     /// GitHub finds that the two branches conflict.
     branch_conflict: Cell<bool>,
     /// Why GitHub refuses to merge a branch for some other reason.
@@ -222,6 +224,7 @@ impl Default for FakeForge {
             said: RefCell::default(),
             repo: PathBuf::default(),
             branch_merges: RefCell::default(),
+            own_issue: Cell::default(),
             branch_conflict: Cell::default(),
             branch_refusal: RefCell::default(),
         }
@@ -315,6 +318,10 @@ impl Forge for FakeForge {
         String::new()
     }
 
+    fn wrote_issue(&self, _repo: &str, _number: u64) -> Result<bool> {
+        Ok(self.own_issue.get())
+    }
+
     fn pull_text(&self, _repo: &str, _number: u64) -> Result<PullText> {
         Ok(self.theirs_text.borrow().clone())
     }
@@ -398,6 +405,8 @@ struct FakeAgent {
     lookups: RefCell<Vec<Option<Vec<String>>>>,
     /// Whether each run was given the tool that installs dependencies.
     installs: RefCell<Vec<bool>>,
+    /// Whether each run's commands could reach the internet.
+    opened_network: RefCell<Vec<bool>>,
     /// A request a person makes while the next run is going.
     interrupt: RefCell<Option<(PathBuf, Request)>>,
 }
@@ -419,6 +428,9 @@ impl AgentRunner for FakeAgent {
         self.paid.borrow_mut().push(request.billing);
         self.lookups.borrow_mut().push(request.reach.lookup.clone());
         self.installs.borrow_mut().push(request.install.is_some());
+        self.opened_network
+            .borrow_mut()
+            .push(request.reach.open_network);
         let looked_up = match request.reach.lookup {
             Some(_) => vec!["page https://docs.rs/ureq".to_string()],
             None => Vec::new(),
@@ -554,6 +566,7 @@ impl Fixture {
             paid: RefCell::default(),
             lookups: RefCell::default(),
             installs: RefCell::default(),
+            opened_network: RefCell::default(),
             interrupt: RefCell::default(),
         };
         Self {
@@ -3508,6 +3521,7 @@ fn new_task(from: Option<&str>) -> newtask::NewTask {
         note: String::new(),
         copy_of: None,
         from_branch: from.map(Into::into),
+        finish: None,
     }
 }
 
@@ -3762,4 +3776,125 @@ fn a_taken_over_merge_keeps_a_resolution_and_drops_a_half_done_one() {
         fixture.forge.state.set(PrState::Merged);
         assert_eq!(fixture.follow(true), State::Merged);
     }
+}
+
+/// A task that has just been added, in a project the person trusts.
+fn trusted(turns: Vec<Turn>) -> Fixture {
+    let fixture = not_set_up(Fixture::new(false, turns));
+    projects::change_trusted(&fixture.store, "demo", true).unwrap();
+    fixture
+}
+
+#[test]
+fn a_trusted_project_s_task_goes_to_the_end_without_a_confirmation() {
+    let fixture = trusted(vec![
+        setup_turn("small", false, &[]),
+        good_implementer(),
+        reviewer(true),
+    ]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(task.self_confirmed && fixture.all_turns_used());
+    assert_eq!(task.done_when, ["it says hello"]);
+    let history = fixture.store.history(task.id).unwrap();
+    let said: Vec<&str> = history.iter().map(|entry| entry.text.as_str()).collect();
+    assert!(
+        said.contains(&"the app confirmed the setup, as the project is trusted"),
+        "{said:?}"
+    );
+    // setup has no commands to give the network to; the other two have
+    assert_eq!(*fixture.agent.opened_network.borrow(), [false, true, true]);
+    // looking things up came with the trust, for the roles that have a use for it
+    let lookups = fixture.agent.lookups.borrow();
+    assert!(lookups[0].is_none() && lookups[1].is_some() && lookups[2].is_some());
+}
+
+#[test]
+fn an_untrusted_project_s_agents_stay_offline() {
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    fixture.run();
+    assert_eq!(
+        *fixture.agent.opened_network.borrow(),
+        [false, false, false]
+    );
+}
+
+#[test]
+fn a_trusted_project_still_waits_with_what_the_person_would_want_to_see() {
+    for setup in [
+        setup_turn("critical", true, &[]),
+        setup_turn("small", false, &["Payments"]),
+    ] {
+        let fixture = trusted(vec![setup]);
+        assert_eq!(fixture.run().state, State::SetupReady);
+    }
+
+    // an issue that somebody else wrote
+    let fixture = trusted(vec![setup_turn("small", false, &[])]);
+    let mut project = fixture.store.project("demo").unwrap();
+    project.github = Some("me/demo".into());
+    fixture.store.save_project(&project).unwrap();
+    fixture.change(|task| task.issue = Some(7));
+    let task = fixture.run();
+    assert_eq!(task.state, State::SetupReady);
+    assert!(task.others_issue() && task.plan_step && task.plan_first);
+}
+
+#[test]
+fn the_person_s_own_issue_is_not_someone_else_s_text() {
+    let fixture = trusted(vec![
+        setup_turn("small", false, &[]),
+        good_implementer(),
+        reviewer(true),
+    ]);
+    fixture.forge.own_issue.set(true);
+    let mut project = fixture.store.project("demo").unwrap();
+    project.github = Some("me/demo".into());
+    fixture.store.save_project(&project).unwrap();
+    fixture.change(|task| {
+        task.issue = Some(7);
+        task.plan_first = true;
+    });
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(!task.others_issue() && !task.plan_step);
+}
+
+#[test]
+fn a_trusted_project_shows_the_plan_where_it_asks_for_that_or_finds_a_risk() {
+    let risky = Turn {
+        role: Role::Planner,
+        files: vec![],
+        end: AgentEnd::Ok(json!({"summary": "charge them", "task_type": "docs",
+            "steps": [], "risky_areas": ["Payments"], "questions": []})),
+    };
+    let fixture = trusted(vec![setup_turn("normal", true, &[]), risky]);
+    assert_eq!(fixture.run().state, State::PlanReady);
+
+    let fixture = trusted(vec![setup_turn("normal", true, &[]), plan("docs")]);
+    let mut project = fixture.store.project("demo").unwrap();
+    project.plan_first = Some(true);
+    fixture.store.save_project(&project).unwrap();
+    assert_eq!(fixture.run().state, State::PlanReady);
+}
+
+#[test]
+fn a_task_added_to_a_trusted_project_starts_by_itself() {
+    let fixture = trusted(vec![]);
+    let new = newtask::NewTask {
+        project: "demo".into(),
+        title: "Say goodbye".into(),
+        description: "In a file.".into(),
+        done_when: vec!["it says goodbye".into()],
+        issue: None,
+        note: String::new(),
+        copy_of: None,
+        from_branch: None,
+        finish: None,
+    };
+    let task = newtask::create(&fixture.store, new).unwrap();
+    assert_eq!(task.state, State::SettingUp);
 }

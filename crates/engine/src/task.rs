@@ -226,6 +226,7 @@ impl Project {
             lookup: false,
             servers: Vec::new(),
             instructions: String::new(),
+            trusted: false,
         }
     }
 }
@@ -283,6 +284,10 @@ pub struct Project {
     /// What the person wrote for its agents, or had them remember. It stays on this PC.
     #[serde(default)]
     pub instructions: String,
+    /// Its tasks run without waiting for a confirmation, and their agents' commands may reach
+    /// the internet. The person's say, for code that may leave this PC that way.
+    #[serde(default)]
+    pub trusted: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -450,6 +455,12 @@ pub struct Task {
     /// the next step, with what the person has committed to it since.
     #[serde(default)]
     pub reopen: bool,
+    /// Its GitHub issue was written by the person themself, so its text isn't someone else's.
+    #[serde(default)]
+    pub own_issue: bool,
+    /// The app confirmed its setup, as its project is trusted: the person hasn't seen it.
+    #[serde(default)]
+    pub self_confirmed: bool,
 }
 
 impl Task {
@@ -463,8 +474,12 @@ impl Task {
 
     /// Whether a plan is advised: it is on unless the person turns it off, and setup can't.
     pub fn plan_advised(&self) -> bool {
-        // an issue is someone else's text
-        self.issue.is_some() || self.size == Size::Critical || !self.risky_areas().is_empty()
+        self.others_issue() || self.size == Size::Critical || !self.risky_areas().is_empty()
+    }
+
+    /// Whether it comes from an issue that somebody else wrote.
+    pub fn others_issue(&self) -> bool {
+        self.issue.is_some() && !self.own_issue
     }
 
     /// What setup and the planner found the change to touch.
@@ -545,6 +560,8 @@ impl Task {
             setup_command: None,
             verify_tests: false,
             reopen: false,
+            own_issue: false,
+            self_confirmed: false,
         }
     }
 

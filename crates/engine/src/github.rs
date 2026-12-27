@@ -132,6 +132,8 @@ pub trait Forge {
         body: &str,
     ) -> Result<()>;
     fn cancel_auto_merge(&self, repo: &str, number: u64) -> Result<()>;
+    /// Whether the issue was written by whoever `gh` is signed in as: the person themself.
+    fn wrote_issue(&self, repo: &str, number: u64) -> Result<bool>;
     /// What a pull request says about itself.
     fn pull_text(&self, repo: &str, number: u64) -> Result<PullText>;
     /// Brings a pull request's commits, also one from a fork, and returns the local ref that
@@ -595,6 +597,22 @@ impl Forge for Gh {
         let number = number.to_string();
         gh(&["pr", "merge", &number, "-R", repo, "--disable-auto"], "")?;
         Ok(())
+    }
+
+    fn wrote_issue(&self, repo: &str, number: u64) -> Result<bool> {
+        let number = number.to_string();
+        let author = [
+            "issue",
+            "view",
+            &number,
+            "-R",
+            repo,
+            "--json",
+            "author",
+            "--jq",
+            ".author.login",
+        ];
+        Ok(gh(&author, "")?.trim().eq_ignore_ascii_case(&login()?))
     }
 
     fn pull_text(&self, repo: &str, number: u64) -> Result<PullText> {

@@ -94,6 +94,7 @@ fn new_task(from: &str) -> NewTask {
         note: String::new(),
         copy_of: None,
         from_branch: Some(from.into()),
+        finish: None,
     }
 }
 

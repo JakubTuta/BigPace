@@ -190,6 +190,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         lookup: false,
         servers: Vec::new(),
         instructions: String::new(),
+        trusted: false,
         repo,
     })
 }
@@ -251,6 +252,7 @@ pub fn keeping(project: Project, before: &Project) -> Project {
         lookup: before.lookup,
         servers: before.servers.clone(),
         instructions: before.instructions.clone(),
+        trusted: before.trusted,
         plan_first: before.plan_first,
         max_rounds: before.max_rounds,
         ..project
@@ -303,6 +305,8 @@ pub struct ProjectView {
     pub gate: Gate,
     /// Agents may look things up outside the sandbox.
     pub lookup: bool,
+    /// Its tasks run without confirmations, and their commands may reach the internet.
+    pub trusted: bool,
     /// The connected servers, and whether its agents may use each.
     pub servers: Vec<ServerChoice>,
     /// What the person wrote for its agents.
@@ -372,6 +376,7 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 },
                 gate: project.gate,
                 lookup: project.lookup,
+                trusted: project.trusted,
                 instructions: project.instructions,
                 servers: settings
                     .mcp_servers
@@ -410,6 +415,15 @@ pub fn change_checks(store: &Store, name: &str, checks: Checks) -> Result<()> {
 pub fn change_lookup(store: &Store, name: &str, on: bool) -> Result<()> {
     let mut project = store.project(name)?;
     project.lookup = on;
+    store.save_project(&project)
+}
+
+/// Turning trust on turns looking things up on too: with the internet open to commands, keeping
+/// documentation from the agents would guard nothing. Each can be turned off by itself after.
+pub fn change_trusted(store: &Store, name: &str, on: bool) -> Result<()> {
+    let mut project = store.project(name)?;
+    project.trusted = on;
+    project.lookup |= on;
     store.save_project(&project)
 }
 

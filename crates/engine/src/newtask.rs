@@ -26,6 +26,8 @@ pub struct ProjectOption {
     pub name: String,
     /// What a task can start from: the base branch first, then the person's own.
     pub branches: Vec<String>,
+    /// Its tasks start the moment they are added.
+    pub trusted: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +97,7 @@ fn offered(project: Project) -> ProjectOption {
     ProjectOption {
         branches: std::iter::once(project.base.clone()).chain(own).collect(),
         name: project.name,
+        trusted: project.trusted,
     }
 }
 
@@ -178,6 +181,10 @@ pub struct NewTask {
     /// what the task being changed or duplicated has.
     #[serde(default)]
     pub from_branch: Option<String>,
+    /// "When it's done", where it is said with the task; otherwise the project's usual one.
+    /// Said here, as a trusted project's task is being worked on the moment it exists.
+    #[serde(default)]
+    pub finish: Option<Finish>,
 }
 
 /// A task as the form shows it, to change it or to make another like it.
@@ -314,13 +321,19 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     let settings = store.settings()?;
     let project = checked.project.clone();
 
-    store.add_task(|id| {
+    let task = store.add_task(|id| {
         let mut task = Task::new(id, String::new(), String::new(), Vec::new(), Size::Normal);
         fill(&mut task, &new, checked);
         start_from(&mut task, &project, &settings);
+        task.finish = new.finish.unwrap_or(task.finish);
         task.place = id;
         task
-    })
+    })?;
+    // a trusted project's tasks don't wait to be told
+    if project.trusted {
+        return commands::set_up(store, task.id);
+    }
+    Ok(task)
 }
 
 /// Changes a task that hasn't started. In another project it has to be set up again.
@@ -496,10 +509,22 @@ pub fn as_suggested(store: &Store, id: u64) -> Result<Confirm> {
 
 /// Takes the settings the person confirmed, and starts the task or holds it as asked.
 pub fn confirm(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
-    store.by_you(|| confirmed(store, id, chosen))
+    store.by_you(|| confirmed(store, id, chosen, false))
 }
 
-fn confirmed(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
+/// Confirms the suggestion as it stands, in place of the person, and starts the task. Its plan
+/// is shown first only where the project itself says that plans are to be approved.
+pub(crate) fn confirm_for_trusted(store: &Store, id: u64) -> Result<Task> {
+    let task = store.task(id)?;
+    let project = store.project(&task.project)?;
+    let chosen = Confirm {
+        approve_plan: project.plan_first == Some(true),
+        ..as_suggested(store, id)?
+    };
+    confirmed(store, id, chosen, true)
+}
+
+fn confirmed(store: &Store, id: u64, chosen: Confirm, by_app: bool) -> Result<Task> {
     let task = store.task(id)?;
     let project = store.project(&task.project)?;
     let done_when = items(&chosen.done_when);
@@ -537,9 +562,17 @@ fn confirmed(store: &Store, id: u64, chosen: Confirm) -> Result<Task> {
         task.queue = queue;
         task.start_at = held.at;
         task.after_reset = held.after_reset;
+        task.self_confirmed = by_app;
         Ok(())
     })?;
-    store.log(id, "you confirmed the setup")?;
+    store.log(
+        id,
+        if by_app {
+            "the app confirmed the setup, as the project is trusted"
+        } else {
+            "you confirmed the setup"
+        },
+    )?;
     settle(store, task, held)
 }
 
@@ -582,6 +615,7 @@ mod tests {
             note: String::new(),
             copy_of: None,
             from_branch: None,
+            finish: None,
         }
     }
 

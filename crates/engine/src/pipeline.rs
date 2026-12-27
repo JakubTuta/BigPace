@@ -20,12 +20,14 @@ use crate::guidelines;
 use crate::install::Install;
 use crate::mcp::Tools;
 use crate::models::{self, OwnModels, Role};
+use crate::newtask;
 use crate::projects;
 use crate::prompts;
 use crate::protect;
 use crate::publish;
 use crate::reading::{self, For};
 use crate::sandbox::{Profile, Sandbox};
+use crate::settings;
 use crate::skills;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
@@ -162,6 +164,9 @@ impl Engine<'_> {
                 event = Event::PolishDropped;
             }
             self.apply(&mut task, event)?;
+            if task.state == State::SetupReady && runs_by_itself(&task, &project) {
+                task = newtask::confirm_for_trusted(self.store, id)?;
+            }
         }
         Ok(task)
     }
@@ -458,6 +463,8 @@ impl Engine<'_> {
             .create(&key, &project.repo, &start, &task.branch)?;
         // the folder is new: there is no conversation to go on with
         self.store.clear_session(task.id)?;
+        task.self_confirmed = false;
+        self.check_issue_author(task, project)?;
         task.base_commit = Some(self.repo(task).head()?);
         let own = self.store.settings()?.models;
         let prompt = prompts::setup(task, project, &self.risky_areas(project)?, &own);
@@ -474,6 +481,22 @@ impl Engine<'_> {
         }
         suggest(task, answer, &self.store.settings()?.models);
         Ok(Event::SetUpDone)
+    }
+
+    /// An issue the person wrote isn't someone else's text. Where GitHub can't say who wrote
+    /// it, it counts as somebody else's.
+    fn check_issue_author(&self, task: &mut Task, project: &Project) -> Result<()> {
+        let Some(number) = task.issue else {
+            return Ok(());
+        };
+        let asked = project
+            .on_github()
+            .and_then(|repo| self.forge.wrote_issue(repo, number));
+        task.own_issue = asked.unwrap_or(false);
+        if task.own_issue {
+            task.plan_first = settings::defaults(project, &self.store.settings()?).plan_first;
+        }
+        Ok(())
     }
 
     /// The areas where a change is looked at more closely: the app's, and the project's paths.
@@ -728,8 +751,11 @@ impl Engine<'_> {
             Answer::Got(plan) => plan,
             Answer::Stop(event) => return Ok(event),
         };
-        // a question needs its answer; whether to read the plan was the person's to say
-        let needs_approval = task.plan_first || !plan.questions.is_empty();
+        // a question needs its answer; whether to read the plan was the person's to say. Where the
+        // app confirmed for them, a risky area the planner found is theirs to look at first
+        let needs_approval = task.plan_first
+            || !plan.questions.is_empty()
+            || (task.self_confirmed && !plan.risky_areas.is_empty());
         allow_for_gate(&mut plan, project);
         let write_tests = plan.writes_tests();
         task.plan = Some(plan);
@@ -1259,6 +1285,16 @@ impl Engine<'_> {
             Event::ReviewFailed { tests }
         })
     }
+}
+
+/// Whether a task starts on its setup's suggestion without the person: in a project they trust,
+/// unless it is one they would want to see first.
+fn runs_by_itself(task: &Task, project: &Project) -> bool {
+    project.trusted
+        && task.size != Size::Critical
+        && task.risky_areas().is_empty()
+        && !task.others_issue()
+        && !task.done_when.is_empty()
 }
 
 /// Why a pass over small findings is given up, if this is how it ends. It can't stop a task,

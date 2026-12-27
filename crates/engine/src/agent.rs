@@ -44,6 +44,9 @@ pub struct Reach {
     pub servers: Vec<McpServer>,
     /// The project's skills, which it may open. Read from a commit once there is one.
     pub skills: Vec<Skill>,
+    /// Its commands may reach the sites they name, each checked by auto mode: a run that has
+    /// commands, in a project the person trusts.
+    pub open_network: bool,
 }
 
 impl Reach {
@@ -63,6 +66,7 @@ impl Reach {
             lookup,
             servers,
             skills: Vec::new(),
+            open_network: project.trusted && role.runs_commands(),
         })
     }
 }

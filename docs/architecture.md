@@ -20,10 +20,10 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 | # | Step | Who | What the app enforces |
 |---|---|---|---|
 | 0 | Intake | Me | Local form or GitHub issue: project, title, description and "Done when". Issues wait in an inbox until I add them. Nothing runs by itself |
-| 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose effort, rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)) |
+| 1 | Setup | Setup agent, then me | I start it. Read-only tools. Suggests size, plan or not, tests first, a model per phase, and "Done when" where there is none. I confirm or change it, choose effort, rounds, "When it's done" and when it starts ([0026](decisions/0026-setup-step.md)). In a trusted project the app starts it and confirms the suggestion itself ([0059](decisions/0059-trusted-projects.md)) |
 | 2 | Prepare | App | New repository from the latest base branch, or from a branch of mine, the toolchains the project pins, setup command, baseline check run. Already failing: ask me, or on a branch of mine warn and tell the agents ([0042](decisions/0042-a-task-can-start-from-your-branch.md)) |
 | 3 | Plan | Planner, unless setup or you said none | Changes nothing: it may run commands, and the folder is put back. Returns structured data: steps, interfaces, risky areas, task type, test approach |
-| 4 | Approve | Me | As I chose for the task. On to start with for GitHub issues, Critical tasks and risky areas, and otherwise per setting (on by default). A planner's question always waits |
+| 4 | Approve | Me | As I chose for the task. On to start with for GitHub issues, Critical tasks and risky areas, and otherwise per setting (on by default). In a trusted project only where the project says so, or the planner finds a risky area. A planner's question always waits |
 | 5 | Tests | Tester | Only test files may change (`git diff`). New tests must fail. The app commits them. Where behaviour mustn't change, they must pass instead |
 | 6 | Implement | Implementer | May install what it adds, through the project's setup command ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)). After each round: restore changed test files, run all checks. Failures go into the next round. Max 3 rounds |
 | 7 | Review | Reviewer, its own session | Changes nothing: it may run commands, and the folder is put back. Verdict with evidence for each "Done when" item, findings by severity. Blocking findings use a round, those about tests going to the tester first. Small ones in code are fixed once, without a round; the rest go in the PR text ([0058](decisions/0058-review-findings-go-to-whoever-can-fix-them.md)) |
@@ -155,7 +155,9 @@ claude -p --output-format stream-json --verbose
 
 **The person's own instructions**, for all projects and for one, are kept by the app and passed the same way. Only the person adds to them ([0050](decisions/0050-your-own-instructions.md)).
 
-**Dependencies.** The implementer's commands have no network. Where the project has a setup command, the app serves a tool that runs it, with package registries only ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)).
+**Trusted projects.** Their agents' commands may reach the sites they name, checked by auto mode. No flag above changes: `bigpace-task` mounts a second managed settings file for those runs ([0059](decisions/0059-trusted-projects.md)).
+
+**Dependencies.** The implementer's commands have no network unless the project is trusted. Where the project has a setup command, the app serves a tool that runs it, with package registries only ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)).
 
 **Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer, review and question also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
 
@@ -193,7 +195,7 @@ The claude.ai plan by default, or pre-paid API credits, as chosen in Settings ([
 
 ### What the permission rules can and can't do
 - **File tools** are confined to the task folder by `--restricted`, for reading and writing.
-- **Shell commands** are checked against the deny rules: `git push`, `git commit`, `gh`, `.env` and other secret files, and named folders such as `~/.ssh` and the app's database and settings.
+- **Shell commands** are checked against the deny rules: `git push`, `gh`, `.env` and other secret files, and named folders such as `~/.ssh` and the app's database and settings.
 - **Code that runs is not checked.** A test that the agent wrote can do anything its process is allowed to. This applies to the app's own check runs too. The sandbox below is what limits it.
 - Also: plan approval, review of the diff, no production credentials, `.env` files never copied into task folders (a project can name a safe test env file).
 - Issue text is passed to agents as quoted material, never as instructions.
