@@ -13,6 +13,8 @@
 #   put <task> <path>                    a file for the task folder on stdin
 #   agent <task> <claude arguments...>   runs Claude in the task folder, prompt on stdin
 #   api-agent <task> <arguments...>      the same, paid with API credits
+# Either takes --open-network first, for a trusted project: its commands may reach the sites
+# they name, each checked by auto mode.
 #   tools <task> <tool>...               gets the toolchains the project asks for
 #   run <task> checks|setup <command>    runs a project command inside the command sandbox
 #   remove <task>
@@ -95,9 +97,12 @@ extra=
 
 # Runs a program that sees the task's folders in place of the shared ones. Mounting them over the
 # usual paths holds for every tool and sandbox profile, whatever it reads from its environment.
+# mounted over the usual files, for what is allowed to some runs only
+over=()
+
 in_own_folders() {
   mkdir -p "$own"/{tmp,npm,cache,cargo}
-  exec bwrap --die-with-parent --dev-bind / / \
+  exec bwrap --die-with-parent --dev-bind / / "${over[@]}" \
     --bind "$own/tmp" /tmp \
     --bind "$own/npm" "$HOME/.npm" \
     --bind "$own/cache" "$HOME/.cache" \
@@ -162,6 +167,10 @@ case $sub in
     grep '^/opt/bigpace-tools/' <<<"$out" >"$runs/path" || true
     ;;
   agent | api-agent)
+    if [[ ${1:-} == --open-network ]]; then
+      shift
+      over=(--ro-bind /etc/bigpace/managed-settings-open.json /etc/claude-code/managed-settings.json)
+    fi
     # The pointer file may have been replaced, by a fake repository or a link. Remove, then write.
     rm -rf "$work/.git"
     printf 'gitdir: %s\n' "$gitdir" >"$work/.git"

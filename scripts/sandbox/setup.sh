@@ -100,6 +100,16 @@ chown -R "$AGENT:$AGENT" /opt/rust/rustup
 
 step "configuration"
 install -D -o root -g root -m 644 "$here/managed-settings.json" /etc/claude-code/managed-settings.json
+# For trusted projects: the same, without the rule that refuses every site not listed, so that
+# auto mode can let a command reach the sites it names. Made from the first, so they can't drift.
+install -d -o root -g root -m 755 /etc/bigpace
+python3 - /etc/claude-code/managed-settings.json /etc/bigpace/managed-settings-open.json <<'OPEN'
+import json, sys
+settings = json.load(open(sys.argv[1]))
+del settings["sandbox"]["network"]
+json.dump(settings, open(sys.argv[2], "w"), indent=2)
+OPEN
+chmod 644 /etc/bigpace/managed-settings-open.json
 install -D -o root -g root -m 644 "$here/srt-checks.json" /etc/bigpace/srt-checks.json
 install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/bigpace/srt-setup.json
 install -D -o root -g root -m 644 "$here/srt-tools.json" /etc/bigpace/srt-tools.json

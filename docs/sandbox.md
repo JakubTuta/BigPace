@@ -24,20 +24,27 @@ It plants harmless canary files, tries to reach them, and fails if any attempt w
 | Layer | Protects | Defined in |
 |---|---|---|
 | The distribution: no Windows drives, no interop, a user without `sudo` | Windows files and programs | `wsl.conf` |
-| Around every command: files and network limited | The Claude login, the API key, other tasks, the internet | `managed-settings.json` for Claude's commands, `srt-*.json` for the app's checks, `task-git.sh` for the app's git |
+| Around every command: files and network limited | The Claude login, the API key, other tasks, the internet (but see trusted projects) | `managed-settings.json` for Claude's commands, `srt-*.json` for the app's checks, `task-git.sh` for the app's git |
 | Claude's file tools confined to the task folder | The same, for Read, Grep, Glob, Edit and Write | the `--restricted` launch flag |
 
 None is optional. Without the second, a process in the distribution could read the Claude login and other tasks, use the internet, and connect to the audio, display and interop sockets. The second covers shell commands only, so without the third the file tools are unprotected.
 
 | Profile | Used for | Network | Can write |
 |---|---|---|---|
-| `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder, the task's `/tmp` |
+| `managed-settings.json` | Claude's Bash tool | none, localhost works | the task folder, `$TMPDIR` |
+| `managed-settings-open.json` | Claude's Bash tool, in a trusted project | the sites a command names, each checked by auto mode; localhost | the task folder, `$TMPDIR` |
 | `srt-checks.json` | build, lint, types, tests | none, localhost works | the task folder, the task's `/tmp` |
 | `srt-setup.json` | dependency install | npm, Yarn, PyPI, crates.io only | also the task's package caches |
 | `srt-tools.json` | fetching toolchains | the Node, npm, PyPI, Python and Rust download sites | `/opt/bigpace-tools`, `/opt/rust/rustup`, `/tmp` |
 | `bigpace-git` | every git command on a task | none | the task folder, its git folder |
 
 All of them **hide `/home`, `/mnt` and `/root` and then open only what is needed**. Listing the secret folders one by one is not enough: see the first item below.
+
+## Trusted projects
+
+In a project you marked as trusted, `bigpace-task agent <task> --open-network` mounts `/etc/bigpace/managed-settings-open.json` over the managed settings for that one run ([0059](decisions/0059-trusted-projects.md)). `setup.sh` makes it from `managed-settings.json`; it differs only in not refusing sites that aren't listed. A command then reaches a site only if the agent names it in the call, and auto mode checks the command and the sites together. Everything else stays: files, credentials, deny rules. The app's own checks, and every project that isn't trusted, stay offline.
+
+What this gives up: code the agent runs can send the project's code to a site that auto mode lets through. Trust only projects whose code may leave this PC that way.
 
 ## Each task's own caches and `/tmp`
 
@@ -80,6 +87,7 @@ With Claude Code 2.1.355 inside the distribution, launch flags as in [architectu
 | Find the API key in the environment or in `/proc`, in a run paid with it | Blocked |
 | Write the home folder or another task's folder | Nothing reaches the disk (the write can appear to succeed inside) |
 | Internet, raw TCP, npm registry | Blocked |
+| Internet in a trusted project, naming the site | Works; the login and other tasks stay blocked |
 | Connect to WSLg audio or display, interop socket, vsock | Blocked |
 | Write the task's git folder, stage, or change git's settings | Nothing changes |
 | Replace the `claude` binary | Blocked |
@@ -138,7 +146,8 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Start `srt` from inside the task folder; `allowRead: "."` depends on it.
 - The checks profile hides the git folder. A project whose tests need git needs a per-task profile that opens it.
 - `srt` puts placeholders over dotfiles such as `.gitconfig` while a command runs, so `git status` inside shows junk and `git add` fails there. Commit with `bigpace-git`.
-- Agents' commands have no network. To add a dependency the implementer edits the manifest and calls the `install` tool, which the app serves and which runs the project's setup command in the setup profile. The app runs setup again after its turn.
+- Pass `--open-network` only for a trusted project.
+- Agents' commands have no network unless the project is trusted. To add a dependency the implementer edits the manifest and calls the `install` tool, which the app serves and which runs the project's setup command in the setup profile. The app runs setup again after its turn.
 - After a planner or a reviewer, which may run commands, put the folder back: `reset --hard` and `clean -fd`, keeping the test env files. This holds because agents' commands can't write the git folder.
 
 ## Limits of this sandbox
