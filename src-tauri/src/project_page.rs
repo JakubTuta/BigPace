@@ -73,6 +73,11 @@ pub fn change_lookup(name: String, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn change_trusted(name: String, on: bool) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_trusted(&store, &name, on)))
+}
+
+#[tauri::command(async)]
 pub fn change_server(name: String, server: String, on: bool) -> Result<(), String> {
     said(open_store().and_then(|store| projects::change_server(&store, &name, &server, on)))
 }

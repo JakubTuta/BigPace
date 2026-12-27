@@ -8,6 +8,7 @@ import {
   changeEnvFile,
   changeInstructions,
   changeLookup,
+  changeTrusted,
   changeServer,
   changeOverrides,
   readProjects,
@@ -99,6 +100,36 @@ interface BranchProps {
   onSaved: () => Promise<void>;
 }
 
+/** Whether the project's tasks run without waiting for the person. */
+function Trust({ project, onSaved }: { project: Project; onSaved: () => Promise<void> }) {
+  const [error, setError] = useState<string | null>(null);
+  const change = (on: boolean) => {
+    setError(null);
+    changeTrusted(project.name, on)
+      .then(onSaved)
+      .catch((reason) => setError(String(reason)));
+  };
+  return (
+    <section className="commands">
+      <div>
+        <h2>Trust</h2>
+        <p>
+          For a project whose code, issues and teammates you trust. Agents still work only in the
+          sandbox: they can't see your Windows files, logins or other projects, and they never
+          push. With the internet open to them, code from this project can leave this PC.
+        </p>
+      </div>
+      <Switch
+        name="Trust this project"
+        hint="Tasks start when you add them, with no setup or plan to confirm. Their commands can reach the internet, each one checked first, and agents can look things up. You are still asked about a Critical task, a risky area, someone else's issue, a question or a failure."
+        on={project.trusted}
+        onChange={change}
+      />
+      <ErrorLine error={error} />
+    </section>
+  );
+}
+
 /** Whether the project's agents may search the web and read documentation. */
 function Lookup({ project, onSaved }: { project: Project; onSaved: () => Promise<void> }) {
   const [error, setError] = useState<string | null>(null);
@@ -112,7 +143,7 @@ function Lookup({ project, onSaved }: { project: Project; onSaved: () => Promise
         <h2>Looking things up</h2>
         <p>
           Their searches and questions leave this PC. Think before turning this on for company
-          code. Commands in the sandbox stay offline either way.
+          code. Commands in the sandbox stay offline unless you trust the project.
         </p>
       </div>
       <Switch
@@ -416,6 +447,8 @@ function ProjectPanel(props: PanelProps) {
       />
 
       <EnvFile project={project} onSaved={props.onSaved} />
+
+      <Trust project={project} onSaved={props.onSaved} />
 
       <Lookup project={project} onSaved={props.onSaved} />
 

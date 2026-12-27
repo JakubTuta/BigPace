@@ -349,8 +349,8 @@ export type When =
   | { kind: 'at'; time: string };
 
 export interface TaskOptions {
-  /** `branches` has the base branch first. */
-  projects: { name: string; branches: string[] }[];
+  /** `branches` has the base branch first. A trusted project's tasks start when they are added. */
+  projects: { name: string; branches: string[]; trusted: boolean }[];
 }
 
 export function readTaskOptions(): Promise<TaskOptions> {
@@ -398,6 +398,8 @@ export interface Project {
   /** A file of test values that each task gets a copy of. */
   env_file: string | null;
   gate: Gate;
+  /** Its tasks run without confirmations, and their commands may reach the internet. */
+  trusted: boolean;
   /** Agents may search the web and read documentation. */
   lookup: boolean;
   /** The connected servers, and whether its agents may use each. */
@@ -479,6 +481,10 @@ export function changeChecks(name: string, checks: Checks): Promise<void> {
 
 export function changeEnvFile(name: string, path: string | null): Promise<void> {
   return invoke('change_env_file', { name, path });
+}
+
+export function changeTrusted(name: string, on: boolean): Promise<void> {
+  return invoke('change_trusted', { name, on });
 }
 
 export function changeLookup(name: string, on: boolean): Promise<void> {

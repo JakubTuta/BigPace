@@ -74,7 +74,7 @@ Run these in the Big Pace folder.
 
 - **CI runs on the agents' code before you have read it**, with whatever secrets your workflows give pull requests. The app stops to ask only when a change edits `.github/`.
 - Check that your company allows its code to be given to Claude.
-- Agents and your project's commands run only in the sandbox: no access to your Windows files, and no network except to install dependencies. Nothing is merged into your main branch unless you chose that.
+- Agents and your project's commands run only in the sandbox: no access to your Windows files, and no network except to install dependencies, unless you mark a project as trusted. Nothing is merged into your main branch unless you chose that.
 
 ## Limits
 

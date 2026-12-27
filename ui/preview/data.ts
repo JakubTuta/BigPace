@@ -93,6 +93,7 @@ function project(name: string, lookup: boolean): Project {
     missing: false,
     env_file: null,
     gate: 'tests',
+    trusted: false,
     lookup,
     servers: [{ name: 'errors', tools: 1, on: lookup }],
     instructions: lookup
@@ -177,8 +178,8 @@ const waits: Waits = {
 
 const options: TaskOptions = {
   projects: [
-    { name: 'shop', branches: ['main', 'receipts'] },
-    { name: 'blog', branches: ['main'] },
+    { name: 'shop', branches: ['main', 'receipts'], trusted: true },
+    { name: 'blog', branches: ['main'], trusted: false },
   ],
 };
 

@@ -68,6 +68,18 @@ Under the project's name on the Projects page, **Ask about this project** takes 
 
 Earlier answers stay listed, the newest first. An answer can be copied, turned into a task (**Make a task** opens New task with the question as its description) or deleted. From the command line: `bigpace ask`.
 
+## Trusted projects
+
+Turn on **Trust this project** on a project's page, or run `bigpace project trust <project>`, for a project whose code, issues and teammates you trust. Then:
+
+- A task starts when you add it (**Create and start**). The app confirms the setup as suggested, and the **Timeline** says so.
+- Agents' commands can reach the internet. An agent names the sites with the command, and both are checked before it runs.
+- Looking things up is turned on.
+
+It still waits for you where you would want to look: a Critical task, one of your risky areas, an issue somebody else wrote, a question, a failure, a change to `.github/`, and a plan where the project is set to have its plans approved.
+
+Agents still work only in the sandbox. They can't see your Windows files, your logins or other projects, and they never push. But **code from a trusted project can leave your PC** through a command. The app's own checks stay offline.
+
 ## Looking things up
 
 Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, the one that drafts reviews and the one that answers [questions about the project](#asking-about-a-project) can then:
@@ -76,7 +88,7 @@ Turn on **Let agents look things up** on a project's page, or run `bigpace proje
 - get a library's current documentation from [Context7](https://context7.com),
 - read pages of the sites listed under **Settings > Documentation**.
 
-It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page, and in the app an answer to your question ends with what was looked up. Commands in the sandbox stay offline either way.
+It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page, and in the app an answer to your question ends with what was looked up. Commands in the sandbox stay offline unless the project is [trusted](#trusted-projects).
 
 Context7 answers a limited number of questions a month without a key. With a free key from their site in the `CONTEXT7_API_KEY` environment variable, it answers more. Restart the app after setting it.
 

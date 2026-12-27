@@ -131,6 +131,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   }, [open, project]);
 
   const chosen = projects.find((option) => option.name === draft.project);
+  const starts = !editing && !!chosen?.trusted;
   const [base, ...branches] = chosen?.branches ?? [];
   // a task may have a branch that isn't offered, such as one deleted since: still show it
   if (draft.from && !branches.includes(draft.from)) branches.push(draft.from);
@@ -328,7 +329,13 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
         </div>
         <footer>
           <div className="summary">
-            {!editing && <p>Nothing runs until you set it up.</p>}
+            {!editing && (
+              <p>
+                {starts
+                  ? 'Trusted project: it runs by itself.'
+                  : 'Nothing runs until you set it up.'}
+              </p>
+            )}
             {added && (
               <p role="status" className="added">
                 {added}
@@ -347,11 +354,11 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
               disabled={sending}
               onClick={() => void send(true)}
             >
-              Create and add another
+              {starts ? 'Start and add another' : 'Create and add another'}
             </button>
           )}
           <button type="submit" className="button light" disabled={sending}>
-            {editing ? 'Save' : 'Create'}
+            {editing ? 'Save' : starts ? 'Create and start' : 'Create'}
           </button>
         </footer>
       </form>
