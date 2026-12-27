@@ -426,6 +426,9 @@ pub struct Task {
     pub asked_for_proof: bool,
     #[serde(default)]
     pub disputed: bool,
+    /// The folder holds older code, while tests are tried on it.
+    #[serde(default)]
+    pub proving: bool,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
     /// What the user said after adding the task: answers, retry notes, plan changes. Every
@@ -568,6 +571,7 @@ impl Task {
             asked_for_tests: false,
             asked_for_proof: false,
             disputed: false,
+            proving: false,
             warnings: Vec::new(),
             notes: Vec::new(),
             results: Vec::new(),

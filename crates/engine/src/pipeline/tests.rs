@@ -4043,3 +4043,25 @@ fn what_is_not_small_is_planned_by_opus() {
         assert_eq!(planner == Model::Opus, planned, "{size}");
     }
 }
+
+#[test]
+fn what_a_cut_off_proof_left_in_the_folder_is_not_committed() {
+    let asks = Turn {
+        end: AgentEnd::Ok(json!({"summary": "", "question": "Which word?"})),
+        ..implementer(vec![])
+    };
+    let fixture = owned(vec![plan("docs"), asks]);
+    let task = fixture.run();
+    // as if the app had been closed while the folder held something older
+    let folder = fixture.sandbox.root.join(task.key());
+    fs::write(folder.join("leftover.txt"), "old code").unwrap();
+    fixture.change(|task| task.proving = true);
+
+    commands::answer(&fixture.store, fixture.task, "hello").unwrap();
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Done);
+    assert!(!task.proving);
+    let files = fixture.project(&["ls-tree", "-r", "--name-only", &task.branch]);
+    assert!(!files.contains("leftover.txt"), "{files}");
+}

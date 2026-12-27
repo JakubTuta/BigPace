@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 
+use crate::pipeline::literal_pattern;
 use crate::sandbox::Sandbox;
 
 /// A change between a commit and what is staged.
@@ -73,6 +74,21 @@ impl Repo<'_> {
         for path in paths {
             self.git(&["add", "-A", "--", &format!(":(literal){path}")])?;
         }
+        Ok(())
+    }
+
+    /// Puts the folder back to the last commit. The files kept out of the task stay.
+    pub fn as_committed(&self) -> Result<()> {
+        self.git(&["reset", "-q", "--hard", "HEAD"])?;
+        // the test values stay, whatever .gitignore has come to say about them
+        let kept: Vec<String> = self
+            .keep_out
+            .iter()
+            .map(|path| format!("--exclude={}", literal_pattern(path).trim_end()))
+            .collect();
+        let mut clean = vec!["clean", "-fdq"];
+        clean.extend(kept.iter().map(String::as_str));
+        self.git(&clean)?;
         Ok(())
     }
 

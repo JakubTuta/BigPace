@@ -200,6 +200,11 @@ impl Engine<'_> {
             task.verify_tests = false;
         }
         let project = &effective(project, task);
+        // the app was stopped while tests were being tried: what is there is not the work
+        if task.proving {
+            self.restore_folder(task)?;
+            task.proving = false;
+        }
         if task.reopen {
             self.reopen(task, project)?;
         }
@@ -789,18 +794,7 @@ impl Engine<'_> {
     /// Puts the folder back to the last commit: what was tried there, by a planner's or a
     /// reviewer's commands among others, is no part of the work.
     pub(crate) fn restore_folder(&self, task: &Task) -> Result<()> {
-        let key = task.key();
-        self.sandbox.git(&key, &["reset", "-q", "--hard", "HEAD"])?;
-        // the test values stay, whatever .gitignore has come to say about them
-        let kept: Vec<String> = task
-            .env_files
-            .iter()
-            .map(|path| format!("--exclude={}", literal_pattern(path).trim_end()))
-            .collect();
-        let mut clean = vec!["clean", "-fdq"];
-        clean.extend(kept.iter().map(String::as_str));
-        self.sandbox.git(&key, &clean)?;
-        Ok(())
+        self.repo(task).as_committed()
     }
 
     /// Keeps what setup and checks left in the folder out of the task, apart from `keep`.
@@ -1259,42 +1253,29 @@ impl Engine<'_> {
             .collect();
         // Only where the old code is the agents' own starting point, and it is meant to differ.
         let fresh = task.pr.is_none() && task.from_branch.is_none();
-        if fails_first && fresh && added && !taken_back.is_empty() {
-            for change in &taken_back {
-                repo.restore(&base, change)?;
-            }
-            let ran = self.sandbox.run(&task.key(), Profile::Checks, test);
-            self.restore_folder(task)?;
-            if ran?.ok {
-                if may_ask && !task.asked_for_proof {
-                    task.asked_for_proof = true;
-                    return Ok(Some(
-                        "Your new tests also pass with the old code, so they don't test your \
-                         change. Make them fail without it, and check that the test command \
-                         runs them."
-                            .into(),
-                    ));
-                }
-                task.warnings.push(format!(
-                    "{ABOUT_TESTS}the new ones pass without the change too"
+        if fails_first
+            && fresh
+            && added
+            && !taken_back.is_empty()
+            && self.passes_with(task, &base, &taken_back, test, false)?
+        {
+            if may_ask && !task.asked_for_proof {
+                task.asked_for_proof = true;
+                return Ok(Some(
+                    "Your new tests also pass with the old code, so they don't test your \
+                     change. Make them fail without it, and check that the test command runs \
+                     them."
+                        .into(),
                 ));
             }
+            task.warnings.push(format!(
+                "{ABOUT_TESTS}the new ones pass without the change too"
+            ));
         }
         let older: Vec<&&Change> = tests.iter().filter(|change| change.status != 'A').collect();
         if !older.is_empty() {
-            for change in &older {
-                repo.restore(&base, change)?;
-            }
             // tried again before it counts, as any check is
-            let ran = self
-                .sandbox
-                .run(&task.key(), Profile::Checks, test)
-                .and_then(|first| match first.ok {
-                    true => Ok(first),
-                    false => self.sandbox.run(&task.key(), Profile::Checks, test),
-                });
-            self.restore_folder(task)?;
-            if !ran?.ok {
+            if !self.passes_with(task, &base, &older, test, true)? {
                 let files: Vec<&str> = older.iter().map(|change| change.path.as_str()).collect();
                 task.warnings.push(format!(
                     "{ABOUT_TESTS}older ones were changed, and as they were they fail now: {}",
@@ -1303,6 +1284,35 @@ impl Engine<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Whether the tests pass with `changes` put back to how they were at `base`. The folder is
+    /// as committed again afterwards, and the task is marked while it isn't.
+    fn passes_with(
+        &self,
+        task: &mut Task,
+        base: &str,
+        changes: &[&&Change],
+        test: &str,
+        again: bool,
+    ) -> Result<bool> {
+        task.proving = true;
+        self.store.save_task(task)?;
+        let ran = (|| {
+            let repo = self.repo(task);
+            for change in changes {
+                repo.restore(base, change)?;
+            }
+            let run = || self.sandbox.run(&task.key(), Profile::Checks, test);
+            let mut result = run()?;
+            if !result.ok && again {
+                result = run()?;
+            }
+            anyhow::Ok(result.ok)
+        })();
+        self.restore_folder(task)?;
+        task.proving = false;
+        ran
     }
 
     /// What the reviewer's diff starts from, so that it holds only what the agents changed.

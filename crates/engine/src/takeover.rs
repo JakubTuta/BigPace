@@ -96,6 +96,10 @@ fn bring_over(sandbox: &dyn Sandbox, task: &Task, project: &Project, stood: &str
         task: task.key(),
         keep_out: task.env_files.clone(),
     };
+    // tests were being tried on older code when the task stopped
+    if task.proving {
+        repo.as_committed()?;
+    }
     let named = format!("refs/heads/{}", task.branch);
     let theirs = projects::git(&project.repo, &["rev-parse", "--verify", "-q", &named]);
     if let Ok(theirs) = theirs {
