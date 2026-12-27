@@ -7,7 +7,7 @@ use crate::diff::{self, Shown};
 use crate::models::{self, OwnModels, Role};
 use crate::pipeline::Expected;
 use crate::state::State;
-use crate::task::{Conversation, Plan, Project, Size, Task};
+use crate::task::{Conversation, Gate, Plan, Project, Size, Task};
 
 /// Said to the roles that write code.
 const LIKE_THE_PROJECT: &str = " Write code that reads like the code around it: the same naming, \
@@ -38,6 +38,7 @@ private names into a search, a question or an address.
 /// `own` is what the person wrote in the app, `project_instructions` what the repository says.
 pub fn instructions(
     role: Role,
+    owns_tests: bool,
     project_instructions: Option<&str>,
     own: Option<&str>,
     reach: &Reach,
@@ -62,6 +63,22 @@ pub fn instructions(
              implements it. reason: one or two sentences for the person on why you suggest this. \
              done_when: only if the task has no \"Done when\" list, up to five short statements \
              that can be checked."
+        }
+        Role::Planner if owns_tests => {
+            "You plan one change to the code in this folder. You change nothing: you may run \
+             commands, to read the git history or to try something out, and what they change in \
+             the folder is put back. Read what you need, then answer with a short, concrete plan. Choose task_type honestly: new \
+             behaviour is a feature, a correction is a bugfix. List in risky_areas each of the \
+             risky areas named after the task that this change really touches, and nothing if it \
+             touches none. The agents after you start fresh and haven't seen what you read. In \
+             reading, name the files they need, at most fifteen, with the lines that matter and \
+             edit true for those to be changed. In notes, say what you learned that they would \
+             otherwise have to work out again: how the code there works, what to follow, which \
+             helpers and patterns already there the change should reuse, what to watch out for. \
+             The implementer writes the tests along with the change: say in test_approach what \
+             they have to check. For a refactor, docs, style or dependencies task that needs new \
+             tests, set add_tests. Ask questions only if the task can't be done without the \
+             answer."
         }
         Role::Planner => {
             "You plan one change to the code in this folder. You change nothing: you may run \
@@ -88,6 +105,25 @@ pub fn instructions(
              new test (nothing a test could check, or the tests there already cover it), false \
              where one belongs here and you couldn't write it. Write tests the way the project's \
              tests are written: the same framework, place, naming and helpers."
+        }
+        Role::Implementer if owns_tests => {
+            "You implement one planned change, with its tests. Before you write a helper, a type \
+             or a component, search for one the project already has and use it. Don't add a \
+             dependency for what the project or its libraries already do. Write the tests the \
+             change needs where the project has a way to run them, the way its tests are written: \
+             the same framework, place, naming and helpers. Every \"Done when\" item that a test \
+             can check needs one, and a new test has to fail without your change. Test what the \
+             software does, not how documentation or comments are worded. Don't write a test that \
+             checks nothing. Don't weaken, skip or delete a test that was there unless the task \
+             changes what it checks, and then say so in summary. If this change needs new tests \
+             and you write none, fill in no_tests: reason says why in one or two sentences for \
+             the person, and expected is true only where nothing needs one. Don't change check \
+             configuration to make a check pass. Run the tests and checks yourself until they \
+             pass. Don't commit. To add a dependency, edit the manifest, install it with the \
+             install tool if you have one, and say so. Where your change shows on a screen, look \
+             at it before you call it done: \
+             `screenshot <address or html file> <name> --serve '<command that starts the app>'` \
+             saves a picture that you open with Read."
         }
         Role::Implementer => {
             "You implement one planned change. Before you write a helper, a type or a component, \
@@ -135,6 +171,26 @@ pub fn instructions(
                     say. Don't write project names, task or pull request numbers or links: the app \
                     adds them. For held up work, say what holds it up. At most 20 words a line."
                 .into();
+        }
+        Role::Reviewer if owns_tests => {
+            "You review a change someone else made. You change nothing: you may run commands, \
+             to prove a suspected defect or to look at the git history, and what they change in \
+             the folder is put back. The app has run the checks already, and their results come with the change: don't \
+             run them all again. Judge each \"Done when\" \
+             item separately, in the order given, with concrete evidence from the code or tests. \
+             A finding is blocking only if it is a real defect: wrong behaviour, a security \
+             problem, a weakened test or check, or a change the task didn't ask for that could \
+             cause harm. Blocking too: breaking a rule that the instructions below state, and \
+             writing again what the project already has. Look for that. Your own style \
+             preferences are not blocking. Who wrote the change wrote its tests too: judge them as \
+             strictly as the code. A test that would pass without the change, or that checks how \
+             documentation is worded, is a defect, and so is an older test loosened without the \
+             task asking for it. Where tests sit in the same file as the code, the app couldn't \
+             try them without the change: do that yourself, by breaking the code they test and \
+             seeing them fail. Set tests true on a finding about a test. Set fix true on a \
+             finding that isn't blocking but is small and clearly right: those are fixed once \
+             before the change is finished. Leave it false for a matter of taste, or where the \
+             person should decide."
         }
         Role::Reviewer => {
             "You review a change someone else made. You change nothing: you may run commands, \
@@ -438,13 +494,31 @@ fn warnings_text(task: &Task) -> String {
 pub fn worker(task: &Task, project: &Project, files: &str) -> String {
     let plan = task.plan.as_ref().map(plan_text).unwrap_or_default();
     format!(
-        "{}{plan}{}{files}{}{}{}",
+        "{}{plan}{}{files}{}{}{}{}",
         task_text(task),
         handed_over(task),
         checks_text(project),
+        tests_text(task, project),
         rounds_text(task),
         feedback_text(task)
     )
+}
+
+/// Said to an implementer that writes the tests, where the change calls for new ones.
+fn tests_text(task: &Task, project: &Project) -> &'static str {
+    let wanted = task.plan.as_ref().filter(|plan| plan.writes_tests());
+    match wanted {
+        Some(plan) if project.gate == Gate::Tests && !project.tester_writes(task.size) => {
+            let fresh = task.pr.is_none() && task.from_branch.is_none();
+            if fresh && plan.task_type.writes_tests_first() {
+                "\nThis change needs new tests. The app puts the old code back under them: they \
+                 have to fail there.\n"
+            } else {
+                "\nThis change needs new tests.\n"
+            }
+        }
+        _ => "",
+    }
 }
 
 /// Whether the last review left tests to write.
@@ -517,7 +591,7 @@ pub fn reviewer(task: &Task, from: &str, diff: &str, files: &str) -> String {
     )
 }
 
-pub fn schema(role: Role) -> Value {
+pub fn schema(role: Role, owns_tests: bool) -> Value {
     let text = json!({"type": "string"});
     let list = json!({"type": "array", "items": {"type": "string"}});
     let object = |properties: Value, required: Value| {
@@ -579,6 +653,17 @@ pub fn schema(role: Role) -> Value {
                 json!({"expected": {"type": "boolean"}, "reason": text}),
                 json!(["expected", "reason"]),
             )}),
+            json!(["summary"]),
+        ),
+        Role::Implementer if owns_tests => object(
+            json!({
+                "summary": text,
+                "question": text,
+                "no_tests": object(
+                    json!({"expected": {"type": "boolean"}, "reason": text}),
+                    json!(["expected", "reason"]),
+                ),
+            }),
             json!(["summary"]),
         ),
         Role::Implementer => object(
@@ -647,13 +732,13 @@ mod tests {
     #[test]
     fn commands_are_said_to_be_offline_unless_the_project_is_trusted() {
         let mut reach = Reach::default();
-        let told = |reach: &Reach| instructions(Role::Implementer, None, None, reach);
+        let told = |reach: &Reach| instructions(Role::Implementer, true, None, None, reach);
         assert!(told(&reach).contains("have no network"));
         reach.open_network = true;
         assert!(told(&reach).contains("allowed_domains"));
         assert!(!told(&reach).contains("have no network"));
         // a role without commands hears of neither
-        let reading = instructions(Role::Question, None, None, &reach);
+        let reading = instructions(Role::Question, false, None, None, &reach);
         assert!(!reading.contains("allowed_domains"));
     }
 

@@ -160,6 +160,8 @@ pub enum Event {
     TestsWritten,
     /// The person chose to go on without new tests.
     TestsSkipped,
+    /// The implementer says a test is wrong, and the tester looks at it before anyone is asked.
+    Disputed,
     ChecksPassed,
     ChecksFailed,
     ReviewPassed,
@@ -433,6 +435,8 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
             Implementing { round: *round }
         }
         (Implementing { round }, Event::ChecksPassed) => Reviewing { round: *round },
+        // only sent while there is a round left
+        (Implementing { round }, Event::Disputed) => WritingTests { round: round + 1 },
         (Implementing { round }, Event::ChecksFailed) => next_round(*round, Need::TestsFailing),
         (Reviewing { round }, Event::ReviewPassed) => Finishing { round: *round },
         (Reviewing { round }, Event::ReviewFailed { tests }) => {

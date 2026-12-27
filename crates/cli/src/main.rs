@@ -227,7 +227,7 @@ enum TaskCommand {
     Changes {
         id: u64,
         comment: String,
-        /// The tests have to change too: the tester goes first
+        /// The tests have to change too: where a task has a tester, it goes first
         #[arg(long)]
         tests: bool,
         /// Tell the project's later tasks this too

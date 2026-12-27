@@ -18,7 +18,7 @@ use crate::queue;
 use crate::state::{Need, State};
 use crate::store::{Entry, Store};
 use crate::tabs::{self, Tab};
-use crate::task::{Alert, Gate, Project, Task};
+use crate::task::{Alert, Project, Task};
 
 /// Things the agent did last, shown while it works.
 const ACTIVITY_SHOWN: usize = 3;
@@ -322,7 +322,8 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         opens_on: opens_on(&task.state),
         issue: task.issue,
         comments: commands::takes_comments(&task),
-        asks_tests: (task.pr.is_some() || task.state == State::Done) && project.gate != Gate::Open,
+        asks_tests: (task.pr.is_some() || task.state == State::Done)
+            && project.tester_writes(task.size),
     })
 }
 

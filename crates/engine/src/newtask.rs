@@ -411,8 +411,10 @@ pub struct SetupForm {
     pub efforts: Efforts,
     pub max_rounds: u32,
     pub finish: Finish,
-    /// The project has tests, so whether to write them first is a choice.
+    /// The project has tests, so whether a change needs new ones is a choice.
     pub has_tests: bool,
+    /// The task is to set them up, which a tester does whatever the size.
+    pub sets_up_tests: bool,
     pub usual: Usual,
     pub finishes: Vec<FinishOption>,
     pub queues: Vec<QueueOption>,
@@ -457,6 +459,7 @@ pub fn setup_form(store: &Store, id: u64) -> Result<SetupForm> {
         max_rounds: task.max_rounds,
         finish: task.finish,
         has_tests: project.gate == Gate::Tests,
+        sets_up_tests: project.gate == Gate::SetUp,
         usual: Usual {
             small: usual(Size::Small, &settings.models),
             normal: usual(Size::Normal, &settings.models),

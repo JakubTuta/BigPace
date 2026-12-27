@@ -21,6 +21,19 @@ pub struct Repo<'a> {
     pub keep_out: Vec<String>,
 }
 
+/// Reads what `--name-status -z` lists.
+fn changes(listing: &str) -> Result<Vec<Change>> {
+    let mut parts = listing.split('\0').filter(|part| !part.is_empty());
+    let mut changes = Vec::new();
+    while let Some(status) = parts.next() {
+        changes.push(Change {
+            status: status.chars().next().context("empty status")?,
+            path: parts.next().context("a status without a path")?.to_string(),
+        });
+    }
+    Ok(changes)
+}
+
 impl Repo<'_> {
     fn git(&self, args: &[&str]) -> Result<String> {
         self.sandbox.git(&self.task, args)
@@ -44,15 +57,7 @@ impl Repo<'_> {
             "-z",
             commit,
         ])?;
-        let mut parts = listing.split('\0').filter(|part| !part.is_empty());
-        let mut changes = Vec::new();
-        while let Some(status) = parts.next() {
-            changes.push(Change {
-                status: status.chars().next().context("empty status")?,
-                path: parts.next().context("a status without a path")?.to_string(),
-            });
-        }
-        Ok(changes)
+        changes(&listing)
     }
 
     /// Takes paths out of what is staged, leaving the folder as it is.
@@ -220,6 +225,11 @@ impl Repo<'_> {
         let plainly = ["-c", "core.quotePath=false"];
         let diff = ["diff", "--no-ext-diff", "--no-textconv", from, "HEAD"];
         self.git(&[&plainly[..], &diff[..]].concat())
+    }
+
+    /// What differs between `from` and the last commit, and how.
+    pub fn committed(&self, from: &str) -> Result<Vec<Change>> {
+        changes(&self.git(&["diff", "--name-status", "--no-renames", "-z", from, "HEAD"])?)
     }
 
     /// The paths that differ between `from` and the last commit.

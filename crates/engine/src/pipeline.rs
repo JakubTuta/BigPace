@@ -108,6 +108,9 @@ struct SetupAnswer {
     brief: String,
 }
 
+/// How a warning about an implementer's tests begins. Each round's proof replaces them.
+const ABOUT_TESTS: &str = "tests: ";
+
 /// What a task that is to set up a project's tests is marked with.
 pub(crate) const SETS_UP_TESTS: &str = "this task sets up the tests: read them before merging";
 
@@ -326,12 +329,13 @@ impl Engine<'_> {
                 prompt,
                 instructions: prompts::instructions(
                     role,
+                    !project.tester_writes(task.size),
                     project_instructions.as_deref(),
                     own.as_deref(),
                     &reach,
                 ),
                 reach: reach.clone(),
-                schema: prompts::schema(role),
+                schema: prompts::schema(role, !project.tester_writes(task.size)),
                 log: self
                     .logs
                     .join(task.key())
@@ -436,6 +440,7 @@ impl Engine<'_> {
         task.review = Some(polish.review);
         task.check_report = polish.check_report;
         task.handover = polish.handover;
+        task.warnings = polish.warnings;
         task.feedback = None;
         task.answered = None;
         task.conversations.clear();
@@ -578,6 +583,9 @@ impl Engine<'_> {
         task.conversations.clear();
         task.polish = None;
         task.polished = false;
+        task.asked_for_tests = false;
+        task.asked_for_proof = false;
+        task.disputed = false;
         self.store.clear_session(task.id)?;
         self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
         match project.gate {
@@ -655,7 +663,7 @@ impl Engine<'_> {
             notes: String::new(),
         };
         allow_for_gate(&mut plan, project);
-        let write_tests = plan.writes_tests();
+        let write_tests = plan.writes_tests() && project.tester_writes(task.size);
         task.plan = Some(plan);
         Ok(Event::PreparedUnplanned { write_tests })
     }
@@ -757,7 +765,7 @@ impl Engine<'_> {
             || !plan.questions.is_empty()
             || (task.self_confirmed && !plan.risky_areas.is_empty());
         allow_for_gate(&mut plan, project);
-        let write_tests = plan.writes_tests();
+        let write_tests = plan.writes_tests() && project.tester_writes(task.size);
         task.plan = Some(plan);
         task.feedback = None;
         Ok(Event::Planned {
@@ -1019,7 +1027,9 @@ impl Engine<'_> {
         task.handover.clone_from(&answer.summary);
         let key = task.key();
         let repo = self.repo(task);
-        if let Some(dispute) = answer.disputed_test {
+        // where a tester wrote them, the implementer may not change them, only dispute one
+        let gated = project.tester_writes(task.size);
+        if let Some(dispute) = answer.disputed_test.filter(|_| gated) {
             // a tester can't work in the middle of a merge
             if task.merging.take().is_some() {
                 repo.abort_merge()?;
@@ -1039,6 +1049,11 @@ impl Engine<'_> {
                 dispute.file, dispute.reason
             ));
             self.record(task, round, "a test is disputed")?;
+            // the tester looks first: the person is asked if the two still disagree
+            if !task.disputed && round < task.max_rounds {
+                task.disputed = true;
+                return Ok(Event::Disputed);
+            }
             return Ok(Event::Stuck(Need::TestDisputed {
                 file: dispute.file,
                 reason: dispute.reason,
@@ -1055,7 +1070,6 @@ impl Engine<'_> {
         let gate = merging.as_ref().map_or(&head, |merge| &merge.tree).clone();
         let mut changes = repo.stage_and_compare(&gate)?;
         let mut undone = Vec::new();
-        let gated = project.gate != Gate::Open;
         for change in changes
             .iter()
             .filter(|c| gated && protect::is_test_file(&c.path))
@@ -1170,6 +1184,16 @@ impl Engine<'_> {
             self.record(task, round, "nothing was changed")?;
             return Ok(Event::ChecksFailed);
         }
+        // the tests of a merge are two people's, and proving them would be proving theirs
+        if !gated && project.gate == Gate::Tests && merging.is_none() {
+            // a pass over small findings can't fail for this: the change has passed already
+            let may_ask = task.polish.is_none() && round < task.max_rounds;
+            if let Some(back) = self.prove_tests(task, project, answer.no_tests, may_ask)? {
+                task.feedback = Some(back);
+                self.record(task, round, "the tests are not enough")?;
+                return Ok(Event::ChecksFailed);
+            }
+        }
         task.check_report = Some(outcome.report);
         // not sooner: until this is committed, a disputed test puts the folder back to the start
         task.start_report = None;
@@ -1177,6 +1201,108 @@ impl Engine<'_> {
         task.merging = None;
         self.record(task, round, "checks passed")?;
         Ok(Event::ChecksPassed)
+    }
+
+    /// Proves what it can of the tests an implementer wrote along with its change: that there
+    /// are some where the plan calls for them, that new ones fail without the change, and that
+    /// old ones weren't loosened to pass it. Returns what to send the implementer back with,
+    /// which `may_ask` allows once for each. What else is found is a warning, for the reviewer
+    /// and the person.
+    fn prove_tests(
+        &self,
+        task: &mut Task,
+        project: &Project,
+        said: Option<NoTests>,
+        may_ask: bool,
+    ) -> Result<Option<String>> {
+        let Some(plan) = &task.plan else {
+            return Ok(None);
+        };
+        let (wanted, fails_first) = (plan.writes_tests(), plan.task_type.writes_tests_first());
+        task.warnings.retain(|w| !w.starts_with(ABOUT_TESTS));
+        let base = task.base_commit.clone().context("the task has no base")?;
+        let repo = self.repo(task);
+        let changes = repo.committed(&base)?;
+        let (tests, code): (Vec<&Change>, Vec<&Change>) = changes
+            .iter()
+            .partition(|change| protect::is_test_file(&change.path));
+        let added = tests.iter().any(|change| change.status != 'D');
+        let inline = code
+            .iter()
+            .any(|change| inline_tests_changed(&repo, &base, &change.path));
+        if wanted && !added && !inline {
+            let said = said.unwrap_or_default();
+            let reason = said.reason.trim();
+            if reason.is_empty() && may_ask && !task.asked_for_tests {
+                task.asked_for_tests = true;
+                return Ok(Some(
+                    "You wrote no tests. Write them, or say in no_tests why there are none.".into(),
+                ));
+            }
+            let why = match reason {
+                "" => String::new(),
+                reason => format!(": {reason}"),
+            };
+            if said.expected {
+                self.note(task, &format!("no new tests{why}"))?;
+            } else {
+                task.warnings
+                    .push(format!("{ABOUT_TESTS}none were written{why}"));
+            }
+            return Ok(None);
+        }
+        let test = &project.checks.test;
+        // What new tests may need in order to run at all stays as the change made it.
+        let taken_back: Vec<&&Change> = code
+            .iter()
+            .filter(|change| !protect::is_test_setup(&change.path))
+            .collect();
+        // Only where the old code is the agents' own starting point, and it is meant to differ.
+        let fresh = task.pr.is_none() && task.from_branch.is_none();
+        if fails_first && fresh && added && !taken_back.is_empty() {
+            for change in &taken_back {
+                repo.restore(&base, change)?;
+            }
+            let ran = self.sandbox.run(&task.key(), Profile::Checks, test);
+            self.restore_folder(task)?;
+            if ran?.ok {
+                if may_ask && !task.asked_for_proof {
+                    task.asked_for_proof = true;
+                    return Ok(Some(
+                        "Your new tests also pass with the old code, so they don't test your \
+                         change. Make them fail without it, and check that the test command \
+                         runs them."
+                            .into(),
+                    ));
+                }
+                task.warnings.push(format!(
+                    "{ABOUT_TESTS}the new ones pass without the change too"
+                ));
+            }
+        }
+        let older: Vec<&&Change> = tests.iter().filter(|change| change.status != 'A').collect();
+        if !older.is_empty() {
+            for change in &older {
+                repo.restore(&base, change)?;
+            }
+            // tried again before it counts, as any check is
+            let ran = self
+                .sandbox
+                .run(&task.key(), Profile::Checks, test)
+                .and_then(|first| match first.ok {
+                    true => Ok(first),
+                    false => self.sandbox.run(&task.key(), Profile::Checks, test),
+                });
+            self.restore_folder(task)?;
+            if !ran?.ok {
+                let files: Vec<&str> = older.iter().map(|change| change.path.as_str()).collect();
+                task.warnings.push(format!(
+                    "{ABOUT_TESTS}older ones were changed, and as they were they fail now: {}",
+                    files.join(", ")
+                ));
+            }
+        }
+        Ok(None)
     }
 
     /// What the reviewer's diff starts from, so that it holds only what the agents changed.
@@ -1220,8 +1346,8 @@ impl Engine<'_> {
         for finding in &mut review.findings {
             finding.tests |= protect::is_test_file(finding.path());
         }
-        // where there are no tests of the project's to protect, the implementer writes them
-        let gated = project.gate != Gate::Open;
+        // only a tester's own tests are kept from the implementer
+        let gated = project.tester_writes(task.size);
         let tests = gated && review.findings.iter().any(|f| f.blocking && f.tests);
         let passes = review.passes(task.done_when.len());
         if !passes {
@@ -1266,6 +1392,7 @@ impl Engine<'_> {
                 review: review.clone(),
                 check_report: task.check_report.clone(),
                 handover: task.handover.clone(),
+                warnings: task.warnings.clone(),
             });
             task.feedback = Some(format!(
                 "The change passed review. Fix these small things too, and change nothing \
@@ -1333,6 +1460,16 @@ pub enum Expected {
     Pass,
     /// Either is fine.
     Either,
+}
+
+/// Whether a Rust source file's own test module differs from what it was. Such tests can't be
+/// run against the old code, being in the file that holds the new.
+fn inline_tests_changed(repo: &Repo, base: &str, path: &str) -> bool {
+    let module = |commit: &str| {
+        let text = repo.show(commit, path)?;
+        Some(text.split_once("#[cfg(test)]")?.1.to_string())
+    };
+    path.ends_with(".rs") && module("HEAD").is_some_and(|now| module(base) != Some(now))
 }
 
 /// What the project has decides over what anyone says about tests.

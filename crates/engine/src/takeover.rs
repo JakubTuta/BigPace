@@ -14,7 +14,7 @@ use crate::publish;
 use crate::sandbox::Sandbox;
 use crate::state::{Event, State};
 use crate::store::{Request, Store};
-use crate::task::{Gate, Project, Task};
+use crate::task::{Project, Task};
 
 /// Puts the work of task `id` in the person's repository and says what happened.
 pub fn take_over(
@@ -135,7 +135,8 @@ fn commit_and_export(
         // past these two steps the work is committed, and what else is in the folder is what
         // running the checks left
         Some(at @ (State::WritingTests { .. } | State::Implementing { .. })) => {
-            let gated = project.gate != Gate::Open && !matches!(at, State::WritingTests { .. });
+            let gated =
+                project.tester_writes(task.size) && !matches!(at, State::WritingTests { .. });
             notes.extend(commit_rest(repo, task, project, stood, gated)?);
         }
         _ => {}

@@ -204,6 +204,19 @@ pub enum Gate {
     Open,
 }
 
+impl Project {
+    /// Whether a tester of its own writes a task's tests, which the implementer may then not
+    /// change: for a critical task, and where tests are being set up. Otherwise the implementer
+    /// writes them with the change, and the app proves what it can of them.
+    pub fn tester_writes(&self, size: Size) -> bool {
+        match self.gate {
+            Gate::Tests => size == Size::Critical,
+            Gate::SetUp => true,
+            Gate::Open => false,
+        }
+    }
+}
+
 #[cfg(test)]
 impl Project {
     /// A project with nothing chosen and no commands, for a test to change what it is about.
@@ -327,6 +340,8 @@ pub struct Polish {
     pub review: Review,
     pub check_report: Option<String>,
     pub handover: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -403,6 +418,14 @@ pub struct Task {
     /// That was done, or tried: there is only one such pass.
     #[serde(default)]
     pub polished: bool,
+    /// Each is done once: the implementer was sent back for writing no tests, or for new ones
+    /// that pass without its change, and a tester was given a test it disputed.
+    #[serde(default)]
+    pub asked_for_tests: bool,
+    #[serde(default)]
+    pub asked_for_proof: bool,
+    #[serde(default)]
+    pub disputed: bool,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
     /// What the user said after adding the task: answers, retry notes, plan changes. Every
@@ -542,6 +565,9 @@ impl Task {
             conversations: BTreeMap::new(),
             polish: None,
             polished: false,
+            asked_for_tests: false,
+            asked_for_proof: false,
+            disputed: false,
             warnings: Vec::new(),
             notes: Vec::new(),
             results: Vec::new(),
@@ -650,7 +676,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Whether the tester runs before the implementer, who can't write tests.
+    /// Whether the change calls for new tests.
     pub fn writes_tests(&self) -> bool {
         !self.no_tests && (self.task_type.writes_tests_first() || self.add_tests)
     }

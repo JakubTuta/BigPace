@@ -549,7 +549,8 @@ impl Fixture {
                     "demo".into(),
                     "Say hello".into(),
                     done_when,
-                    Size::Normal,
+                    // the size that still has a tester of its own
+                    Size::Critical,
                 );
                 task.plan_first = plan_first;
                 // as if set up and confirmed already
@@ -1133,8 +1134,18 @@ fn a_disputed_test_goes_back_to_the_tester() {
             {"file": "tests/expected.txt", "reason": "wrong word"}})),
         ..good_implementer()
     };
-    let fixture = Fixture::new(false, vec![plan("feature"), tester(), dispute]);
-    assert!(matches!(need(&fixture.run()), Need::TestDisputed { .. }));
+    let again = Turn {
+        end: AgentEnd::Ok(json!({"summary": "", "disputed_test":
+            {"file": "tests/expected.txt", "reason": "still wrong"}})),
+        ..good_implementer()
+    };
+    // the tester looks at it first, and the person is asked once the two still disagree
+    let turns = vec![plan("feature"), tester(), dispute, tester(), again];
+    let fixture = Fixture::new(false, turns);
+    let task = fixture.run();
+    assert!(matches!(need(&task), Need::TestDisputed { .. }));
+    assert!(task.disputed && fixture.all_turns_used());
+    assert!(fixture.agent.prompts.borrow()[3].contains("wrong word"));
 
     let corrected = Turn {
         files: vec![("tests/expected.txt", "goodbye")],
@@ -1146,7 +1157,7 @@ fn a_disputed_test_goes_back_to_the_tester() {
         reviewer(true),
     ]);
     assert_eq!(fixture.run().state, State::Done);
-    assert!(fixture.agent.prompts.borrow()[3].contains("wrong word"));
+    assert!(fixture.agent.prompts.borrow()[5].contains("still wrong"));
 }
 
 fn limit(role: Role) -> Turn {
@@ -1204,32 +1215,31 @@ fn a_finding_about_a_test_goes_to_the_tester_and_keeps_the_round() {
 #[test]
 fn a_later_round_goes_on_with_the_conversation_until_the_model_changes() {
     let wrong = || implementer(vec![("feature.txt", "nope")]);
-    let turns = vec![
-        plan("feature"),
-        tester(),
-        wrong(),
-        wrong(),
-        good_implementer(),
-    ];
+    let first = implementer(vec![
+        ("tests/expected.txt", "hello"),
+        ("feature.txt", "nope"),
+    ]);
+    let turns = vec![plan("feature"), first, wrong(), good_implementer()];
     let fixture = Fixture::new(false, turns);
+    fixture.change(|task| task.size = Size::Normal);
     fixture.more(vec![reviewer(true)]);
     assert_eq!(fixture.run().state, State::Done);
 
     let resumed = fixture.agent.resumed.borrow();
     let prompts = fixture.agent.prompts.borrow();
-    assert_eq!(resumed[3].as_deref(), Some("session-3"));
+    assert_eq!(resumed[2].as_deref(), Some("session-2"));
     assert!(
-        prompts[3].starts_with("There is more to do") && prompts[3].contains("Fix this first"),
+        prompts[2].starts_with("There is more to do") && prompts[2].contains("Fix this first"),
         "{}",
-        prompts[3]
+        prompts[2]
     );
     // the last round is another model's, which is told what it walks into
-    assert_eq!(resumed[4], None);
+    assert_eq!(resumed[3], None);
     assert!(
-        prompts[4].contains("This is round 3 of 3")
-            && prompts[4].contains("- Round 2: tests failed"),
+        prompts[3].contains("This is round 3 of 3")
+            && prompts[3].contains("- Round 2: tests failed"),
         "{}",
-        prompts[4]
+        prompts[3]
     );
 }
 
@@ -1268,6 +1278,7 @@ fn a_failed_run_is_gone_on_with_once() {
 fn a_conversation_is_gone_on_with_only_while_it_is_warm() {
     let fixture = Fixture::new(false, vec![]);
     let mut task = fixture.store.task(fixture.task).unwrap();
+    task.size = Size::Normal;
     let mut before = Conversation {
         session: "s".into(),
         model: "sonnet".into(),
@@ -3897,4 +3908,123 @@ fn a_task_added_to_a_trusted_project_starts_by_itself() {
     };
     let task = newtask::create(&fixture.store, new).unwrap();
     assert_eq!(task.state, State::SettingUp);
+}
+
+/// A task whose implementer writes the tests along with the change, as most do.
+fn owned(turns: Vec<Turn>) -> Fixture {
+    let fixture = Fixture::new(false, turns);
+    fixture.change(|task| task.size = Size::Normal);
+    fixture
+}
+
+fn with_tests() -> Turn {
+    implementer(vec![
+        ("feature.txt", "hello"),
+        ("tests/expected.txt", "hello"),
+    ])
+}
+
+fn about_tests(task: &Task) -> Vec<&str> {
+    let warnings = task.warnings.iter().map(String::as_str);
+    warnings.filter(|w| w.starts_with("tests: ")).collect()
+}
+
+#[test]
+fn one_agent_writes_the_change_and_its_tests() {
+    let fixture = owned(vec![plan("feature"), with_tests(), reviewer(true)]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert_eq!(about_tests(&task), [""; 0]);
+    let instructed = fixture.agent.instructed.borrow();
+    assert!(instructed[1].contains("with its tests") && instructed[2].contains("wrote its tests"));
+    assert!(fixture.agent.prompts.borrow()[1].contains("have to fail there"));
+    // putting the old code back to try the tests left nothing behind
+    let code = fixture.project(&["show", &format!("{}:feature.txt", task.branch)]);
+    assert_eq!(code, "hello");
+}
+
+#[test]
+fn a_change_without_the_tests_it_needs_is_sent_back_once() {
+    let fixture = owned(vec![
+        plan("feature"),
+        good_implementer(),
+        implementer(vec![]),
+        reviewer(true),
+    ]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert!(fixture.agent.prompts.borrow()[2].contains("You wrote no tests"));
+    assert_eq!(about_tests(&task), ["tests: none were written"]);
+    // which the reviewer is told of
+    assert!(fixture.agent.prompts.borrow()[3].contains("none were written"));
+}
+
+#[test]
+fn a_reason_for_writing_no_tests_is_taken() {
+    let nothing = Turn {
+        end: AgentEnd::Ok(json!({"summary": "done",
+            "no_tests": {"expected": true, "reason": "only a constant"}})),
+        ..good_implementer()
+    };
+    let fixture = owned(vec![plan("feature"), nothing, reviewer(true)]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(about_tests(&task), [""; 0]);
+}
+
+#[test]
+fn new_tests_that_pass_without_the_change_are_sent_back_once() {
+    // the test command of these tests never reads this file, so it proves nothing
+    let idle = || {
+        implementer(vec![
+            ("feature.txt", "hello"),
+            ("tests/other.txt", "anything"),
+        ])
+    };
+    let fixture = owned(vec![plan("feature"), idle(), idle(), reviewer(true)]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert!(fixture.agent.prompts.borrow()[2].contains("pass with the old code"));
+    assert_eq!(
+        about_tests(&task),
+        ["tests: the new ones pass without the change too"]
+    );
+}
+
+#[test]
+fn an_older_test_loosened_to_pass_is_pointed_out() {
+    let fixture = owned(vec![plan("bugfix")]);
+    let repo = fixture.folder.path().join("project");
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    fs::write(repo.join("tests/expected.txt"), "old").unwrap();
+    fs::write(repo.join("feature.txt"), "old").unwrap();
+    fixture.project(&["add", "-A"]);
+    let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    fixture.project(&[&who[..], &["commit", "-qm", "with a test"]].concat());
+    fixture.more(vec![with_tests(), reviewer(true)]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert_eq!(
+        about_tests(&task),
+        ["tests: older ones were changed, and as they were they fail now: tests/expected.txt"]
+    );
+}
+
+#[test]
+fn tests_that_sit_with_the_code_count_as_tests() {
+    let inline = implementer(vec![
+        ("feature.txt", "hello"),
+        (
+            "src/lib.rs",
+            "pub fn hello() {}\n#[cfg(test)]\nmod tests {}\n",
+        ),
+    ]);
+    let fixture = owned(vec![plan("feature"), inline, reviewer(true)]);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert_eq!(about_tests(&task), [""; 0]);
 }

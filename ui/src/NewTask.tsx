@@ -142,7 +142,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
     description: issue || draft.description.trim() ? null : 'Describe the task',
     // an issue may come without a list: setup suggests one
     criteria:
-      issue || criteria.length ? null : 'Add at least one. The tester writes tests from these.',
+      issue || criteria.length ? null : 'Add at least one. Tests and the review go by these.',
   };
   const shown = (name: keyof typeof missing) => (tried ? missing[name] : null);
   const invalid = (name: keyof typeof missing) =>

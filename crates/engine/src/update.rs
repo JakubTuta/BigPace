@@ -9,7 +9,7 @@ use crate::pipeline::{ALWAYS_EXCLUDED, Engine, author, literal_pattern};
 use crate::protect;
 use crate::sandbox::Profile;
 use crate::state::{Event, Need};
-use crate::task::{Gate, Merging, Project, Task};
+use crate::task::{Merging, Project, Task};
 use crate::tools;
 
 impl Engine<'_> {
@@ -46,7 +46,7 @@ impl Engine<'_> {
         )?;
 
         let conflicts = repo.start_merge(author(project), "refs/bigpace/base", false)?;
-        let gated = project.gate != Gate::Open;
+        let gated = project.tester_writes(task.size);
         let tests: Vec<&str> = conflicts
             .iter()
             .map(String::as_str)

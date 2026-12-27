@@ -115,15 +115,15 @@ function initial(form: SetupForm): Values {
 const modelName = (model: Model) => models.find((m) => m.value === model)?.label ?? model;
 
 /** Who does what, in a few words, where the choice is that simple. */
-function split(chosen: Models, plan: boolean) {
+function split(chosen: Models, plan: boolean, tester: boolean) {
   const writes = chosen.implementer;
   const reviews = chosen.reviewer;
-  if (chosen.tester !== writes || (plan && chosen.planner !== reviews)) return null;
+  if ((tester && chosen.tester !== writes) || (plan && chosen.planner !== reviews)) return null;
   return { writes: modelName(writes), reviews: modelName(reviews) };
 }
 
-function sizeHint(chosen: Models, plan: boolean) {
-  const simple = split(chosen, plan);
+function sizeHint(chosen: Models, plan: boolean, tester: boolean) {
+  const simple = split(chosen, plan, tester);
   if (!simple) return 'Each size has its usual models and effort.';
   const last = modelName(chosen.last_round);
   const later = last === simple.writes ? '' : `, with ${last} in the last round`;
@@ -174,6 +174,8 @@ function Fields(props: Props & { form: SetupForm }) {
     form.finishes.find((f) => !f.unavailable);
 
   const plan = values.plan;
+  // otherwise whoever writes the change writes its tests
+  const tester = form.sets_up_tests || (form.has_tests && values.size === 'critical');
   const approve = plan && values.approve;
   const keepFixing = values.rounds > 1;
   const criteria = values.criteria.map((item) => item.trim()).filter(Boolean);
@@ -192,7 +194,7 @@ function Fields(props: Props & { form: SetupForm }) {
           }
         : { kind: 'now' };
   const missing = {
-    criteria: criteria.length ? null : 'Add at least one. The tester writes tests from these.',
+    criteria: criteria.length ? null : 'Add at least one. Tests and the review go by these.',
     queue:
       values.start === 'queue' && !existing && !values.queueName.trim() ? 'Name the queue' : null,
     time: byTime && !values.time ? 'Pick a time' : null,
@@ -327,7 +329,7 @@ function Fields(props: Props & { form: SetupForm }) {
                 </button>
               ))}
             </div>
-            <p className="hint">{sizeHint(values.models, plan)}</p>
+            <p className="hint">{sizeHint(values.models, plan, tester)}</p>
           </Choice>
           <Choice
             name="Plan"
@@ -360,8 +362,12 @@ function Fields(props: Props & { form: SetupForm }) {
             ) : (
               form.has_tests && (
                 <Switch
-                  name="Write tests first"
-                  hint="Failing tests before the change"
+                  name="New tests"
+                  hint={
+                    tester
+                      ? 'A tester writes failing tests before the change'
+                      : 'The app checks that they fail without the change'
+                  }
                   on={values.testsFirst}
                   onChange={(testsFirst) => change({ testsFirst })}
                 />
@@ -379,6 +385,7 @@ function Fields(props: Props & { form: SetupForm }) {
             <div className="setup-models">
               {phases
                 .filter((phase) => plan || phase.key !== 'planner')
+                .filter((phase) => tester || phase.key !== 'tester')
                 .filter((phase) => keepFixing || phase.key !== 'last_round')
                 .map((phase) => (
                   <div key={phase.key}>

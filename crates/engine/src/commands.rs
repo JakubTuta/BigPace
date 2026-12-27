@@ -232,7 +232,8 @@ pub fn approve(store: &Store, id: u64) -> Result<Task> {
         let Some(plan) = &task.plan else {
             bail!("there is no plan to approve");
         };
-        let write_tests = plan.writes_tests();
+        let tester = store.project(&task.project)?.tester_writes(task.size);
+        let write_tests = plan.writes_tests() && tester;
         move_task(store, task, Event::Approved { write_tests })
     })
 }
@@ -273,17 +274,26 @@ pub fn skip_tests(store: &Store, id: u64) -> Result<Task> {
     })
 }
 
-/// Refuses to ask for tests where there is nothing to run them.
-fn ensure_tests(store: &Store, task: &Task) -> Result<()> {
+/// Whether a tester goes first with a change that is asked for, where `asked` says that its
+/// tests have to change too. An implementer that writes the tests just changes them.
+fn tester_goes_first(store: &Store, task: &Task, asked: bool) -> Result<bool> {
+    if !asked {
+        return Ok(false);
+    }
+    let project = store.project(&task.project)?;
+    // refused, as there is nothing to run tests with
     ensure!(
-        store.project(&task.project)?.gate != Gate::Open,
+        project.gate != Gate::Open,
         "the project has no tests to change"
     );
+    if !project.tester_writes(task.size) {
+        return Ok(false);
+    }
     ensure!(
         task.merging.is_none(),
         "a merge is unfinished, and tests can't be written in the middle of it: ask without tests"
     );
-    Ok(())
+    Ok(true)
 }
 
 /// Asks for something different: in a plan, or in an open pull request, where `tests` says
@@ -291,10 +301,7 @@ fn ensure_tests(store: &Store, task: &Task) -> Result<()> {
 pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Result<Task> {
     store.update_task(id, |task| {
         let kept = task.state == State::Done;
-        let tests = tests && (task.pr.is_some() || kept);
-        if tests {
-            ensure_tests(store, task)?;
-        }
+        let tests = tester_goes_first(store, task, tests && (task.pr.is_some() || kept))?;
         let what = if task.pr.is_some() {
             "pull request"
         } else if kept {
@@ -376,9 +383,7 @@ pub fn send_comments(store: &Store, id: u64, comments: &[Comment], tests: bool) 
         if !takes_comments(task) {
             bail!("task {id} can't take comments now");
         }
-        if tests {
-            ensure_tests(store, task)?;
-        }
+        let tests = tester_goes_first(store, task, tests)?;
         for comment in comments {
             let line = format!("you sent the agents a comment by {}", comment.author);
             store.log(id, &line)?;

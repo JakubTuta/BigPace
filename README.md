@@ -9,7 +9,7 @@ Big Pace is a Windows app that runs on your computer. It does the routine part a
 1. **You add it:** what should change, and a **Done when** list that says how you'll know it is right.
 2. **Setup:** an agent suggests how big the task is and which models to use. You confirm.
 3. **Plan:** an agent writes a plan. You approve it.
-4. **Work:** tests first, then the code, then a review by a fresh agent. What fails goes back, up to three rounds.
+4. **Work:** the code and its tests, then a review by a fresh agent. What fails goes back, up to three rounds.
 5. **Finish:** the app opens the pull request and watches CI. You merge.
 
 Whenever it can't go on, the task shows **Needs you** and says why.

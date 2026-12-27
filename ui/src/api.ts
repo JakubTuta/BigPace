@@ -297,6 +297,8 @@ export interface SetupForm {
   max_rounds: number;
   finish: Finish;
   has_tests: boolean;
+  /** The task is to set tests up, which a tester does whatever the size. */
+  sets_up_tests: boolean;
   usual: Record<Size, { models: Models; efforts: Efforts }>;
   finishes: FinishOption[];
   queues: { name: string; last: string | null }[];

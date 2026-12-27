@@ -110,15 +110,16 @@ The task's Timeline shows each call. Add only servers you trust: the app can't c
 
 | Step | What you do |
 |---|---|
-| **Run setup** | An agent suggests size, plan or not, tests first, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Press **Confirm and start** when it suits you |
+| **Run setup** | An agent suggests size, plan or not, whether new tests are needed, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Press **Confirm and start** when it suits you |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
-| **Needs you** | The task says why: a question, failing tests after all rounds, a test the implementer disputes, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
+| **Needs you** | The task says why: a question, failing tests after all rounds, a test two agents disagree about, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
 
 While a task works:
 
 - The agents that plan and review may run commands in the sandbox. Only the ones that write tests and code change anything.
 - The implementer can install a dependency it adds. It runs the project's setup command, which reaches package registries only.
-- A review finding about a test goes to the tester, because the implementer may not change tests.
+- For a Small or Normal task, one agent writes the change and its tests. The app then puts the old code back under the new tests, which must fail there, and runs changed tests as they were. What it can't prove is a warning starting with **tests:**, and such a change isn't merged by itself.
+- A Critical task has a tester of its own, which writes the tests first. The implementer may not change them. A test it disputes, or a review finding about a test, goes back to the tester.
 - A review that passes may still name small things. Those in code are fixed once before the task ends. If that goes wrong, you get the change that passed, and the **Timeline** says so.
 - A second round goes on where the first left off, so it doesn't read everything again.
 
