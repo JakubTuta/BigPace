@@ -231,6 +231,23 @@ mod tests {
     }
 
     #[test]
+    fn a_second_question_is_refused_while_one_is_being_answered() {
+        let fixture = Fixture::new();
+        let agent = Answering::well();
+        let logs = fixture.folder.path().join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        // as another window, or the command line, holds it while its agent reads the folder
+        let other = fs::File::create(logs.join("ask.lock")).unwrap();
+        other.try_lock().unwrap();
+        let error = fixture.ask(&agent, "Where?", 1).unwrap_err();
+        assert!(error.to_string().contains("try again"), "{error}");
+        assert!(agent.asked.borrow().is_empty());
+        assert!(fixture.sandbox.removed().is_empty());
+        drop(other);
+        fixture.ask(&agent, "Where?", 2).unwrap();
+    }
+
+    #[test]
     fn nothing_runs_for_an_empty_question_and_a_failure_keeps_nothing() {
         let fixture = Fixture::new();
         let agent = Answering::well();

@@ -1,6 +1,7 @@
 //! One run of an agent outside any task: the scout, a meeting note, a review draft. It reads a
 //! folder made for it, which is removed afterwards.
 
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -62,11 +63,27 @@ pub fn run<T: DeserializeOwned>(
             store.clock(until)?
         );
     }
+    // held until the folder is gone again
+    let _turn = turn(&errand)?;
     sandbox.create(errand.folder, errand.repo, errand.start, errand.folder)?;
     let answer = ask(store, sandbox, agent, now, &errand, brief);
     // a failure to tidy up must not hide the answer
     let _ = sandbox.remove(errand.folder);
     answer
+}
+
+/// The only run in this folder, from this process or any other: a second one would replace the
+/// folder under the first. The system lets go of the lock if a process dies.
+fn turn(errand: &Errand) -> Result<File> {
+    // every errand logs to logs/<its kind>/
+    let logs = errand.log.parent().and_then(Path::parent);
+    let logs = logs.context("the log has no folder")?;
+    fs::create_dir_all(logs)?;
+    let file = File::create(logs.join(format!("{}.lock", errand.folder)))?;
+    if file.try_lock().is_err() {
+        bail!("another request of this kind is still being worked on: try again when it is done");
+    }
+    Ok(file)
 }
 
 fn ask<T: DeserializeOwned>(
