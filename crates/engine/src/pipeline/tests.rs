@@ -664,6 +664,56 @@ fn need(task: &Task) -> &Need {
 }
 
 #[test]
+fn a_kept_branch_can_be_changed_on_top_of_what_the_person_added() {
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    let branch = task.branch.clone();
+    // what they commit to the kept branch themselves
+    fixture.project(&["checkout", "-q", &branch]);
+    fs::write(fixture.folder.path().join("project/mine.txt"), "mine").unwrap();
+    fixture.project(&["add", "-A"]);
+    let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    fixture.project(&[&who[..], &["commit", "-qm", "my own"]].concat());
+    fixture.project(&["checkout", "-q", "main"]);
+
+    commands::request_changes(&fixture.store, fixture.task, "say goodbye too", false).unwrap();
+    assert_eq!(fixture.state(), State::Implementing { round: 1 });
+    fixture.more(vec![implementer(vec![("bye.txt", "bye")]), reviewer(true)]);
+    let task = fixture.advance();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert!(!task.reopen);
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(prompts[3].contains("say goodbye too") && prompts[3].contains("Change the branch"));
+    let files = fixture.project(&["ls-tree", "-r", "--name-only", &branch]);
+    for file in ["bye.txt", "feature.txt", "mine.txt"] {
+        assert!(files.lines().any(|line| line == file), "{file}: {files}");
+    }
+    let log = fixture.project(&["log", "--format=%s", &branch]);
+    assert!(log.contains("my own\n"), "{log}");
+}
+
+#[test]
+fn a_kept_branch_that_is_gone_cannot_be_changed() {
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let task = fixture.run();
+    fixture.project(&["branch", "-qD", &task.branch]);
+    let error = commands::request_changes(&fixture.store, fixture.task, "more", false).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("can't be worked on again"),
+        "{error:#}"
+    );
+    assert_eq!(fixture.state(), State::Done);
+}
+
+#[test]
 fn agents_are_told_what_the_person_wrote_and_had_them_remember() {
     let fixture = Fixture::new(true, vec![plan("docs"), plan("docs")]);
     fixture

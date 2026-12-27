@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::billing::{self, Billing, Pay};
 use crate::github::Comment;
 use crate::pipeline::SETS_UP_TESTS;
+use crate::projects;
 use crate::queue;
 use crate::sandbox::Sandbox;
 use crate::state::{Event, Need, State, transition};
@@ -289,15 +290,23 @@ fn ensure_tests(store: &Store, task: &Task) -> Result<()> {
 /// that its tests have to change too.
 pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Result<Task> {
     store.update_task(id, |task| {
-        let tests = tests && task.pr.is_some();
+        let kept = task.state == State::Done;
+        let tests = tests && (task.pr.is_some() || kept);
         if tests {
             ensure_tests(store, task)?;
         }
         let what = if task.pr.is_some() {
             "pull request"
+        } else if kept {
+            "branch"
         } else {
             "plan"
         };
+        if kept {
+            projects::ensure_branch(&store.project(&task.project)?.repo, &task.branch)
+                .with_context(|| format!("{} can't be worked on again", task.branch))?;
+            task.reopen = true;
+        }
         store.log(id, &format!("you asked for changes: {comment}"))?;
         task.notes.push(comment.to_string());
         task.feedback = Some(format!("Change the {what} as the person has said."));

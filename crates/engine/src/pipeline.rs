@@ -192,6 +192,9 @@ impl Engine<'_> {
             task.verify_tests = false;
         }
         let project = &effective(project, task);
+        if task.reopen {
+            self.reopen(task, project)?;
+        }
         match task.state {
             State::SettingUp => self.set_up(task, project),
             State::Preparing => self.prepare(task, project),
@@ -632,6 +635,49 @@ impl Engine<'_> {
         let write_tests = plan.writes_tests();
         task.plan = Some(plan);
         Ok(Event::PreparedUnplanned { write_tests })
+    }
+
+    /// Makes the folder of a task whose kept branch is to change again, from the branch as the
+    /// person's repository has it now. The new work then goes on top of theirs, and writing it
+    /// back stays a plain fast-forward.
+    fn reopen(&self, task: &mut Task, project: &Project) -> Result<()> {
+        let key = task.key();
+        projects::ensure_branch(&project.repo, &task.branch)?;
+        let start = format!("refs/heads/{}", task.branch);
+        self.sandbox
+            .create(&key, &project.repo, &start, &task.branch)?;
+        // the folder is new: earlier conversations read another one
+        self.store.clear_session(task.id)?;
+        task.conversations.clear();
+        task.answered = None;
+        self.sandbox.exclude(&key, ALWAYS_EXCLUDED)?;
+        task.env_files.clear();
+
+        let repo = self.repo(task);
+        let base = task.base_commit.clone().context("the task has no base")?;
+        // the person may have rebased the branch: then it starts where it left the base branch
+        if !repo.contains(&base) {
+            let onto = format!("refs/heads/{}", project.base);
+            self.sandbox
+                .receive(&key, &project.repo, &[(&onto, "base")])?;
+            task.base_commit = Some(repo.merge_base("refs/bigpace/base", "HEAD")?);
+        }
+        let base = task.base_commit.clone().context("the task has no base")?;
+        let wanted = tools::wanted(&|file| repo.show(&base, file));
+        if !wanted.is_empty() {
+            self.note(task, &format!("getting {}", wanted.join(" ")))?;
+            let result = self.sandbox.tools(&key, &wanted)?;
+            ensure!(result.ok, "getting the tools failed:\n{}", result.output);
+        }
+        if let Some(setup) = &project.checks.setup {
+            let result = self.sandbox.run(&key, Profile::Setup, &unlocked(setup))?;
+            ensure!(result.ok, "setup failed:\n{}", result.output);
+            // what installing wrote is not part of the change
+            self.exclude_leftovers(task, &repo, |_| false)?;
+            self.sandbox.git(&key, &["checkout", "-q", "--", "."])?;
+        }
+        task.reopen = false;
+        Ok(())
     }
 
     /// The formatters the untouched code passes: what agents write is then put through them.

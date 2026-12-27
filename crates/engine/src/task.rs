@@ -446,6 +446,10 @@ pub struct Task {
     /// The tester is done and its command allowed: what is left is to check the tests.
     #[serde(default)]
     pub verify_tests: bool,
+    /// Changes were asked of its kept branch: the folder is made again from that branch before
+    /// the next step, with what the person has committed to it since.
+    #[serde(default)]
+    pub reopen: bool,
 }
 
 impl Task {
@@ -540,6 +544,7 @@ impl Task {
             test_command: None,
             setup_command: None,
             verify_tests: false,
+            reopen: false,
         }
     }
 

@@ -427,6 +427,8 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
         (Planning, Event::Planned { write_tests, .. }) => after_plan(write_tests),
         (PlanReady, Event::Approved { write_tests }) => after_plan(write_tests),
         (PlanReady, Event::ChangesRequested { .. }) => Planning,
+        // a kept branch is worked on again, in a new set of rounds
+        (Done, Event::ChangesRequested { tests }) => after_plan(tests),
         (WritingTests { round }, Event::TestsWritten | Event::TestsSkipped) => {
             Implementing { round: *round }
         }

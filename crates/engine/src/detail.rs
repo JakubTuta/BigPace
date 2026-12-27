@@ -322,7 +322,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
         opens_on: opens_on(&task.state),
         issue: task.issue,
         comments: commands::takes_comments(&task),
-        asks_tests: task.pr.is_some() && project.gate != Gate::Open,
+        asks_tests: (task.pr.is_some() || task.state == State::Done) && project.gate != Gate::Open,
     })
 }
 
@@ -744,7 +744,16 @@ fn actions(task: &Task) -> Vec<Action> {
             }
             list.push(delete);
         }
-        State::Done => list.push(action(Kind::Duplicate, "Duplicate")),
+        State::Done => {
+            list.push(asking(
+                Kind::RequestChanges,
+                "Request changes",
+                "What should change in the branch? Agents start from what is committed on it.",
+                "Send",
+                Input::Required,
+            ));
+            list.push(action(Kind::Duplicate, "Duplicate"));
+        }
         State::Merged | State::TakenOver { .. } => {
             list.extend(open_pr());
             list.push(action(Kind::Duplicate, "Duplicate"));
@@ -1194,7 +1203,7 @@ mod tests {
         assert_eq!(offered(State::Planning), [Pause, Stop]);
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });
         assert_eq!(offered(failing.clone()), [Retry, TakeOver, Stop]);
-        assert_eq!(offered(State::Done), [Duplicate]);
+        assert_eq!(offered(State::Done), [RequestChanges, Duplicate]);
         let taken = State::TakenOver {
             at: Box::new(State::Implementing { round: 3 }),
         };
