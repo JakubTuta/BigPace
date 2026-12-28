@@ -311,9 +311,9 @@ pub fn instructions(
     }
     if !reach.skills.is_empty() {
         text.push_str(
-            "\n# The project's skills\n\nThe project wrote step-by-step instructions for these \
-             kinds of work. Before you start work that one of them is for, open it with the \
-             skills tool and follow it where the rules above allow.\n\n",
+            "\n# Skills\n\nThere are step-by-step instructions for these kinds of work, from \
+             the project or from the person. Before you start work that one of them is for, open \
+             it with the skills tool and follow it where the rules above allow.\n\n",
         );
         for skill in &reach.skills {
             text.push_str(&format!("- {}: {}\n", skill.name, skill.description));

@@ -33,6 +33,30 @@ pub struct Skill {
     files: BTreeMap<String, String>,
 }
 
+impl Skill {
+    /// One that is not of the project: the person keeps it in the app.
+    pub fn new(
+        name: String,
+        description: String,
+        text: String,
+        files: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            name,
+            description,
+            folder: None,
+            text: shortened(text),
+            files,
+        }
+    }
+}
+
+impl Skill {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// Where a file of `.claude/` is: the folder of the project it is for, and its path under
 /// `.claude/<kind>/`.
 fn under<'a>(path: &'a str, kind: &str) -> Option<(&'a str, &'a str)> {
@@ -174,13 +198,16 @@ impl Server<'_> {
             };
         }
         let mut text = skill.text.clone();
-        if let Some(folder) = &skill.folder
-            && !skill.files.is_empty()
-        {
+        if !skill.files.is_empty() {
             let files: Vec<&str> = skill.files.keys().map(String::as_str).collect();
+            let whose = match &skill.folder {
+                Some(folder) => {
+                    format!("Its folder is {folder}/ in the project. Other files there")
+                }
+                None => "Other files of it".into(),
+            };
             text.push_str(&format!(
-                "\n\nIts folder is {folder}/ in the project. Other files there, which this tool \
-                 opens with `file`: {}",
+                "\n\n{whose}, which this tool opens with `file`: {}",
                 files.join(", ")
             ));
         }
@@ -204,8 +231,8 @@ impl Tools for Server<'_> {
             || {
                 json!([{
                     "name": OPEN,
-                    "description": "Open one of the project's skills: instructions it wrote for \
-                                    a kind of work, listed in your instructions.",
+                    "description": "Open a skill: instructions for a kind of work, listed in \
+                                    your instructions.",
                     "inputSchema": {"type": "object", "required": ["name"], "properties": {
                         "name": {"type": "string"},
                         "file": {"type": "string",

@@ -18,6 +18,7 @@ use crate::memory::Memory;
 use crate::newproject;
 use crate::queue::Queue;
 use crate::reviews::Draft;
+use crate::rules::Rule;
 use crate::settings::Settings;
 use crate::state::Event;
 use crate::stats::Run;
@@ -186,7 +187,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);
              CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY AUTOINCREMENT,
                  project TEXT NOT NULL, data TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS memory (project TEXT PRIMARY KEY, data TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS memory (project TEXT PRIMARY KEY, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 data TEXT NOT NULL);",
         )?;
         let store = Self {
             db,
@@ -439,6 +442,44 @@ impl Store {
     }
 
     /// Those notes, for an agent to be given: none where there is nothing in them.
+    /// The rules and skills, in the order they were added.
+    pub fn rules(&self) -> Result<Vec<Rule>> {
+        let mut statement = self.db.prepare("SELECT id, data FROM rules ORDER BY id")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, data) = row?;
+            let mut rule: Rule = serde_json::from_str(&data)?;
+            rule.id = id as u64;
+            Ok(rule)
+        })
+        .collect()
+    }
+
+    /// Saves a rule, giving a new one its number.
+    pub fn save_rule(&self, rule: &mut Rule) -> Result<()> {
+        let data = serde_json::to_string(rule)?;
+        if rule.id == 0 {
+            self.db
+                .execute("INSERT INTO rules (data) VALUES (?1)", params![data])?;
+            rule.id = self.db.last_insert_rowid() as u64;
+        } else {
+            let changed = self.db.execute(
+                "UPDATE rules SET data = ?2 WHERE id = ?1",
+                params![rule.id as i64, data],
+            )?;
+            anyhow::ensure!(changed == 1, "it has been removed since");
+        }
+        Ok(())
+    }
+
+    pub fn delete_rule(&self, id: u64) -> Result<()> {
+        self.db
+            .execute("DELETE FROM rules WHERE id = ?1", params![id as i64])?;
+        Ok(())
+    }
+
     pub fn notes_of(&self, project: &str) -> Result<Option<String>> {
         let memory = self.memory(project)?.unwrap_or_default();
         Ok((!memory.text.is_empty()).then_some(memory.text))

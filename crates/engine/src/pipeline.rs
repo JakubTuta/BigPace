@@ -26,6 +26,7 @@ use crate::prompts;
 use crate::protect;
 use crate::publish;
 use crate::reading::{self, For};
+use crate::rules;
 use crate::sandbox::{Profile, Sandbox};
 use crate::settings;
 use crate::skills;
@@ -292,11 +293,15 @@ impl Engine<'_> {
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
         let project = effective(&self.store.project(&task.project)?, task);
-        let own = guidelines::own(&self.store.settings()?, &project);
+        let step_of_role = rules::Step::of(role);
+        let own = rules::told(self.store, &project, step_of_role)?;
         let memory = self.store.notes_of(&project.name)?;
         let mut reach = Reach::of(self.store, &project, role)?;
         if role.looks_things_up() {
             reach.skills = skills::read(&self.repo(task), base)?;
+            reach
+                .skills
+                .extend(rules::fitting(self.store, &project, step_of_role)?);
         }
         let model = models::of_task(task, &self.store.settings()?.models, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);

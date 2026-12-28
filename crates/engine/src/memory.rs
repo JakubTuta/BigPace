@@ -12,10 +12,10 @@ use crate::agent::{AgentRunner, Reach};
 use crate::billing::{self, Pay};
 use crate::commands::COMMENT;
 use crate::errand::{self, Brief, Errand};
-use crate::guidelines;
 use crate::models::Role;
 use crate::projects;
 use crate::prompts;
+use crate::rules;
 use crate::sandbox::Sandbox;
 use crate::state::State;
 use crate::store::Store;
@@ -126,7 +126,7 @@ pub fn write(
         start: &start,
         log: logs.join(FOLDER).join(format!("{now}.jsonl")),
         reach: Reach::of(store, &project, Role::Memory)?,
-        own: guidelines::own(&store.settings()?, &project),
+        own: rules::told(store, &project, rules::Step::of(Role::Memory))?,
         // it is given them to change, not to go by
         memory: None,
         choice: None,

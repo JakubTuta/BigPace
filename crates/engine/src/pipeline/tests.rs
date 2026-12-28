@@ -807,7 +807,7 @@ fn agents_are_told_of_the_skills_the_project_has() {
     commit_to_main(&fixture, ".claude/skills/release/SKILL.md", skill);
     fixture.run();
     let told = fixture.agent.instructed.borrow()[0].clone();
-    assert!(told.contains("# The project's skills"), "{told}");
+    assert!(told.contains("# Skills"), "{told}");
     assert!(told.contains("- release: How we release\n"), "{told}");
 }
 
@@ -4738,4 +4738,59 @@ fn a_copy_goes_with_its_task_unless_it_was_edited() {
     fs::remove_file(copy.join("mine.txt")).unwrap();
     lookover::tidy(&data, &fixture.store).unwrap();
     assert!(!copy.exists());
+}
+
+#[test]
+fn rules_kept_in_the_app_reach_the_steps_they_are_for() {
+    use crate::rules::{self, Rule, Step, When};
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    for (name, when, step) in [
+        ("plan-it", When::Always, Step::Planning),
+        ("write-it", When::Always, Step::Writing),
+        ("look-up", When::Fits, Step::Review),
+        ("by-hand", When::Always, Step::ClaudeCode),
+    ] {
+        let rule = Rule {
+            name: name.into(),
+            description: "when it is needed".into(),
+            text: format!("do as {name} says"),
+            on: true,
+            when,
+            steps: vec![step],
+            ..Rule::default()
+        };
+        rules::save(&fixture.store, rule).unwrap();
+    }
+    assert_eq!(fixture.run().state, State::Done);
+
+    let told = fixture.agent.instructed.borrow();
+    assert!(told[0].contains("do as plan-it says"), "{}", told[0]);
+    assert!(!told[0].contains("write-it") && !told[0].contains("look-up"));
+    assert!(told[1].contains("do as write-it says"), "{}", told[1]);
+    assert!(
+        told[2].contains("- look-up: when it is needed"),
+        "{}",
+        told[2]
+    );
+    assert!(!told[2].contains("do as look-up says"));
+    assert!(told.iter().all(|told| !told.contains("by-hand")));
+    drop(told);
+
+    let new = crate::newtask::NewTask {
+        project: "demo".into(),
+        title: "Fix it".into(),
+        description: "Broken.".into(),
+        done_when: vec![],
+        issue: None,
+        note: String::new(),
+        copy_of: None,
+        from_branch: None,
+        finish: None,
+    };
+    let text = crate::handoff::of_new(&fixture.store, &new).unwrap().text;
+    assert!(text.contains("do as by-hand says"), "{text}");
+    assert!(!text.contains("write-it"), "{text}");
 }

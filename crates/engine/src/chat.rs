@@ -23,6 +23,7 @@ use crate::pipeline::literal_pattern;
 use crate::process::Cancel;
 use crate::prompts;
 use crate::queue::LONGEST_NAME;
+use crate::rules;
 use crate::sandbox::{Profile, Sandbox, task_paths};
 use crate::skills;
 use crate::state::State;
@@ -336,10 +337,13 @@ fn respond(
     let without = install(store, sandbox, id, &project, &repo, &head)?;
     let role = Role::Chat;
     let project_instructions = guidelines::read(&repo, &head, role)?;
-    let own = guidelines::own(&store.settings()?, &project);
+    let own = rules::told(store, &project, Some(rules::Step::Chat))?;
     let memory = store.notes_of(&project.name)?;
     let mut reach = Reach::of(store, &project, role)?;
     reach.skills = skills::read(&repo, &head)?;
+    reach
+        .skills
+        .extend(rules::fitting(store, &project, Some(rules::Step::Chat))?);
     let instructions = prompts::instructions(
         role,
         false,

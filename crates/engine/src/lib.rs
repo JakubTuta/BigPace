@@ -42,6 +42,7 @@ pub mod publish;
 pub mod queue;
 mod reading;
 pub mod reviews;
+pub mod rules;
 pub mod runtime;
 pub mod sandbox;
 pub mod settings;

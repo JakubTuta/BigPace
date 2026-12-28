@@ -113,7 +113,9 @@ fn ask<T: DeserializeOwned>(
     let project_instructions = guidelines::read(&folder, &trusted, role)?;
     let mut reach = errand.reach.clone();
     if role.looks_things_up() {
-        reach.skills = skills::read(&folder, &trusted)?;
+        // the person's own come after the project's
+        let theirs = std::mem::replace(&mut reach.skills, skills::read(&folder, &trusted)?);
+        reach.skills.extend(theirs);
     }
     let mut request = |billing| -> Result<AgentRequest> {
         Ok(AgentRequest {

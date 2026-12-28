@@ -7,11 +7,11 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 
 use crate::github::Forge;
-use crate::guidelines;
 use crate::newtask::NewTask;
 use crate::pipeline::effective;
 use crate::projects;
 use crate::prompts;
+use crate::rules::{self, Step};
 use crate::sandbox::Sandbox;
 use crate::state::State;
 use crate::store::Store;
@@ -165,8 +165,16 @@ fn message(
         );
         text.push_str(&reports);
     }
-    if let Some(own) = guidelines::own(&store.settings()?, project) {
+    if let Some(own) = rules::told(store, project, Some(Step::ClaudeCode))? {
         text.push_str(&format!("\n# My instructions\n{own}"));
+    }
+    // Claude Code has no tool of the app's to open these with, so they are written out
+    let fitting = rules::fitting(store, project, Some(Step::ClaudeCode))?;
+    if !fitting.is_empty() {
+        text.push_str("\n# Use these where they fit the work\n");
+        for skill in &fitting {
+            text.push_str(&format!("\n## {}\n\n{}\n", skill.name, skill.text().trim()));
+        }
     }
     if let Some(notes) = store.notes_of(&project.name)? {
         text.push_str(&format!(

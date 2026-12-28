@@ -10,10 +10,10 @@ use crate::agent::{AgentRunner, Reach};
 use crate::diff;
 use crate::errand::{self, Brief, Errand};
 use crate::github::{Forge, Requested, quiet};
-use crate::guidelines;
 use crate::inbox;
 use crate::models::Role;
 use crate::prompts;
+use crate::rules;
 use crate::sandbox::Sandbox;
 use crate::store::Store;
 
@@ -156,7 +156,8 @@ pub fn draft(
     ensure!(pull.state == "OPEN", "pull request {number} is not open");
     let head = outside.forge.fetch_pull(&project.repo, number)?;
     let base = outside.forge.fetch(&project.repo, &pull.base)?;
-    let reach = Reach::of(store, &project, Role::Review)?;
+    let mut reach = Reach::of(store, &project, Role::Review)?;
+    reach.skills = rules::fitting(store, &project, rules::Step::of(Role::Review))?;
     let errand = Errand {
         role: Role::Review,
         folder: FOLDER,
@@ -164,7 +165,7 @@ pub fn draft(
         start: &head,
         log: logs.join(FOLDER).join(format!("{number}.jsonl")),
         reach,
-        own: guidelines::own(&store.settings()?, &project),
+        own: rules::told(store, &project, rules::Step::of(Role::Review))?,
         memory: store.notes_of(&project.name)?,
         choice: None,
         schema: None,
