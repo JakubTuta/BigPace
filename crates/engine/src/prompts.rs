@@ -16,13 +16,18 @@ how often does this run, and with how much data? What runs at the same time, and
 data with it? What happens when something it depends on fails? Which existing part should it \
 resemble?";
 
-/// Said to the reviewer: the same four, asked of what was built.
-const REVIEW_QUESTIONS: &str = " Check the change against four questions too: how often it runs \
-and with how much data, such as one request at a time where one would do for all; what runs at \
-the same time and shares files or data with it; what happens when something it depends on fails; \
-and whether it works the way the existing part it resembles does. A real defect found this way \
-is blocking, also where older code does the same. A test of how documentation or comments are \
-worded is a defect.";
+/// Said to the reviewer: how to judge, and the planner's four questions asked of what was built.
+/// Measure a change to it with `bigpace bench review`.
+const REVIEW_QUESTIONS: &str = " Before you call a \"Done when\" item met, try to make it false, \
+with input or state the app allows but its author may not have had in mind: none, one and many of \
+a thing, two things that share something, text untidier than expected, a step that fails halfway. \
+Run it where you can. An item that fails that way is not met. Whether a defect is blocking goes by \
+what it does when it happens, not by how seldom that is. Check the change against four questions \
+too: how often it runs and with how much data, such as one request at a time where one would do \
+for all; what runs at the same time and shares files or data with it; what happens when something \
+it depends on fails; and whether it works the way the existing part it resembles does. A real \
+defect found this way is blocking, also where older code does the same. A test of how \
+documentation or comments are worded is a defect.";
 
 /// Said to the roles that write code.
 const LIKE_THE_PROJECT: &str = " Write code that reads like the code around it: the same naming, \
