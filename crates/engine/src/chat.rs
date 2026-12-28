@@ -19,10 +19,11 @@ use crate::guidelines;
 use crate::models::Role;
 use crate::newtask::{self, InTurn, NewTask};
 use crate::overview;
+use crate::pipeline::literal_pattern;
 use crate::process::Cancel;
 use crate::prompts;
 use crate::queue::LONGEST_NAME;
-use crate::sandbox::Sandbox;
+use crate::sandbox::{Profile, Sandbox, task_paths};
 use crate::skills;
 use crate::state::State;
 use crate::store::Store;
@@ -57,6 +58,12 @@ pub struct Chat {
     /// Whether it has a folder in the sandbox.
     #[serde(default)]
     pub folder: bool,
+    /// The commit the project's setup command last ran at, in that folder.
+    #[serde(default)]
+    pub set_up: Option<String>,
+    /// What is being done before the agent can start, to show.
+    #[serde(default)]
+    pub preparing: Option<String>,
     /// When something was last said.
     pub updated: u64,
 }
@@ -134,6 +141,8 @@ pub(crate) fn of_question(project: String, data: &str) -> Result<Chat> {
         ],
         session: None,
         folder: false,
+        set_up: None,
+        preparing: None,
         updated: old.at,
     })
 }
@@ -226,6 +235,8 @@ pub fn begin(store: &Store, logs: &Path, message: Message, now: u64) -> Result<P
                 turns: vec![said],
                 session: None,
                 folder: false,
+                set_up: None,
+                preparing: None,
                 updated: now,
             };
             store.add_chat(&mut chat)?;
@@ -260,6 +271,7 @@ pub fn answer(
     };
     store.update_chat(id, |chat| {
         chat.turns.push(turn);
+        chat.preparing = None;
         Ok(())
     })?;
     // the answer is kept: what can't be tidied now is tidied another time
@@ -273,13 +285,13 @@ struct Answer {
     tasks: Vec<Proposal>,
 }
 
-/// Brings the chat's folder to the newest of the base branch, with nothing left in it of what
-/// an earlier answer's commands wrote.
+/// Brings the chat's folder to the newest of the base branch, without what an earlier answer's
+/// commands changed. Ignored files stay: what setup installed is among them.
 fn refresh(sandbox: &dyn Sandbox, folder: &str, project: &Project) -> Result<()> {
     let base = format!("refs/heads/{}", project.base);
     sandbox.receive(folder, &project.repo, &[(&base, "base")])?;
     sandbox.git(folder, &["reset", "-q", "--hard", "refs/bigpace/base"])?;
-    sandbox.git(folder, &["clean", "-qfdx"])?;
+    sandbox.git(folder, &["clean", "-qfd"])?;
     Ok(())
 }
 
@@ -309,6 +321,7 @@ fn respond(
         store.update_chat(id, |chat| {
             chat.folder = true;
             chat.session = None;
+            chat.set_up = None;
             Ok(())
         })?;
     }
@@ -320,11 +333,7 @@ fn respond(
     let head = repo
         .head()
         .with_context(|| format!("could not read {}", project.base))?;
-    let wanted = tools::wanted(&|file| repo.show(&head, file));
-    if !wanted.is_empty() {
-        let got = sandbox.tools(&name, &wanted)?;
-        ensure!(got.ok, "could not get {}: {}", wanted.join(" "), got.output);
-    }
+    let without = install(store, sandbox, id, &project, &repo, &head)?;
     let role = Role::Chat;
     let project_instructions = guidelines::read(&repo, &head, role)?;
     let own = guidelines::own(&store.settings()?, &project);
@@ -350,6 +359,7 @@ fn respond(
             &messages(&chat.turns),
             session.is_none().then(|| retold(&chat.turns)).as_deref(),
             &made,
+            without.as_deref(),
         );
         let mut request = |billing| -> Result<AgentRequest> {
             Ok(AgentRequest {
@@ -388,12 +398,17 @@ fn respond(
             AgentEnd::Ok(value) => {
                 let answer: Answer =
                     serde_json::from_value(value).context("the answer has the wrong shape")?;
+                let (work, ..) = task_paths(&name);
+                let ours = |text: &str| from_the_top(text, &work);
                 let mut tasks = answer.tasks;
                 for proposal in &mut tasks {
                     proposal.task = None;
+                    proposal.title = ours(&proposal.title);
+                    proposal.description = ours(&proposal.description);
+                    proposal.done_when = proposal.done_when.iter().map(|one| ours(one)).collect();
                 }
                 return Ok(Turn::Agent {
-                    answer: answer.answer.trim().into(),
+                    answer: ours(answer.answer.trim()),
                     tasks,
                     looked_up: report.looked_up,
                     unreached: report.unreached,
@@ -407,6 +422,69 @@ fn respond(
             AgentEnd::Blocked(why) | AgentEnd::Failed(why) | AgentEnd::Unpaid(why) => bail!(why),
         }
     }
+}
+
+/// An agent may name files by where the chat's folder is. A task's agent works in another.
+fn from_the_top(text: &str, work: &str) -> String {
+    text.replace(&format!("{work}/"), "")
+        .replace(work, "the project's folder")
+}
+
+/// Gets the toolchains the project asks for and runs its setup command, for a folder that is
+/// new or whose code has moved on. A failure doesn't keep the question from being answered: what
+/// comes back tells the agent what it is without.
+fn install(
+    store: &Store,
+    sandbox: &dyn Sandbox,
+    id: u64,
+    project: &Project,
+    repo: &Repo,
+    head: &str,
+) -> Result<Option<String>> {
+    if store.chat(id)?.set_up.as_deref() == Some(head) {
+        return Ok(None);
+    }
+    let preparing = |what: Option<&str>| {
+        store.update_chat(id, |chat| {
+            chat.preparing = what.map(Into::into);
+            Ok(())
+        })
+    };
+    let mut without = None;
+    let wanted = tools::wanted(&|file| repo.show(head, file));
+    if !wanted.is_empty() {
+        preparing(Some(&format!("Getting {}", wanted.join(" "))))?;
+        let got = sandbox.tools(&repo.task, &wanted)?;
+        if !got.ok {
+            without = Some(format!("Couldn't get {}.", wanted.join(" ")));
+        }
+    }
+    if let Some(setup) = &project.checks.setup {
+        preparing(Some("Installing dependencies"))?;
+        let ran = sandbox.run(&repo.task, Profile::Setup, setup)?;
+        // what installing left behind stays from one message to the next
+        let left: String = repo
+            .untracked()?
+            .split_terminator('\0')
+            .map(literal_pattern)
+            .collect();
+        sandbox.exclude(&repo.task, &left)?;
+        sandbox.git(&repo.task, &["checkout", "-q", "--", "."])?;
+        if !ran.ok {
+            let from = ran.output.char_indices().rev().nth(1_500);
+            let end = &ran.output[from.map_or(0, |(at, _)| at)..];
+            without = Some(format!(
+                "The project's setup command, `{setup}`, failed, so dependencies may be \
+                 missing. It ended:\n{end}"
+            ));
+        }
+    }
+    preparing(None)?;
+    store.update_chat(id, |chat| {
+        chat.set_up = Some(head.into());
+        Ok(())
+    })?;
+    Ok(without)
 }
 
 /// What has been said since the last answer: a message that got none is said again.
@@ -522,6 +600,12 @@ pub fn delete(store: &Store, sandbox: &dyn Sandbox, logs: &Path, id: u64) -> Res
     Ok(())
 }
 
+/// How many chats are being answered now.
+pub fn answering(store: &Store, logs: &Path) -> Result<usize> {
+    let chats = store.chats()?;
+    Ok(chats.iter().filter(|chat| running(logs, chat.id)).count())
+}
+
 /// A line of the list of chats.
 #[derive(Debug, Serialize)]
 pub struct Row {
@@ -575,6 +659,9 @@ pub fn view(store: &Store, logs: &Path, id: u64) -> Result<View> {
     let chat = store.chat(id)?;
     let doing = running
         .then(|| {
+            if chat.preparing.is_some() {
+                return chat.preparing.clone();
+            }
             let name = folder(id);
             let log = logs
                 .join(&name)

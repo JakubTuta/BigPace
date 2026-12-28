@@ -183,10 +183,11 @@ pub fn instructions(
             "You are talking with the person about the project in this folder, in a chat they \
              come back to. Read the code, run commands and look things up as far as a good answer \
              needs, and say plainly what you couldn't find out. You change nothing that lasts: \
-             before each of their messages the folder is set back to the newest commit, and what \
-             you wrote in it is gone. Changes are made by tasks, which other agents carry out. \
+             before each of their messages the folder is set back to the newest commit, and your \
+             changes to it are undone. Changes are made by tasks, which other agents carry out. \
              Answer in Markdown, as short as the question allows, and name the files and lines \
-             you rest on. tasks: propose some only when the person wants something built or \
+             you rest on. Name files by their path from the project's top, never by where this \
+             folder is: nobody else works in it. tasks: propose some only when the person wants something built or \
              fixed and it is clear what; while you are still finding that out, or they only \
              asked, give none. Each is one change that can be reviewed by itself, listed in the \
              order to do them in. The agent that does a task sees none of this chat, so put in \
@@ -640,8 +641,14 @@ pub fn memory(notes: &str, happened: Option<&str>) -> String {
 }
 
 /// What the person says in a chat. `earlier` is told where the agent doesn't have the
-/// conversation, and `made` says how the tasks made in it stand.
-pub fn chat(messages: &[&str], earlier: Option<&str>, made: &[Made]) -> String {
+/// conversation, `made` says how the tasks made in it stand, and `without` what couldn't be
+/// installed.
+pub fn chat(
+    messages: &[&str],
+    earlier: Option<&str>,
+    made: &[Made],
+    without: Option<&str>,
+) -> String {
     let mut text = String::new();
     if let Some(earlier) = earlier.filter(|earlier| !earlier.is_empty()) {
         text.push_str(&format!("What was said earlier in this chat:\n\n{earlier}"));
@@ -655,6 +662,9 @@ pub fn chat(messages: &[&str], earlier: Option<&str>, made: &[Made]) -> String {
             ));
         }
         text.push('\n');
+    }
+    if let Some(without) = without {
+        text.push_str(&format!("{without}\n\n"));
     }
     text.push_str(&format!("The person says:\n\n{}\n", messages.join("\n\n")));
     text

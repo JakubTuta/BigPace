@@ -145,8 +145,9 @@ pub fn notices(before: &Overview, after: &Overview) -> Vec<Notice> {
         .collect()
 }
 
-/// What to ask before quitting, if that would leave work standing.
-pub fn quit_question(store: &Store) -> Result<Option<String>> {
+/// What to ask before quitting, if that would leave work standing. `answering` is how many
+/// chats are being answered now.
+pub fn quit_question(store: &Store, answering: usize) -> Result<Option<String>> {
     let unfinished = store
         .tasks()?
         .iter()
@@ -158,12 +159,19 @@ pub fn quit_question(store: &Store) -> Result<Option<String>> {
                     && (task.queue.is_some() || task.start_at.is_some()))
         })
         .count();
-    Ok(match unfinished {
+    let tasks = match unfinished {
         0 => None,
         1 => Some("1 task isn't finished. It stands still until you open Big Pace again.".into()),
         many => Some(format!(
             "{many} tasks aren't finished. They stand still until you open Big Pace again."
         )),
+    };
+    let chats =
+        (answering > 0).then_some("A chat is still being answered: quitting loses that answer.");
+    Ok(match (tasks, chats) {
+        (tasks, None) => tasks,
+        (None, Some(chats)) => Some(chats.into()),
+        (Some(tasks), Some(chats)) => Some(format!("{tasks} {chats}")),
     })
 }
 

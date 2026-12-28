@@ -42,7 +42,9 @@ fn answer(pending: Pending, cancel: Cancel) {
         let answered = (|| {
             let data = store::data_folder()?;
             let store = open_store()?;
-            let sandbox = runtime::sandbox(&data);
+            let mut sandbox = runtime::sandbox(&data);
+            // Stop ends an installation too
+            sandbox.cancel = cancel.clone();
             let agent = ClaudeCli {
                 cancel: cancel.clone(),
             };

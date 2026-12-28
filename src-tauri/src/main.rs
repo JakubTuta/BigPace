@@ -21,6 +21,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use bigpace_engine::actions;
 use bigpace_engine::billing::Billing;
+use bigpace_engine::chat;
 use bigpace_engine::claude;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
@@ -68,7 +69,11 @@ fn new_task(app: &AppHandle) {
 
 /// Quits, asking first if work would be left standing.
 fn ask_to_quit(app: &AppHandle) {
-    match open_store().and_then(|store| notices::quit_question(&store)) {
+    let question = open_store().and_then(|store| {
+        let logs = store::data_folder()?.join("logs");
+        notices::quit_question(&store, chat::answering(&store, &logs)?)
+    });
+    match question {
         Ok(Some(question)) => {
             show(app);
             let _ = app.emit("quit-asked", question);

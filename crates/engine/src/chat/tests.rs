@@ -244,6 +244,72 @@ fn a_chat_goes_on_with_its_conversation_on_the_newest_code() {
 }
 
 #[test]
+fn dependencies_are_installed_for_a_new_folder_and_again_only_for_new_code() {
+    let fixture = Fixture::new();
+    let setup = |command: &str| {
+        let mut project = fixture.store.project("demo").unwrap();
+        project.checks.setup = Some(command.into());
+        fixture.store.save_project(&project).unwrap();
+    };
+    // the fake sandbox leaves a file behind, as installing does
+    setup("install");
+    let chat = fixture.say(None, "Where?", answers("There."));
+    let installed = fixture.file(chat.id, "test-output żółć.log");
+    assert!(installed.exists());
+    let first = chat.set_up.clone();
+    assert!(first.is_some() && chat.preparing.is_none());
+
+    // the same code: what was installed stays, and nothing is run again
+    fs::remove_file(&installed).unwrap();
+    let chat = fixture.say(Some(chat.id), "And?", answers("Yes."));
+    assert!(!installed.exists());
+    assert_eq!(chat.set_up, first);
+
+    commit(&fixture.repo(), "new.rs", "fn new() {}");
+    let chat = fixture.say(Some(chat.id), "Now?", answers("Yes."));
+    assert!(installed.exists());
+    assert_ne!(chat.set_up, first);
+    fixture.say(Some(chat.id), "Kept?", answers("Yes."));
+    assert!(installed.exists(), "what was installed is kept");
+
+    // a setup that fails is told of, and the question is still answered
+    setup("test");
+    fs::create_dir_all(fixture.repo().join("tests")).unwrap();
+    commit(&fixture.repo(), "tests/expected.txt", "hello");
+    let chat = fixture.say(Some(chat.id), "Still?", answers("Yes."));
+    assert!(matches!(chat.turns.last(), Some(Turn::Agent { .. })));
+    let last = fixture.agent.asked.borrow().len() - 1;
+    assert!(fixture.agent.said(last).contains("`test`, failed"));
+}
+
+#[test]
+fn quitting_while_a_chat_is_answered_is_asked_about() {
+    let fixture = Fixture::new();
+    let logs = fixture.logs();
+    let pending = fixture.begin(None, "Where?", 1).unwrap();
+    assert_eq!(answering(&fixture.store, &logs).unwrap(), 1);
+    let question = crate::notices::quit_question(&fixture.store, 1).unwrap();
+    assert!(question.unwrap().contains("chat"));
+    fixture.answer(pending, answers("There."), &Cancel::default());
+    assert_eq!(answering(&fixture.store, &logs).unwrap(), 0);
+}
+
+#[test]
+fn an_answer_names_files_from_the_project_not_from_the_chat_s_folder() {
+    let fixture = Fixture::new();
+    let task = json!({"title": "Docs", "description": "Add /home/agent/work/chat-1/README.md",
+        "done_when": ["/home/agent/work/chat-1 has a README.md"]});
+    let answer = json!({"answer": "See `/home/agent/work/chat-1/src/a.rs:2`.", "tasks": [task]});
+    let chat = fixture.say(None, "Where?", Run::Answers(answer));
+    let Some(Turn::Agent { answer, tasks, .. }) = chat.turns.last() else {
+        panic!("no answer");
+    };
+    assert_eq!(answer, "See `src/a.rs:2`.");
+    assert_eq!(tasks[0].description, "Add README.md");
+    assert_eq!(tasks[0].done_when, ["the project's folder has a README.md"]);
+}
+
+#[test]
 fn a_message_that_got_no_answer_is_said_again() {
     let fixture = Fixture::new();
     let chat = fixture.say(None, "Where?", Run::Fails("it broke"));

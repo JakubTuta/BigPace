@@ -23,6 +23,10 @@ that followed was left to you.
   them in a queue. They then go the usual way, confirmations included.
 - A task in a queue keeps the place it was made in while its setup waits for you, and those
   behind it wait.
+- Ordered tasks build on each other. Where the one before left a kept branch that the base
+  branch doesn't have, the next starts from it, and its agents are told it is finished work.
+- The project's setup command runs in a chat's folder when the folder is new or the base branch
+  has moved, and what it installs stays between messages.
 - Earlier questions became chats.
 
 ## Why
@@ -34,6 +38,8 @@ that followed was left to you.
 ## Consequences
 
 - A chat can't be asked to edit a file: it proposes a task.
-- Dependencies aren't installed in a chat's folder, so tests may not run there.
+- The first answer of a chat takes as long as installing does.
+- Ordered tasks in a project that keeps branches make branches stacked on each other: merging
+  the last brings in all.
 - Stopping an answer ends it; nothing of it is kept but that you stopped it.
 - A chat that is being answered when the app is closed gets no answer.

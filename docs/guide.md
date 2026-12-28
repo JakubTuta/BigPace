@@ -79,9 +79,9 @@ The **Chat** page is where you talk about a project: how something works, how yo
 - **New chat**, pick the project, the **model** and the **effort**, and write. You can change model and effort between messages. A new chat starts with what you chose last.
 - While it answers, a line says what it is doing, and **Stop** ends it. You can do other things meanwhile.
 - A follow-up goes on with the same conversation, on the newest code.
-- When you agree on work, the answer ends with **proposed tasks**. **Start** makes one and sets it up: a [trusted](#trusted-projects) project's runs straight through, others wait for you to check the setup. **Edit** opens New task filled in. **Start all in order** puts them in a queue, where each waits for the one before.
+- When you agree on work, the answer ends with **proposed tasks**. **Start** makes one and sets it up: a [trusted](#trusted-projects) project's runs straight through, others wait for you to check the setup. **Edit** opens New task filled in. **Start all in order** puts them in a queue, where each waits for the one before and builds on its work: in a project that keeps branches, it starts from that one's branch, so merging the last branch brings in them all.
 
-It uses your plan like any agent, and Opus, Fable or a high effort use more of it. Dependencies aren't installed for a chat, so it may not be able to run your tests. **Delete** forgets a chat; tasks made in it stay. From the command line: `bigpace ask`.
+It uses your plan like any agent, and Opus, Fable or a high effort use more of it. The project's setup command installs what it needs, for the first message and again when the code has moved on. **Delete** forgets a chat; tasks made in it stay. From the command line: `bigpace ask`.
 
 ## Trusted projects
 
