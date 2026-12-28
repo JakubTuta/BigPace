@@ -38,6 +38,8 @@ pub trait Sandbox {
     fn tools(&self, task: &str, tools: &[String]) -> Result<CommandResult>;
     /// A project command: setup or a check. A failing command is a result, not an error.
     fn run(&self, task: &str, profile: Profile, command: &str) -> Result<CommandResult>;
+    /// A picture an agent took in the task, if there is one of that name.
+    fn picture(&self, task: &str, name: &str) -> Result<Option<Vec<u8>>>;
     /// Writes a file into the task folder.
     fn put(&self, task: &str, path: &str, content: &[u8]) -> Result<()>;
     /// Patterns that are never committed.
@@ -172,6 +174,14 @@ impl Sandbox for WslSandbox {
             ok: finished.ok(),
             output,
         })
+    }
+
+    fn picture(&self, task: &str, name: &str) -> Result<Option<Vec<u8>>> {
+        let mut command = wsl("bigpace-task");
+        command.args(["picture", task, name]);
+        let (finished, bytes) = capture(command, b"", GIT_LIMIT, &Cancel::default())?;
+        // a name that leads nowhere is no picture, and nothing to stop for
+        Ok(finished.ok().then_some(bytes))
     }
 
     fn put(&self, task: &str, path: &str, content: &[u8]) -> Result<()> {

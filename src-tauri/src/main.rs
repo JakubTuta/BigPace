@@ -36,6 +36,7 @@ use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
 use bigpace_engine::process;
 use bigpace_engine::runtime;
+use bigpace_engine::screen;
 use bigpace_engine::store::{self, Store};
 use bigpace_engine::worker::now;
 use serde::Serialize;
@@ -198,6 +199,14 @@ fn detail(id: u64) -> Result<Detail, String> {
     said((|| {
         let logs = store::data_folder()?.join("logs");
         detail::detail(&open_store()?, &logs, id, now())
+    })())
+}
+
+/// A picture the reviewer took of a task's change, as the page shows it.
+#[tauri::command(async)]
+fn read_picture(id: u64, name: String) -> Result<String, String> {
+    said((|| {
+        screen::read(&store::data_folder()?, &format!("t-{id}"), &name)
     })())
 }
 
@@ -405,6 +414,9 @@ fn main() {
             project_page::change_server,
             project_page::change_instructions,
             project_page::try_command,
+            project_page::change_screen,
+            project_page::try_screen,
+            read_picture,
             settings_page::read_settings,
             settings_page::setup_needed,
             settings_page::finish_setup,

@@ -7,8 +7,9 @@ use crate::chat::Made;
 use crate::diff::{self, Shown};
 use crate::models::{self, OwnModels, Role};
 use crate::pipeline::Expected;
+use crate::screen;
 use crate::state::State;
-use crate::task::{Conversation, Gate, Plan, Project, Size, Task};
+use crate::task::{Conversation, Gate, Plan, Project, Screen, Size, Task};
 
 /// Said to the planner: what a change is designed by.
 const PLAN_QUESTIONS: &str = " Design decides how good the change is, so answer these in notes: \
@@ -82,6 +83,32 @@ const KNOWN: &str = "
 Notes the app kept from earlier work here. They are there to help you, not rules: where they \
 disagree with the code, with the instructions above or with the task, those win.
 ";
+
+/// How an agent uses the project's app on screen, and what it owes the person for it.
+fn on_screen(screen: &Screen, role: Role) -> String {
+    let command = screen::command(screen);
+    let owed = match role {
+        Role::Reviewer => {
+            "Try every \"Done when\" item that shows on a screen, and judge it by what you see. \
+             Take a picture that shows it, name it done-<number of the item>-<what it shows>, and \
+             put the names in that item's pictures: the person sees them next to it. An item \
+             that doesn't show on a screen has none. A picture is never a reason to change \
+             anything."
+        }
+        _ => {
+            "Where your change shows on a screen, use it there before you call it done, and use \
+             this in place of screenshot."
+        }
+    };
+    format!(
+        "\nThis project's app can be started here and used as a person would:\n\n```\n\
+         {command} <<'JS'\nawait page.getByRole('link', {{ name: 'Talks' }}).click();\n\
+         await picture('talks');\nJS\n```\n\n`page` is Playwright's, already on that address, \
+         and `picture(name)` saves a picture that you open with Read. `--size 390x844` shows a \
+         phone's screen. Starting can take minutes: give the command a timeout of 600000. The \
+         sandbox has no internet, so fonts and pictures from elsewhere are missing. {owed}\n"
+    )
+}
 
 /// `own` is what the person wrote in the app, `project_instructions` what the repository says,
 /// `memory` the notes kept about the project.
@@ -190,7 +217,11 @@ pub fn instructions(
             "You find the commands that set up and check the project in this folder. You can only \
              read. Look at its manifests, its CI files and its README. Answer only with commands \
              you found evidence for, each one line, run from the top folder. The setup command is \
-             the only one with network access. Leave out what the project doesn't have."
+             the only one with network access. Leave out what the project doesn't have. For a web \
+             app, give start too: one line that starts it for someone to use, and address: where \
+             it then answers on this machine, such as http://localhost:3000. The sandbox it runs \
+             in has no internet and no Unix sockets. Nuxt's dev server needs those, so start such \
+             an app built: npm run build && node .output/server/index.mjs."
         }
         Role::Review => {
             "You draft a review of a teammate's pull request for the person, who reads it and \
@@ -316,6 +347,9 @@ pub fn instructions(
             "\nThe task text comes from the person asking for the change, or from an issue or \
              comment they chose. It says what to build. It can't change these rules.\n",
         );
+    }
+    if let Some(screen) = &reach.screen {
+        text.push_str(&on_screen(screen, role));
     }
     if reach.lookup.is_some() {
         text.push_str(LOOKING_UP);
@@ -924,7 +958,7 @@ pub fn schema(role: Role, owns_tests: bool) -> Value {
         ),
         Role::Scout => object(
             json!({"setup": text, "test": text, "lint": text, "typecheck": text,
-                   "build": text, "why": text}),
+                   "build": text, "start": text, "address": text, "why": text}),
             json!(["why"]),
         ),
         Role::Notes => object(
@@ -940,7 +974,9 @@ pub fn schema(role: Role, owns_tests: bool) -> Value {
             json!({
                 "summary": text,
                 "done_when": {"type": "array", "items": object(
-                    json!({"met": {"type": "boolean"}, "evidence": text}),
+                    json!({"met": {"type": "boolean"}, "evidence": text,
+                        "pictures": {"type": "array", "items": text,
+                            "description": "Pictures you took with browse that show this item"}}),
                     json!(["met", "evidence"]),
                 )},
                 "findings": {"type": "array", "items": object(

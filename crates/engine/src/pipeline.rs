@@ -29,6 +29,7 @@ use crate::publish;
 use crate::reading::{self, For};
 use crate::rules;
 use crate::sandbox::{Profile, Sandbox};
+use crate::screen;
 use crate::settings;
 use crate::skills;
 use crate::state::{Event, Need, State, transition};
@@ -1463,6 +1464,19 @@ impl Engine<'_> {
             }
             None => None,
         };
+        let screen = self.store.project(&task.project)?.screen;
+        // Only the reviewer's own pictures count. A run that goes on keeps the ones it took.
+        let step = format!("{:?}", task.state);
+        if screen.is_some()
+            && task
+                .answered
+                .as_ref()
+                .is_none_or(|before| before.step != step)
+            && self.store.session(task.id, &step)?.is_none()
+        {
+            let clear = "rm -rf .bigpace-screenshots";
+            self.sandbox.run(&task.key(), Profile::Checks, clear)?;
+        }
         let answer = self.ask(task, Role::Reviewer, prompt, again, false);
         self.restore_folder(task)?;
         let mut review: Review = match answer? {
@@ -1477,6 +1491,11 @@ impl Engine<'_> {
         }
         for finding in &mut review.findings {
             finding.tests |= protect::is_test_file(finding.path());
+        }
+        match (screen, self.store.folder()) {
+            (Some(_), Some(data)) => screen::keep(self.sandbox, data, &task.key(), &mut review)?,
+            // nothing was there to take them with, or nowhere to keep them
+            _ => review.done_when.iter_mut().for_each(|v| v.pictures.clear()),
         }
         // only a tester's own tests are kept from the implementer
         let gated = project.tester_writes(task.size);

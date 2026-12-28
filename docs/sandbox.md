@@ -6,7 +6,7 @@ Agents and checks run in a dedicated WSL2 distribution, `bigpace` (Ubuntu 24.04)
 
 From Git Bash: `bash scripts/sandbox/provision.sh`. Safe to run again. Then sign Claude Code in once: `wsl -d bigpace --cd "~"`, then `claude auth login`. To pay with API credits, save a key in the app under **Settings > Billing**.
 
-Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1, Chrome headless shell 159.0.8154.112), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
+Versions and checksums are pinned in `scripts/sandbox/setup.sh` (Node 26.15.1, Claude Code 2.1.355, sandbox-runtime 0.0.84, Rust 1.100.1, Chrome headless shell 159.0.8154.112, Playwright core 1.66.1), and in `tools.sh` for uv 0.14.0 and Poetry 2.5.3. Claude Code doesn't update itself there.
 
 ## Check that it still holds
 
@@ -65,6 +65,8 @@ What is built in (Node, Python, Rust, npm, pip) is used unless the project asks 
 
 `screenshot` (`screenshot.sh`) takes a picture of a web page with the headless browser in `/opt/bigpace-browser`, for an agent to open with Read ([0049](decisions/0049-agents-look-at-screens.md)). It runs inside the command sandbox, so it reaches this machine only. The browser's own sandbox is off, as it needs what the command sandbox doesn't give. The pictures go to `.bigpace-screenshots` in the task folder, which ignores itself for git.
 
+`browse` (`browse.js`) does the same with a script that clicks and types, through Playwright's core library in `/opt/bigpace-playwright` ([0072](decisions/0072-agents-use-the-app-like-a-person.md)). Both are root-owned. The sandbox has no Unix sockets, so an app's server that needs one fails to start.
+
 ## Holes found while testing, and how they are closed
 
 | Found | Why it mattered | Fix |
@@ -122,6 +124,7 @@ The sandbox holds only if the engine keeps to these. It does so through `crates/
 - Files in `~/work/<task>`, git folder in `~/git/<task>` (`git init --separate-git-dir`). Not worktrees: they share hooks and config.
 - A review draft reads a pull request in a folder of its own, `review`, removed afterwards. Run nothing in it.
 - Claude keeps each task's conversations in `~/.claude/projects/-home-agent-work-<task>`. They hold project code, so `bigpace-task` deletes them with the task.
+- A picture to show the person is read with `bigpace-task picture`, inside a sandbox that holds only the task folder, and checked to be a PNG of a sensible size.
 - All git on a task goes through `bigpace-git <task> …`. Exit code 65 means a nested repository that git would look into: the task becomes *Needs you*. Submodules are therefore not supported. One in an ignored folder with no tracked files, such as a test's scratch repository in build output, is accepted, so never make git look into ignored folders (`add -f`, `clean -x`).
 - A file the person named for tests (`bigpace-task put`) is written inside a sandbox that holds only the task folder, so a link planted there leads nowhere. After every `git add -A` it is unstaged, so editing `.gitignore` can't get it committed.
 - Move commits out with `bigpace-git <task> bundle create - <range>`, then push from Windows.

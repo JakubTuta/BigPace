@@ -1,9 +1,10 @@
 // The six tabs of the task page and what their boxes hold.
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
-import type { Block, Part, PartId, Round, Tab, TabId } from './api';
+import { readPicture, type Block, type Part, type PartId, type Round, type Tab, type TabId } from './api';
 import { Comments } from './Comments';
 import { Icon, type IconName } from './Icon';
+import { Picture } from './Picture';
 import { Words } from './Words';
 
 const roundIcons: Record<Round['result'], IconName> = {
@@ -93,7 +94,22 @@ function Timeline({ moments }: { moments: Extract<Block, { kind: 'timeline' }>['
   );
 }
 
-function Criteria({ criteria }: { criteria: Extract<Block, { kind: 'criteria' }>['criteria'] }) {
+/** A picture the reviewer took, once it has been read. */
+function Proof({ task, name }: { task: number; name: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    // one that is gone leaves its place empty: the verdict's words still stand
+    readPicture(task, name).then(setSrc, () => setSrc(null));
+  }, [task, name]);
+  return src && <Picture src={src} name={name} />;
+}
+
+interface CriteriaProps {
+  task: number;
+  criteria: Extract<Block, { kind: 'criteria' }>['criteria'];
+}
+
+function Criteria({ task, criteria }: CriteriaProps) {
   return (
     <ul className="criteria">
       {criteria.map((item, index) => (
@@ -115,6 +131,13 @@ function Criteria({ criteria }: { criteria: Extract<Block, { kind: 'criteria' }>
                 <Words text={item.evidence ?? ''} />
               </p>
             )}
+            {item.pictures.length > 0 && (
+              <div className="pictures">
+                {item.pictures.map((name) => (
+                  <Proof key={name} task={task} name={name} />
+                ))}
+              </div>
+            )}
           </div>
         </li>
       ))}
@@ -129,7 +152,12 @@ export interface Sending {
   onDone: (message: string) => void;
 }
 
-function Content({ block }: { block: Exclude<Block, { kind: 'comments' | 'setup' }> }) {
+interface ContentProps {
+  block: Exclude<Block, { kind: 'comments' | 'setup' }>;
+  task: number;
+}
+
+function Content({ block, task }: ContentProps) {
   switch (block.kind) {
     case 'text':
       return (
@@ -190,7 +218,7 @@ function Content({ block }: { block: Exclude<Block, { kind: 'comments' | 'setup'
         </ul>
       );
     case 'criteria':
-      return <Criteria criteria={block.criteria} />;
+      return <Criteria task={task} criteria={block.criteria} />;
     case 'description':
       return <Description text={block.text} />;
     case 'notes':
@@ -255,7 +283,7 @@ function Box({ part, open, fresh, onToggle, sending }: BoxProps) {
           block.kind === 'comments' ? (
             <Comments key={index} {...sending} onCount={setComments} />
           ) : block.kind === 'setup' ? null : (
-            <Content key={index} block={block} />
+            <Content key={index} block={block} task={sending.id} />
           ),
         )}
       </div>
@@ -373,7 +401,7 @@ export function TaskTabs(props: Props) {
                   <div className="part-body whole">
                     {part.blocks.map((block, index) =>
                       block.kind === 'comments' || block.kind === 'setup' ? null : (
-                        <Content key={index} block={block} />
+                        <Content key={index} block={block} task={sending.id} />
                       ),
                     )}
                   </div>

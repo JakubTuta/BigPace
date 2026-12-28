@@ -574,6 +574,7 @@ pub fn criteria(task: &Task) -> Vec<Criterion> {
                 text: text.clone(),
                 met: verdict.map(|v| v.met),
                 evidence: verdict.map(|v| v.evidence.clone()),
+                pictures: verdict.map(|v| v.pictures.clone()).unwrap_or_default(),
             }
         })
         .collect()

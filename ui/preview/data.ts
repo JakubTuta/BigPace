@@ -72,18 +72,58 @@ const detail: Detail = {
     { kind: 'stop', label: 'Stop', ask: null },
   ],
   stage: { finished: 1, current: 1 },
-  tabs: [{ id: 'task', title: 'Task', new: false, parts: [], empty: null }],
+  tabs: [
+    {
+      id: 'task',
+      title: 'Task',
+      new: false,
+      parts: [
+        {
+          id: 'done_when',
+          title: 'Done when',
+          summary: '1 of 1 met',
+          time: null,
+          changed: 0,
+          new: false,
+          blocks: [
+            {
+              kind: 'criteria',
+              criteria: [
+                {
+                  text: 'The header links to the new Talks page',
+                  met: true,
+                  evidence: 'Opened the home page and pressed Talks; the page lists 3 talks.',
+                  pictures: ['done-1-home-page', 'done-1-talks'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      empty: null,
+    },
+  ],
   opens_on: 'task',
   issue: null,
   comments: false,
   asks_tests: false,
 };
 
+/** A stand-in for a picture of a page. */
+function drawn(words: string) {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400">' +
+    '<rect width="640" height="400" fill="#f4f1ea"/><rect width="640" height="56" fill="#2b2a4c"/>' +
+    `<text x="32" y="140" font-size="40" font-family="sans-serif">${words}</text></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 const commands = { setup: 'npm ci', test: 'npm test', others: [] };
 
 function project(name: string, lookup: boolean): Project {
   return {
     name,
+    screen: lookup ? { start: 'npm run dev', address: 'http://localhost:3000' } : null,
     repo: `C:\\code\\${name}`,
     base: 'main',
     github: `me/${name}`,
@@ -374,6 +414,9 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
   detail: () => detail,
   see_tab: () => null,
   project_views: () => [project('shop', true), project('blog', false)],
+  change_screen: () => null,
+  try_screen: () => ({ passed: true, output: '', seconds: 183, picture: drawn('Home') }),
+  read_picture: (args) => drawn(String(args.name)),
   change_lookup: () => null,
   read_settings: () => settings,
   save_settings: (args) => args.settings,

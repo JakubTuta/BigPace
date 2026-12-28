@@ -19,6 +19,7 @@ use crate::newproject;
 use crate::queue::Queue;
 use crate::reviews::Draft;
 use crate::rules::Rule;
+use crate::screen;
 use crate::settings::Settings;
 use crate::state::Event;
 use crate::stats::Run;
@@ -668,6 +669,9 @@ impl Store {
         }
         self.db
             .execute("DELETE FROM tasks WHERE id = ?1", [id as i64])?;
+        if let Some(data) = self.folder() {
+            screen::forget(data, &format!("t-{id}"));
+        }
         Ok(())
     }
 

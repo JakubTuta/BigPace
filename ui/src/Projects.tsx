@@ -15,6 +15,8 @@ import {
   removeProject,
   scoutProject,
   tryCommand,
+  tryScreen,
+  type Screen,
   type Checks,
   type Finish,
   type Gate,
@@ -34,6 +36,7 @@ import {
 import { ErrorLine } from './ErrorLine';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
+import { OnScreen, type ScreenTry } from './OnScreen';
 import { Instructions } from './Instructions';
 import { NewProject, nothingTyped, useNewProject, type Typed } from './NewProject';
 import { Switch } from './Switch';
@@ -332,6 +335,8 @@ interface PanelProps {
   onRemove: () => Promise<void>;
   scout: Scout | undefined;
   onScout: () => void;
+  screenTry: ScreenTry | undefined;
+  onTryScreen: (screen: Screen) => void;
   onToast: (message: string) => void;
 }
 
@@ -431,6 +436,15 @@ function ProjectPanel(props: PanelProps) {
         <ScoutSaid scout={props.scout} />
         <ErrorLine error={error} />
       </section>
+
+      <OnScreen
+        key={`${project.name} ${project.screen?.start} ${project.screen?.address}`}
+        project={project}
+        suggested={props.scout?.screen}
+        attempt={props.screenTry}
+        onTry={props.onTryScreen}
+        onSaved={props.onSaved}
+      />
 
       <Branches
         key={`${project.base} ${project.dev_branch}`}
@@ -573,6 +587,7 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
   const [drafts, setDrafts] = useState<Record<string, Checks>>({});
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const [scouts, setScouts] = useState<Record<string, Scout>>({});
+  const [screenTries, setScreenTries] = useState<Record<string, ScreenTry>>({});
 
   const reload = useCallback(async () => {
     try {
@@ -616,6 +631,17 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
     }
   };
 
+  const tryOnScreen = async (project: Project, screen: Screen) => {
+    const set = (attempt: ScreenTry) =>
+      setScreenTries((now) => ({ ...now, [project.name]: attempt }));
+    set({ busy: true });
+    try {
+      set({ busy: false, tried: await tryScreen(project.name, screen.start, screen.address) });
+    } catch (reason) {
+      set({ busy: false, error: String(reason) });
+    }
+  };
+
   const askScout = async (project: Project) => {
     const set = (scout: Scout) => setScouts((now) => ({ ...now, [project.name]: scout }));
     set({ busy: true });
@@ -626,7 +652,7 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
         ...now,
         [project.name]: merged(now[project.name] ?? project.checks, said.checks),
       }));
-      set({ busy: false, why: said.why });
+      set({ busy: false, why: said.why, screen: said.screen });
     } catch (reason) {
       set({ busy: false, error: String(reason) });
     }
@@ -746,6 +772,8 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
           }}
           scout={scouts[open.name]}
           onScout={() => void askScout(open)}
+          screenTry={screenTries[open.name]}
+          onTryScreen={(screen) => void tryOnScreen(open, screen)}
           onToast={onToast}
         />
       ) : (

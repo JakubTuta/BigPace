@@ -171,7 +171,7 @@ claude -p --output-format stream-json --verbose
 
 **Connected servers** are remote MCP servers the person added in Settings. The app is their client and serves the ticked tools of those a project turns on the same way, never one the server says changes something, and none to the review of a teammate's pull request ([0048](decisions/0048-connected-servers.md)).
 
-**Screens.** The implementer can take a picture of a page its change shows on with `screenshot`, inside its command sandbox, and open it with Read ([0049](decisions/0049-agents-look-at-screens.md)).
+**Screens.** The implementer can take a picture of a page its change shows on with `screenshot`, inside its command sandbox, and open it with Read ([0049](decisions/0049-agents-look-at-screens.md)). Where the project says how its app starts, the implementer and the reviewer drive it with `browse`, and the reviewer's pictures are shown next to the "Done when" items ([0072](decisions/0072-agents-use-the-app-like-a-person.md)).
 
 ### What the engine checks on every run
 

@@ -49,6 +49,7 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 | `bigpace project trust <name>` | Tasks run without confirmations, and their commands may reach the internet; `--off` stops that |
 | `bigpace project notes <name>` | Shows the notes the app keeps about a project; `--clear` empties them |
 | `bigpace project lookup <name>` | Lets the project's agents search the web and read documentation; `--off` stops that |
+| `bigpace project screen <name>` | How agents use its app on screen: `--start` and `--address` set it, `--try <file.png>` starts it once, `--off` stops it |
 
 `project add` takes `--name`, `--base`, `--setup`, `--test`, `--check name=command`, `--when-done pr|auto-merge|dev-branch|keep-branch`, `--dev-branch` and `--yes`.
 

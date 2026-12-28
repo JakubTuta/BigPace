@@ -174,6 +174,8 @@ pub struct Criterion {
     /// The reviewer's verdict, once there is one that still holds.
     pub met: Option<bool>,
     pub evidence: Option<String>,
+    /// The reviewer's pictures of it, by name.
+    pub pictures: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

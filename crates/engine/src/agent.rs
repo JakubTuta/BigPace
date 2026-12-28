@@ -12,7 +12,7 @@ use crate::models::Role;
 use crate::settings::McpServer;
 use crate::skills::Skill;
 use crate::store::Store;
-use crate::task::{Effort, Project};
+use crate::task::{Effort, Project, Screen};
 
 pub struct AgentRequest<'a> {
     pub task: String,
@@ -47,6 +47,8 @@ pub struct Reach {
     /// Its commands may reach the sites they name, each checked by auto mode: a run that has
     /// commands, in a project the person trusts.
     pub open_network: bool,
+    /// How to use the project's app on screen, for the runs that try a change.
+    pub screen: Option<Screen>,
 }
 
 impl Reach {
@@ -67,6 +69,10 @@ impl Reach {
             servers,
             skills: Vec::new(),
             open_network: project.trusted && role.runs_commands(),
+            screen: project
+                .screen
+                .clone()
+                .filter(|_| matches!(role, Role::Implementer | Role::Reviewer)),
         })
     }
 }

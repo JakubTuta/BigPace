@@ -244,6 +244,7 @@ impl Project {
             instructions: String::new(),
             trusted: false,
             agreed: None,
+            screen: None,
         }
     }
 }
@@ -309,6 +310,16 @@ pub struct Project {
     /// make true. They stand in for the project's own until it has tests.
     #[serde(default)]
     pub agreed: Option<Checks>,
+    /// How to use its app on screen; none where agents aren't to.
+    #[serde(default)]
+    pub screen: Option<Screen>,
+}
+
+/// How a project's app is started, and where it answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
+    pub start: String,
+    pub address: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -771,6 +782,9 @@ pub struct Review {
 pub struct Verdict {
     pub met: bool,
     pub evidence: String,
+    /// The pictures that show it, by name. The app keeps them apart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -821,6 +835,7 @@ mod tests {
         let met = Verdict {
             met: true,
             evidence: "x".into(),
+            pictures: Vec::new(),
         };
         let mut review = Review {
             summary: String::new(),

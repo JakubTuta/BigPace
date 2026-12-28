@@ -1,7 +1,7 @@
 // The command fields that adding a project and its page both have.
 import { type ReactNode } from 'react';
 
-import { type Checks } from './api';
+import { type Checks, type Screen } from './api';
 import { ErrorLine } from './ErrorLine';
 import { Icon } from './Icon';
 
@@ -69,6 +69,8 @@ export function merged(current: Checks, scouted: Checks): Checks {
 export interface Scout {
   busy: boolean;
   why?: string;
+  /** How to use the app on screen, where it suggested that. */
+  screen?: Screen | null;
   error?: string;
 }
 

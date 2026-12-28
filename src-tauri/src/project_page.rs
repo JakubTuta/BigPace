@@ -3,13 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::github;
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{
     self, Found, NewProject, Overrides, ProjectView, Scouted, Trial, Tried,
 };
+use bigpace_engine::screen::{self, TriedScreen};
 use bigpace_engine::task::Checks;
 use bigpace_engine::{memory, runtime, store, worker};
 use tauri::{AppHandle, WebviewWindow};
@@ -129,6 +130,26 @@ pub fn scout_project(repo: PathBuf, base: String) -> Result<Scouted, String> {
             &base,
             &data.join("logs"),
         )
+    })())
+}
+
+#[tauri::command(async)]
+pub fn change_screen(name: String, start: String, address: String) -> Result<(), String> {
+    said(open_store().and_then(|store| projects::change_screen(&store, &name, &start, &address)))
+}
+
+/// "Try it", with what is typed, saved or not. One at a time: they share a folder in the sandbox.
+#[tauri::command(async)]
+pub fn try_screen(name: String, start: String, address: String) -> Result<TriedScreen, String> {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    said((|| {
+        let _turn = RUNNING
+            .try_lock()
+            .map_err(|_| anyhow!("an app is still being tried"))?;
+        let project = open_store()?.project(&name)?;
+        let typed = screen::cleaned(&start, &address)?.context("Fill in both fields first.")?;
+        let sandbox = runtime::sandbox(&store::data_folder()?);
+        screen::try_out(&sandbox, &project, &typed)
     })())
 }
 

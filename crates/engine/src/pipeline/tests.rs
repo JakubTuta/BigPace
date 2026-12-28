@@ -29,6 +29,7 @@ use crate::newtask;
 use crate::publish;
 use crate::reviews;
 use crate::sandbox::CommandResult;
+use crate::screen;
 use crate::settings::Settings;
 use crate::store::Request;
 use crate::tabs;
@@ -124,6 +125,9 @@ impl Sandbox for LocalSandbox {
                 output: String::new(),
             });
         }
+        if command == "rm -rf .bigpace-screenshots" {
+            let _ = fs::remove_dir_all(folder.join(".bigpace-screenshots"));
+        }
         let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap_or_default();
         let ok = command != "test"
             || !folder.join("tests/expected.txt").exists()
@@ -134,6 +138,11 @@ impl Sandbox for LocalSandbox {
             ok,
             output: if ok { "ok" } else { "expected text missing" }.into(),
         })
+    }
+
+    fn picture(&self, task: &str, name: &str) -> Result<Option<Vec<u8>>> {
+        let file = format!(".bigpace-screenshots/{name}.png");
+        Ok(fs::read(self.root.join(task).join(file)).ok())
     }
 
     fn put(&self, task: &str, path: &str, content: &[u8]) -> Result<()> {
@@ -447,7 +456,11 @@ impl AgentRunner for FakeAgent {
         for (path, content) in turn.files {
             let file = self.root.join(&request.task).join(path);
             fs::create_dir_all(file.parent().unwrap())?;
-            fs::write(file, content)?;
+            match content {
+                // a turn's files are text, and a picture doesn't start as any text does
+                "picture" => fs::write(file, b"\x89PNG\r\n\x1a\n....")?,
+                _ => fs::write(file, content)?,
+            }
         }
         self.prompts.borrow_mut().push(request.prompt.clone());
         self.instructed
@@ -4870,4 +4883,53 @@ fn the_documentation_a_plan_needs_is_looked_up_for_the_writer_and_the_reviewer()
     assert_eq!(closed.run().state, State::Done);
     assert!(closed.web.asked.borrow().is_empty());
     assert!(!closed.agent.prompts.borrow()[1].contains("<documentation>"));
+}
+
+#[test]
+fn the_app_is_used_on_screen_where_the_project_says_how_and_its_pictures_are_kept() {
+    let used = Turn {
+        role: Role::Reviewer,
+        files: vec![
+            (".bigpace-screenshots/done-1-page.png", "picture"),
+            (".bigpace-screenshots/words.png", "no picture"),
+        ],
+        end: AgentEnd::Ok(json!({"summary": "used it", "findings": [], "done_when": [
+            {"met": true, "evidence": "seen", "pictures":
+                ["done-1-page.png", "words", "missing", "../../secret", "earlier"]},
+        ]})),
+    };
+    let turns = vec![
+        plan("docs"),
+        // the implementer's own look at it is not the reviewer's proof
+        implementer(vec![
+            ("feature.txt", "hello"),
+            (".bigpace-screenshots/earlier.png", "picture"),
+        ]),
+        used,
+    ];
+    let fixture = Fixture::new(false, turns);
+    let mut project = fixture.store.project("demo").unwrap();
+    project.screen = screen::cleaned("npm start", "http://localhost:3000").unwrap();
+    fixture.store.save_project(&project).unwrap();
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+
+    let instructed = fixture.agent.instructed.borrow();
+    let told: Vec<bool> = instructed
+        .iter()
+        .map(|text| text.contains("browse 'http://localhost:3000' --serve 'npm start'"))
+        .collect();
+    assert_eq!(told, [false, true, true], "the planner has no use for it");
+    assert!(instructed[2].contains("done-<number"));
+    drop(instructed);
+
+    assert_eq!(task.review.unwrap().done_when[0].pictures, ["done-1-page"]);
+    let data = fixture.store.folder().unwrap();
+    let kept = screen::read(data, "t-1", "done-1-page").unwrap();
+    assert!(kept.starts_with("data:image/png;base64,iVBOR"), "{kept}");
+    for name in ["words", "earlier"] {
+        assert!(screen::read(data, "t-1", name).is_err(), "{name}");
+    }
+    fixture.store.delete_task(fixture.task).unwrap();
+    assert!(screen::read(data, "t-1", "done-1-page").is_err());
 }

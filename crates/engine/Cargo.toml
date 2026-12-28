@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+base64 = "0.23.1"
 html2text = "0.17.4"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }

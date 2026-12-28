@@ -18,10 +18,11 @@ use crate::newtask::{self, FinishOption};
 use crate::pipeline::one_command;
 use crate::process::{self, Cancel, capture};
 use crate::sandbox::{Profile, Sandbox};
+use crate::screen;
 use crate::settings::{self, Defaults, MOST_ROUNDS};
 use crate::state::State;
 use crate::store::Store;
-use crate::task::{Check, Checks, Finish, Gate, Project, Task};
+use crate::task::{Check, Checks, Finish, Gate, Project, Screen, Task};
 use crate::tools;
 use crate::worker::now;
 
@@ -193,6 +194,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         instructions: String::new(),
         trusted: false,
         agreed: None,
+        screen: None,
         repo,
     })
 }
@@ -256,6 +258,7 @@ pub fn keeping(project: Project, before: &Project) -> Project {
         instructions: before.instructions.clone(),
         trusted: before.trusted,
         agreed: before.agreed.clone(),
+        screen: before.screen.clone(),
         plan_first: before.plan_first,
         max_rounds: before.max_rounds,
         ..project
@@ -314,6 +317,8 @@ pub struct ProjectView {
     pub servers: Vec<ServerChoice>,
     /// What the person wrote for its agents.
     pub instructions: String,
+    /// How agents use its app on screen.
+    pub screen: Option<Screen>,
     /// The notes the app keeps about it, and when they were last written.
     pub memory: String,
     pub memory_updated: Option<String>,
@@ -391,6 +396,7 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 lookup: project.lookup,
                 trusted: project.trusted,
                 instructions: project.instructions,
+                screen: project.screen,
                 servers: settings
                     .mcp_servers
                     .iter()
@@ -441,6 +447,12 @@ pub fn change_trusted(store: &Store, name: &str, on: bool) -> Result<()> {
 }
 
 /// Replaces what the person wrote for the project's agents.
+pub fn change_screen(store: &Store, name: &str, start: &str, address: &str) -> Result<()> {
+    let mut project = store.project(name)?;
+    project.screen = screen::cleaned(start, address)?;
+    store.save_project(&project)
+}
+
 pub fn change_instructions(store: &Store, name: &str, written: &str) -> Result<()> {
     let mut project = store.project(name)?;
     project.instructions = settings::instructions(written)?;
@@ -642,21 +654,41 @@ pub fn try_command(sandbox: &dyn Sandbox, project: &Project, trial: &Trial) -> R
         setup.is_some() || command.is_some(),
         "there is no command to run"
     );
+    in_trial(sandbox, project, TRIAL, || {
+        run_trial(sandbox, TRIAL, setup.as_deref(), command.as_deref())
+    })
+}
+
+/// Runs `then` with a fresh copy of the base branch in the sandbox folder `folder`, with the
+/// file of test values a task would have, and removes the folder afterwards.
+pub(crate) fn in_trial<T>(
+    sandbox: &dyn Sandbox,
+    project: &Project,
+    folder: &str,
+    then: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let start = format!("refs/heads/{}", project.base);
     let env = match &project.env_file {
         Some(path) => Some((path, envfile::read(&project.repo, path)?)),
         None => None,
     };
-    sandbox.create(TRIAL, &project.repo, &start, "try")?;
-    let tried = env
-        .map_or(Ok(()), |(path, content)| sandbox.put(TRIAL, path, &content))
-        .and_then(|()| run_trial(sandbox, setup.as_deref(), command.as_deref()));
+    sandbox.create(folder, &project.repo, &start, "try")?;
+    let done = env
+        .map_or(Ok(()), |(path, content)| {
+            sandbox.put(folder, path, &content)
+        })
+        .and_then(|()| then());
     // whatever it left goes, and a failure to tidy up must not hide the result
-    let _ = sandbox.remove(TRIAL);
-    tried
+    let _ = sandbox.remove(folder);
+    done
 }
 
-fn run_trial(sandbox: &dyn Sandbox, setup: Option<&str>, command: Option<&str>) -> Result<Tried> {
+pub(crate) fn run_trial(
+    sandbox: &dyn Sandbox,
+    folder: &str,
+    setup: Option<&str>,
+    command: Option<&str>,
+) -> Result<Tried> {
     let ended = |passed, output: &str| {
         Ok(Tried {
             passed,
@@ -665,19 +697,19 @@ fn run_trial(sandbox: &dyn Sandbox, setup: Option<&str>, command: Option<&str>) 
     };
     let repo = Repo {
         sandbox,
-        task: TRIAL.into(),
+        task: folder.into(),
         keep_out: Vec::new(),
     };
     let head = repo.head()?;
     let wanted = tools::wanted(&|file| repo.show(&head, file));
     if !wanted.is_empty() {
-        let got = sandbox.tools(TRIAL, &wanted)?;
+        let got = sandbox.tools(folder, &wanted)?;
         if !got.ok {
             return ended(false, &got.output);
         }
     }
     if let Some(setup) = setup {
-        let ran = sandbox.run(TRIAL, Profile::Setup, setup)?;
+        let ran = sandbox.run(folder, Profile::Setup, setup)?;
         if command.is_none() {
             return ended(ran.ok, &ran.output);
         }
@@ -685,7 +717,7 @@ fn run_trial(sandbox: &dyn Sandbox, setup: Option<&str>, command: Option<&str>) 
             return ended(false, &format!("Setup failed:\n{}", ran.output));
         }
     }
-    let ran = sandbox.run(TRIAL, Profile::Checks, command.unwrap_or_default())?;
+    let ran = sandbox.run(folder, Profile::Checks, command.unwrap_or_default())?;
     ended(ran.ok, &ran.output)
 }
 
@@ -698,6 +730,8 @@ pub struct Scouted {
     pub checks: Checks,
     /// What it went by, in its words.
     pub why: String,
+    /// How to use the app on screen, if it is one that shows.
+    pub screen: Option<Screen>,
 }
 
 #[derive(Deserialize)]
@@ -707,6 +741,8 @@ struct ScoutAnswer {
     lint: Option<String>,
     typecheck: Option<String>,
     build: Option<String>,
+    start: Option<String>,
+    address: Option<String>,
     #[serde(default)]
     why: String,
 }
@@ -762,6 +798,13 @@ pub fn scout(
                 .collect(),
         },
         why: answer.why.chars().take(400).collect(),
+        // a suggestion that wouldn't be accepted is none
+        screen: screen::cleaned(
+            &answer.start.unwrap_or_default(),
+            &answer.address.unwrap_or_default(),
+        )
+        .ok()
+        .flatten(),
     })
 }
 

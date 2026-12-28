@@ -125,6 +125,8 @@ export interface Criterion {
   text: string;
   met: boolean | null;
   evidence: string | null;
+  /** The reviewer's pictures of it, by name. */
+  pictures: string[];
 }
 
 export interface Round {
@@ -403,6 +405,8 @@ export interface Checks {
 }
 
 export interface Project {
+  /** How agents use its app on screen. */
+  screen: Screen | null;
   name: string;
   repo: string;
   base: string;
@@ -450,6 +454,21 @@ export interface Scouted {
   checks: Checks;
   /** What the scout went by. */
   why: string;
+  screen: Screen | null;
+}
+
+/** How a project's app is started, and where it answers. */
+export interface Screen {
+  start: string;
+  address: string;
+}
+
+export interface TriedScreen {
+  passed: boolean;
+  output: string;
+  seconds: number;
+  /** The picture, as a data URL. */
+  picture: string | null;
 }
 
 export interface Found {
@@ -513,6 +532,19 @@ export function changeMemory(name: string, text: string): Promise<void> {
 
 export function changeTrusted(name: string, on: boolean): Promise<void> {
   return invoke('change_trusted', { name, on });
+}
+
+export function changeScreen(name: string, start: string, address: string): Promise<void> {
+  return invoke('change_screen', { name, start, address });
+}
+
+export function tryScreen(name: string, start: string, address: string): Promise<TriedScreen> {
+  return invoke<TriedScreen>('try_screen', { name, start, address });
+}
+
+/** A picture the reviewer took of a task's change, as a data URL. */
+export function readPicture(id: number, name: string): Promise<string> {
+  return invoke<string>('read_picture', { id, name });
 }
 
 export function changeLookup(name: string, on: boolean): Promise<void> {

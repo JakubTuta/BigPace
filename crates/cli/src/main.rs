@@ -26,6 +26,7 @@ use bigpace_engine::publish;
 use bigpace_engine::reviews;
 use bigpace_engine::runtime;
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
+use bigpace_engine::screen;
 use bigpace_engine::settings::{self, Settings};
 use bigpace_engine::state::{Need, State};
 use bigpace_engine::stats::{self, Run, Total};
@@ -190,6 +191,22 @@ enum ProjectCommand {
         /// Stop that again
         #[arg(long)]
         off: bool,
+    },
+    /// How agents use the project's app on screen: the command that starts it, and where it then
+    /// answers
+    Screen {
+        name: String,
+        #[arg(long, requires = "address")]
+        start: Option<String>,
+        /// On this machine, such as http://localhost:3000
+        #[arg(long, requires = "start")]
+        address: Option<String>,
+        /// Stop agents using it
+        #[arg(long, conflicts_with = "start")]
+        off: bool,
+        /// Start it now in the sandbox and save a picture of it here
+        #[arg(long = "try", value_name = "PICTURE")]
+        picture: Option<PathBuf>,
     },
 }
 
@@ -973,6 +990,35 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                 }
             }
         }
+        ProjectCommand::Screen {
+            name,
+            start,
+            address,
+            off,
+            picture,
+        } => {
+            if let (Some(start), Some(address)) = (&start, &address) {
+                projects::change_screen(store, &name, start, address)?;
+            } else if off {
+                projects::change_screen(store, &name, "", "")?;
+            }
+            let project = store.project(&name)?;
+            let Some(screen) = &project.screen else {
+                println!("Agents in {name} don't use its app on screen.");
+                return Ok(());
+            };
+            println!("Agents start it with: {}", screen.start);
+            println!("and use it at: {}", screen.address);
+            if let Some(file) = picture {
+                let sandbox = runtime::sandbox(&store::data_folder()?);
+                let tried = screen::try_out(&sandbox, &project, screen)?;
+                let Some(bytes) = tried.picture else {
+                    bail!("it didn't start:\n{}", tried.output);
+                };
+                std::fs::write(&file, bytes)?;
+                println!("Worked in {} s: {}", tried.seconds, file.display());
+            }
+        }
         ProjectCommand::Lookup { name, off } => {
             projects::change_lookup(store, &name, !off)?;
             if off {
@@ -1008,6 +1054,9 @@ fn print_project(project: &Project, app: &Settings) {
     }
     if project.lookup {
         println!("  agents can look things up");
+    }
+    if let Some(screen) = &project.screen {
+        println!("  on screen: {} at {}", screen.start, screen.address);
     }
     if let Some(setup) = &project.checks.setup {
         println!("  setup: {setup}");
