@@ -17,6 +17,7 @@ use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
 use bigpace_engine::handoff;
 use bigpace_engine::inbox;
+use bigpace_engine::lookover;
 use bigpace_engine::memory;
 use bigpace_engine::newtask::{self, NewTask};
 use bigpace_engine::process::Cancel;
@@ -340,6 +341,16 @@ enum TaskCommand {
     /// Print a task as one message to paste into Claude Code, taking its unfinished work over
     HandOff {
         id: u64,
+    },
+    /// Make a copy of a task's branch with its changes not committed, to read in your editor
+    Look {
+        id: u64,
+    },
+    /// Send what you edited in that copy to the agents, as a change request
+    SendEdits {
+        id: u64,
+        /// Anything to say with them
+        comment: Option<String>,
     },
     /// Check and review a taken-over task you have finished and committed, then finish it
     CheckBack {
@@ -1174,6 +1185,13 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
             let handoff = handoff::of_task(store, sandbox, &Gh, id)?;
             println!("{}", handoff.text);
             eprintln!("{}", handoff.said);
+        }
+        TaskCommand::Look { id } => {
+            println!("{}", lookover::open(data, store, id)?.display());
+        }
+        TaskCommand::SendEdits { id, comment } => {
+            lookover::send(data, store, id, comment.as_deref().unwrap_or_default())?;
+            follow(store, data, id)?;
         }
         TaskCommand::CheckBack { id } => {
             commands::check_back(store, id)?;

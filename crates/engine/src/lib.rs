@@ -22,6 +22,7 @@ pub mod guidelines;
 pub mod handoff;
 pub mod inbox;
 pub mod install;
+pub mod lookover;
 pub mod lookup;
 pub mod marks;
 pub mod mcp;

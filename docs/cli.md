@@ -75,6 +75,8 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 | `bigpace task stop <id>` | Ends it, keeping the work; `task run` picks it up again |
 | `bigpace task take-over <id>` | Puts the unfinished work of a task that isn't going on its branch in your repository, and ends the task |
 | `bigpace task hand-off <id>` | Prints the task as one message to paste into Claude Code. Unfinished work is taken over first |
+| `bigpace task look <id>` | Makes a copy of the branch with the task's changes not committed, and prints where it is |
+| `bigpace task send-edits <id> ["…"]` | Sends what you edited in that copy to the agents, as a change request |
 | `bigpace task check-back <id>` | Checks and reviews what you committed on a taken-over task's branch, and finishes it as the task says |
 | `bigpace task remove <id>` | Forgets it and deletes its sandbox folder; a finished branch stays |
 

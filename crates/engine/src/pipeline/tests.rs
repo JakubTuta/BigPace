@@ -4632,3 +4632,62 @@ fn a_task_not_saved_yet_is_written_out_with_its_issue_quoted() {
     assert!(handoff.said.contains("read it before"));
     assert!(fixture.store.task(fixture.task + 1).is_err());
 }
+
+#[test]
+fn a_finished_task_opens_as_uncommitted_changes_and_edits_go_back_to_the_agents() {
+    use crate::lookover;
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let task = fixture.run();
+    let data = fixture.folder.path().join("data");
+    let mine = fixture.project(&["rev-parse", "HEAD"]);
+
+    let copy = lookover::open(&data, &fixture.store, task.id).unwrap();
+    let status = git(&copy, &["status", "--porcelain"]).unwrap();
+    assert_eq!(status, "?? feature.txt\n");
+    assert_eq!(git(&copy, &["remote"]).unwrap(), "");
+    assert_eq!(lookover::edits(&data, task.id).unwrap(), "");
+    assert!(lookover::send(&data, &fixture.store, task.id, "").is_err());
+    // their folder and branch are as they were
+    assert_eq!(fixture.project(&["rev-parse", "HEAD"]), mine);
+    assert!(!fixture.folder.path().join("project/feature.txt").exists());
+
+    fs::write(copy.join("feature.txt"), "hello\n// say goodbye too\n").unwrap();
+    // opening again finds it as it was left
+    assert_eq!(
+        lookover::open(&data, &fixture.store, task.id).unwrap(),
+        copy
+    );
+    lookover::send(&data, &fixture.store, task.id, "And keep it short.").unwrap();
+    assert!(!copy.exists());
+    fixture.more(vec![implementer(vec![("bye.txt", "bye")]), reviewer(true)]);
+    assert_eq!(fixture.advance().state, State::Done);
+    let prompts = fixture.agent.prompts.borrow();
+    let asked = &prompts[3];
+    assert!(asked.contains("+// say goodbye too"), "{asked}");
+    assert!(asked.contains("And keep it short."), "{asked}");
+}
+
+#[test]
+fn a_copy_goes_with_its_task_unless_it_was_edited() {
+    use crate::lookover;
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let task = fixture.run();
+    let data = fixture.folder.path().join("data");
+    let copy = lookover::open(&data, &fixture.store, task.id).unwrap();
+
+    lookover::tidy(&data, &fixture.store).unwrap();
+    assert!(copy.exists());
+    fs::write(copy.join("mine.txt"), "mine").unwrap();
+    fixture.store.delete_task(task.id).unwrap();
+    lookover::tidy(&data, &fixture.store).unwrap();
+    assert!(copy.exists());
+    fs::remove_file(copy.join("mine.txt")).unwrap();
+    lookover::tidy(&data, &fixture.store).unwrap();
+    assert!(!copy.exists());
+}

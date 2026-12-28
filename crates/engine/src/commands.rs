@@ -301,6 +301,16 @@ fn tester_goes_first(store: &Store, task: &Task, asked: bool) -> Result<bool> {
 /// Asks for something different: in a plan, or in an open pull request, where `tests` says
 /// that its tests have to change too.
 pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Result<Task> {
+    let said = format!("you asked for changes: {comment}");
+    change(store, id, comment, &said, tests)
+}
+
+/// The same, with edits the person made in a copy: too long for the timeline.
+pub fn send_edits(store: &Store, id: u64, comment: &str) -> Result<Task> {
+    change(store, id, comment, "you sent your edits", false)
+}
+
+fn change(store: &Store, id: u64, comment: &str, said: &str, tests: bool) -> Result<Task> {
     store.update_task(id, |task| {
         let kept = task.state == State::Done;
         let tests = tester_goes_first(store, task, tests && (task.pr.is_some() || kept))?;
@@ -317,7 +327,7 @@ pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Re
             task.reopen = true;
             task.remembered = false;
         }
-        store.log(id, &format!("you asked for changes: {comment}"))?;
+        store.log(id, said)?;
         task.notes.push(comment.to_string());
         task.feedback = Some(format!("Change the {what} as the person has said."));
         task.limit_hits = 0;
