@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use super::Answer;
 use super::Engine;
-use crate::lookup::{self};
+use crate::lookup;
 use crate::models::Role;
 use crate::prompts;
 use crate::state::Event;
