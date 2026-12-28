@@ -15,6 +15,7 @@ use bigpace_engine::chat::{self, Turn};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
+use bigpace_engine::handoff;
 use bigpace_engine::inbox;
 use bigpace_engine::memory;
 use bigpace_engine::newtask::{self, NewTask};
@@ -334,6 +335,10 @@ enum TaskCommand {
     },
     /// Put a task's unfinished work on a branch in your repository, and end the task
     TakeOver {
+        id: u64,
+    },
+    /// Print a task as one message to paste into Claude Code, taking its unfinished work over
+    HandOff {
         id: u64,
     },
     /// Check and review a taken-over task you have finished and committed, then finish it
@@ -1164,6 +1169,11 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
         TaskCommand::TakeOver { id } => {
             println!("{}", takeover::take_over(store, sandbox, &Gh, id)?);
             println!("Go on with it:  git switch {}", store.task(id)?.branch);
+        }
+        TaskCommand::HandOff { id } => {
+            let handoff = handoff::of_task(store, sandbox, &Gh, id)?;
+            println!("{}", handoff.text);
+            eprintln!("{}", handoff.said);
         }
         TaskCommand::CheckBack { id } => {
             commands::check_back(store, id)?;

@@ -16,6 +16,18 @@ use crate::state::{Event, State};
 use crate::store::{Request, Store};
 use crate::task::{Project, Task};
 
+/// Why a task couldn't be taken over: the agents had written nothing yet.
+#[derive(Debug)]
+pub struct NothingWritten;
+
+impl std::fmt::Display for NothingWritten {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+        out.write_str("Nothing has been written for it yet, so there is nothing to take over.")
+    }
+}
+
+impl std::error::Error for NothingWritten {}
+
 /// Puts the work of task `id` in the person's repository and says what happened.
 pub fn take_over(
     store: &Store,
@@ -145,10 +157,9 @@ fn commit_and_export(
         }
         _ => {}
     }
-    ensure!(
-        !repo.within(base),
-        "Nothing has been written for it yet, so there is nothing to take over."
-    );
+    if repo.within(base) {
+        bail!(NothingWritten);
+    }
     let edits_ci = repo
         .changed(base)?
         .iter()

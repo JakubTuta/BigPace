@@ -19,6 +19,7 @@ pub mod format;
 pub mod git;
 pub mod github;
 pub mod guidelines;
+pub mod handoff;
 pub mod inbox;
 pub mod install;
 pub mod lookup;

@@ -348,7 +348,8 @@ pub fn instructions(
     text
 }
 
-fn task_text(task: &Task) -> String {
+/// The task itself: what is wanted, when it is done and what the person has added.
+pub(crate) fn task_body(task: &Task) -> String {
     let mut text = format!("<task>\n{}\n", task.title);
     if !task.description.is_empty() {
         match task.issue {
@@ -371,6 +372,11 @@ fn task_text(task: &Task) -> String {
     }
     text.push_str(&notes_text(task));
     text.push_str("</task>\n");
+    text
+}
+
+fn task_text(task: &Task) -> String {
+    let mut text = task_body(task);
     if let Some(branch) = &task.from_branch {
         text.push_str(&match task.starts_unfinished() {
             true => format!(
@@ -386,7 +392,7 @@ fn task_text(task: &Task) -> String {
     text
 }
 
-fn plan_text(plan: &Plan) -> String {
+pub(crate) fn plan_text(plan: &Plan) -> String {
     let mut text = format!("\nPlan:\n{}\n", plan.summary);
     for step in &plan.steps {
         text.push_str(&format!("- {step}\n"));
@@ -423,7 +429,7 @@ fn handed_over(task: &Task) -> String {
     text
 }
 
-fn checks_text(project: &Project) -> String {
+pub(crate) fn checks_text(project: &Project) -> String {
     let mut text = match project.checks.test.as_str() {
         "" => String::from("\nThe project has no test command.\n"),
         test => format!("\nTests: `{test}`\n"),
