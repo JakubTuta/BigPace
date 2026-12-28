@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { AddProject } from './AddProject';
-import { Ask, useAsking } from './Ask';
 import {
   changeBranches,
   changeChecks,
@@ -332,8 +331,6 @@ interface PanelProps {
   onRemove: () => Promise<void>;
   scout: Scout | undefined;
   onScout: () => void;
-  asking: ReturnType<typeof useAsking>;
-  onMakeTask: (project: string, question: string) => void;
   onToast: (message: string) => void;
 }
 
@@ -369,13 +366,6 @@ function ProjectPanel(props: PanelProps) {
           </p>
         )}
       </div>
-
-      <Ask
-        project={project}
-        asking={props.asking}
-        onMakeTask={props.onMakeTask}
-        onDone={props.onToast}
-      />
 
       <section className="commands">
         <div className="section-head">
@@ -567,11 +557,9 @@ interface Props {
   overview: Overview | null;
   onToast: (message: string) => void;
   onChanged: () => void;
-  /** Starts a task from a question about a project. */
-  onMakeTask: (project: string, question: string) => void;
 }
 
-export function Projects({ shown, overview, onToast, onChanged, onMakeTask }: Props) {
+export function Projects({ shown, overview, onToast, onChanged }: Props) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -579,7 +567,6 @@ export function Projects({ shown, overview, onToast, onChanged, onMakeTask }: Pr
   const [drafts, setDrafts] = useState<Record<string, Checks>>({});
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const [scouts, setScouts] = useState<Record<string, Scout>>({});
-  const asking = useAsking(onToast);
 
   const reload = useCallback(async () => {
     try {
@@ -721,8 +708,6 @@ export function Projects({ shown, overview, onToast, onChanged, onMakeTask }: Pr
           }}
           scout={scouts[open.name]}
           onScout={() => void askScout(open)}
-          asking={asking}
-          onMakeTask={onMakeTask}
           onToast={onToast}
         />
       ) : (

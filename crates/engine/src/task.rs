@@ -26,6 +26,8 @@ pub enum Model {
     Haiku,
     Sonnet,
     Opus,
+    /// Only a chat is offered it: no step of a task goes to it by itself.
+    Fable,
 }
 
 impl Model {
@@ -34,6 +36,7 @@ impl Model {
             Model::Haiku => "haiku",
             Model::Sonnet => "sonnet",
             Model::Opus => "opus",
+            Model::Fable => "fable",
         }
     }
 }

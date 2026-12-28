@@ -58,9 +58,17 @@ pub fn waiting<'a>(tasks: &'a [Task], queue: &str) -> Vec<&'a Task> {
 /// The started member that keeps the next one from starting. A stopped or taken over one comes
 /// first: it is what the person has to act on.
 pub fn blocker<'a>(tasks: &'a [Task], queue: &Queue, pause_on_stop: bool) -> Option<&'a Task> {
+    let next = waiting(tasks, &queue.name)
+        .first()
+        .map(|task| (task.place, task.id));
     let members = tasks.iter().filter(|task| {
+        // one made to go first, whose setup isn't confirmed yet, is still first
+        let ahead = matches!(
+            task.state,
+            State::New | State::SettingUp | State::SetupReady
+        ) && next.is_some_and(|next| (task.place, task.id) < next);
         task.queue.as_deref() == Some(queue.name.as_str())
-            && holds(task, queue.advance, pause_on_stop)
+            && (ahead || holds(task, queue.advance, pause_on_stop))
     });
     members.min_by_key(|task| (!given_up(&task.state), task.place))
 }

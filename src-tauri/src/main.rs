@@ -3,11 +3,11 @@
 // no console window behind the app
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chat_page;
 mod issues;
 mod notes_page;
 mod notify;
 mod project_page;
-mod questions_page;
 mod reviews_page;
 mod settings_page;
 mod startup;
@@ -370,9 +370,14 @@ fn main() {
             reviews_page::draft_review,
             reviews_page::open_pull,
             today_page::read_today,
-            questions_page::read_questions,
-            questions_page::ask_question,
-            questions_page::delete_question,
+            chat_page::read_chats,
+            chat_page::read_chat,
+            chat_page::send_message,
+            chat_page::stop_chat,
+            chat_page::delete_chat,
+            chat_page::start_proposal,
+            chat_page::start_proposals,
+            chat_page::link_proposal,
             notes_page::list_notes,
             notes_page::read_note,
             notes_page::save_note,

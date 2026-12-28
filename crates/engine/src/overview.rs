@@ -245,7 +245,7 @@ pub(crate) fn working_on(store: &Store, task: &Task, now: u64) -> Result<bool> {
 }
 
 /// The state in full, for the screens.
-fn label(task: &Task, store: &Store) -> Result<String> {
+pub(crate) fn label(task: &Task, store: &Store) -> Result<String> {
     let rounds = task.max_rounds;
     Ok(match &task.state {
         State::Ready => "Ready to start".into(),
@@ -308,7 +308,7 @@ fn alert(task: &Task) -> Option<String> {
     task.pr.as_ref()?.alert.as_ref().map(Alert::title)
 }
 
-fn duration(seconds: u64) -> String {
+pub(crate) fn duration(seconds: u64) -> String {
     let minutes = seconds / 60;
     match minutes {
         0 => "just now".into(),

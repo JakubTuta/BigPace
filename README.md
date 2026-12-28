@@ -17,7 +17,7 @@ Whenever it can't go on, the task shows **Needs you** and says why.
 It also helps with the rest of the day:
 
 - opens on a **Today** page: what needs you, your pull requests, reviews and new issues, across projects;
-- answers questions about a project's code;
+- chats about a project's code, and turns what you agree on into tasks;
 - tells you when your pull request has a conflict, failing CI, new comments or an approval, and brings it up to date with one button;
 - drafts reviews of teammates' pull requests for you to read;
 - writes notes for your daily, weekly and monthly meetings from what was done.

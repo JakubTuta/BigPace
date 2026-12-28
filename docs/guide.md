@@ -72,11 +72,16 @@ They are kept by the app, not in your repository, and are at most 6,000 characte
 
 Where your project has a formatter and the code already passes it, Big Pace runs it on what agents write, before the checks. It finds `cargo fmt`, Prettier, Biome, Ruff, Black, `format` scripts and your own check named `format`. A task's **Timeline** says which it uses, or why it formats nothing.
 
-## Asking about a project
+## Chat
 
-Under the project's name on the Projects page, **Ask about this project** takes a question in your own words. An agent reads the code of the branch tasks start from and answers, naming files and lines. Nothing is changed or run. It takes a few minutes and uses your plan, one question at a time.
+The **Chat** page is where you talk about a project: how something works, how you might build it, what to do next. The agent reads the code of the branch tasks start from, runs commands, and looks things up and uses connected tools where the project allows that. It changes nothing.
 
-Earlier answers stay listed, the newest first. An answer can be copied, turned into a task (**Make a task** opens New task with the question as its description) or deleted. From the command line: `bigpace ask`.
+- **New chat**, pick the project, the **model** and the **effort**, and write. You can change model and effort between messages. A new chat starts with what you chose last.
+- While it answers, a line says what it is doing, and **Stop** ends it. You can do other things meanwhile.
+- A follow-up goes on with the same conversation, on the newest code.
+- When you agree on work, the answer ends with **proposed tasks**. **Start** makes one and sets it up: a [trusted](#trusted-projects) project's runs straight through, others wait for you to check the setup. **Edit** opens New task filled in. **Start all in order** puts them in a queue, where each waits for the one before.
+
+It uses your plan like any agent, and Opus, Fable or a high effort use more of it. Dependencies aren't installed for a chat, so it may not be able to run your tests. **Delete** forgets a chat; tasks made in it stay. From the command line: `bigpace ask`.
 
 ## Trusted projects
 
@@ -92,13 +97,13 @@ Agents still work only in the sandbox. They can't see your Windows files, your l
 
 ## Looking things up
 
-Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, the one that drafts reviews and the one that answers [questions about the project](#asking-about-a-project) can then:
+Turn on **Let agents look things up** on a project's page, or run `bigpace project lookup <project>`. The agents that plan, test, implement and review its tasks, the one that drafts reviews and the one you [chat](#chat) with can then:
 
 - search the web,
 - get a library's current documentation from [Context7](https://context7.com),
 - read pages of the sites listed under **Settings > Documentation**.
 
-It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page, and in the app an answer to your question ends with what was looked up. Commands in the sandbox stay offline unless the project is [trusted](#trusted-projects).
+It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page, and an answer in a chat ends with what was looked up. Commands in the sandbox stay offline unless the project is [trusted](#trusted-projects).
 
 Context7 answers a limited number of questions a month without a key. With a free key from their site in the `CONTEXT7_API_KEY` environment variable, it answers more. Restart the app after setting it.
 

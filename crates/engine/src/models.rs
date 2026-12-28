@@ -20,8 +20,8 @@ pub enum Role {
     Notes,
     /// Drafts your review of a teammate's pull request. No step of a task.
     Review,
-    /// Answers your question about a project. No step of a task.
-    Question,
+    /// Talks with you about a project. No step of a task.
+    Chat,
     /// Rewrites the notes kept about a project, after a task. No step of a task.
     Memory,
 }
@@ -37,7 +37,7 @@ impl Role {
             Role::Scout => "scout",
             Role::Notes => "notes",
             Role::Review => "review",
-            Role::Question => "question",
+            Role::Chat => "chat",
             Role::Memory => "memory",
         }
     }
@@ -52,7 +52,7 @@ impl Role {
                 | Role::Implementer
                 | Role::Reviewer
                 | Role::Review
-                | Role::Question
+                | Role::Chat
         )
     }
 
@@ -62,11 +62,10 @@ impl Role {
         matches!(self, Role::Tester | Role::Implementer)
     }
 
-    /// Whether it may run commands, in the command sandbox: the steps of a task that work from
-    /// its code. Not the roles that read a teammate's pull request or answer a question, as
-    /// nothing of what those read is run.
+    /// Whether it may run commands, in the command sandbox: the roles that work from the code.
+    /// Not the one that reads a teammate's pull request, as nothing of what that reads is run.
     pub fn runs_commands(self) -> bool {
-        self.writes() || matches!(self, Role::Planner | Role::Reviewer)
+        self.writes() || matches!(self, Role::Planner | Role::Reviewer | Role::Chat)
     }
 
     pub fn tools(self) -> &'static [&'static str] {
@@ -97,7 +96,8 @@ impl Role {
             Role::Scout | Role::Notes => return "haiku",
             // not by size: it is what decides the size
             Role::Setup | Role::Memory => return "sonnet",
-            Role::Review | Role::Question => return "opus",
+            // a chat goes by what the person chose; this is what it starts with
+            Role::Review | Role::Chat => return "opus",
             _ => {}
         }
         let opus = match (self, size) {
@@ -111,7 +111,8 @@ impl Role {
     /// Never `Max` unless the person asks: it can use up the 5-hour window quickly.
     pub fn effort(self, size: Size) -> Effort {
         match (self, size) {
-            (Role::Review | Role::Question, _) => Effort::High,
+            (Role::Review, _) => Effort::High,
+            (Role::Chat, _) => Effort::Medium,
             (Role::Scout | Role::Setup | Role::Notes | Role::Memory, _) | (_, Size::Small) => {
                 Effort::Medium
             }
@@ -130,12 +131,9 @@ impl<T: Copy> Phases<T> {
             Role::Implementer if last_round => Some(self.last_round),
             Role::Implementer => Some(self.implementer),
             Role::Reviewer => Some(self.reviewer),
-            Role::Setup
-            | Role::Scout
-            | Role::Notes
-            | Role::Review
-            | Role::Question
-            | Role::Memory => None,
+            Role::Setup | Role::Scout | Role::Notes | Role::Review | Role::Chat | Role::Memory => {
+                None
+            }
         }
     }
 }

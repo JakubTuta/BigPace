@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use bigpace_engine::actions;
 use bigpace_engine::billing::Billing;
+use bigpace_engine::chat::{self, Turn};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
@@ -19,7 +20,6 @@ use bigpace_engine::newtask::{self, NewTask};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
 use bigpace_engine::publish;
-use bigpace_engine::questions::{self, Question};
 use bigpace_engine::reviews;
 use bigpace_engine::runtime;
 use bigpace_engine::sandbox::{Sandbox, WslSandbox};
@@ -48,15 +48,25 @@ enum Top {
     Project(ProjectCommand),
     #[command(subcommand)]
     Task(TaskCommand),
-    /// Ask a question about a project's code. An agent reads it and answers; nothing changes
+    /// Chat about a project. An agent reads its code, runs commands and looks things up;
+    /// nothing changes
     Ask {
         project: String,
         #[arg(required_unless_present_any = ["list", "delete"])]
         question: Option<String>,
-        /// Show the earlier questions and their answers
+        /// Go on with an earlier chat, by its number
+        #[arg(long, value_name = "NUMBER", conflicts_with_all = ["list", "delete"])]
+        chat: Option<u64>,
+        /// The model that answers; the chat's, or Opus
+        #[arg(long, value_enum)]
+        model: Option<ModelArg>,
+        /// How long it thinks; the chat's, or medium
+        #[arg(long, value_enum)]
+        effort: Option<EffortArg>,
+        /// Show the chats about the project
         #[arg(long, conflicts_with = "question")]
         list: bool,
-        /// Forget an earlier question, by its number
+        /// Forget a chat, by its number
         #[arg(long, value_name = "NUMBER", conflicts_with_all = ["question", "list"])]
         delete: Option<u64>,
     },
@@ -180,6 +190,46 @@ impl From<FinishArg> for Finish {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ModelArg {
+    Haiku,
+    Sonnet,
+    Opus,
+    Fable,
+}
+
+impl From<ModelArg> for Model {
+    fn from(arg: ModelArg) -> Self {
+        match arg {
+            ModelArg::Haiku => Model::Haiku,
+            ModelArg::Sonnet => Model::Sonnet,
+            ModelArg::Opus => Model::Opus,
+            ModelArg::Fable => Model::Fable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum EffortArg {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl From<EffortArg> for Effort {
+    fn from(arg: EffortArg) -> Self {
+        match arg {
+            EffortArg::Low => Effort::Low,
+            EffortArg::Medium => Effort::Medium,
+            EffortArg::High => Effort::High,
+            EffortArg::Xhigh => Effort::Xhigh,
+            EffortArg::Max => Effort::Max,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum TaskCommand {
     Add {
@@ -283,9 +333,18 @@ fn main() -> Result<()> {
         Top::Ask {
             project,
             question,
+            chat,
+            model,
+            effort,
             list,
             delete,
-        } => ask(&store, &data, &project, question, list, delete),
+        } => match question {
+            Some(text) => {
+                let (model, effort) = (model.map(Model::from), effort.map(Effort::from));
+                ask(&store, &data, &project, chat, model, effort, text)
+            }
+            None => chats(&store, &sandbox, &data, &project, list, delete),
+        },
         Top::Instructions { project, add, file } => instructions(&store, project, add, file),
         Top::Today => what_waits(&store),
         Top::Inbox { project } => inbox(&store, project),
@@ -564,58 +623,94 @@ fn ask(
     store: &Store,
     data: &Path,
     project: &str,
-    question: Option<String>,
-    list: bool,
-    delete: Option<u64>,
+    earlier: Option<u64>,
+    model: Option<Model>,
+    effort: Option<Effort>,
+    text: String,
 ) -> Result<()> {
-    // an unknown name is a mistake, not a project without questions
-    store.project(project)?;
-    if let Some(id) = delete {
+    let before = earlier.map(|id| store.chat(id)).transpose()?;
+    if let Some(before) = &before {
         ensure!(
-            store.questions(project)?.iter().any(|q| q.id == id),
-            "{project} has no question {id}"
+            before.project == project,
+            "chat {} is about {}",
+            before.id,
+            before.project
         );
-        store.delete_question(id)?;
-        println!("Forgotten.");
-        return Ok(());
     }
-    if list {
-        let earlier = store.questions(project)?;
-        if earlier.is_empty() {
-            println!("No question has been asked about {project}.");
-        }
-        for asked in &earlier {
-            print_question(store, asked)?;
-        }
-        return Ok(());
-    }
+    let message = chat::Message {
+        chat: earlier,
+        project: project.into(),
+        model: model
+            .or(before.as_ref().map(|chat| chat.model))
+            .unwrap_or(Model::Opus),
+        effort: effort
+            .or(before.as_ref().map(|chat| chat.effort))
+            .unwrap_or(Effort::Medium),
+        text,
+    };
+    let logs = data.join("logs");
+    let pending = chat::begin(store, &logs, message, worker::now())?;
+    let id = pending.id;
+    let cancel = Cancel::default();
     let sandbox = runtime::sandbox(data);
     let agent = ClaudeCli {
-        cancel: Cancel::default(),
+        cancel: cancel.clone(),
     };
-    let question = question.context("ask a question")?;
-    let logs = data.join("logs");
-    let asked = questions::ask(
+    chat::answer(
         store,
         &sandbox,
         &agent,
-        project,
-        &question,
+        pending,
         &logs,
+        &cancel,
         worker::now(),
     )?;
-    print_question(store, &asked)
+    match store.chat(id)?.turns.last() {
+        Some(Turn::Agent { answer, tasks, .. }) => {
+            println!("{answer}\n");
+            for task in tasks {
+                println!("Proposed task: {}\n  {}", task.title, task.description);
+                for item in &task.done_when {
+                    println!("  - {item}");
+                }
+            }
+            println!("Go on with: bigpace ask {project} --chat {id} \"...\"");
+        }
+        Some(Turn::Failed { why }) => bail!("{why}"),
+        _ => bail!("no answer was kept"),
+    }
+    Ok(())
 }
 
-fn print_question(store: &Store, asked: &Question) -> Result<()> {
-    let commit: String = asked.commit.chars().take(7).collect();
-    println!(
-        "#{}  {}  at {commit}\n{}\n\n{}\n",
-        asked.id,
-        store.date_and_time(asked.at)?,
-        asked.question,
-        asked.answer
-    );
+fn chats(
+    store: &Store,
+    sandbox: &dyn Sandbox,
+    data: &Path,
+    project: &str,
+    list: bool,
+    delete: Option<u64>,
+) -> Result<()> {
+    // an unknown name is a mistake, not a project without chats
+    store.project(project)?;
+    let logs = data.join("logs");
+    if let Some(id) = delete {
+        ensure!(
+            store.chat(id)?.project == project,
+            "{project} has no chat {id}"
+        );
+        chat::delete(store, sandbox, &logs, id)?;
+        println!("Forgotten.");
+        return Ok(());
+    }
+    ensure!(list, "ask a question");
+    let rows = chat::rows(store, &logs, worker::now())?;
+    let about: Vec<_> = rows.iter().filter(|row| row.project == project).collect();
+    if about.is_empty() {
+        println!("There is no chat about {project}.");
+    }
+    for row in about {
+        println!("#{}  {}  ({})", row.id, row.title, row.time);
+    }
     Ok(())
 }
 

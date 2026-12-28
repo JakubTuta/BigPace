@@ -1,6 +1,7 @@
 // Made-up answers for preview.html, shaped by the same types as the real ones.
 import type {
-  Asked,
+  ChatRow,
+  ChatView,
   Detail,
   Overview,
   Project,
@@ -187,41 +188,67 @@ const options: TaskOptions = {
   ],
 };
 
-const asked: Asked[] = [
+const chats: ChatRow[] = [
+  {
+    id: 3,
+    project: 'shop',
+    title: 'How should receipts be sent?',
+    time: 'just now',
+    running: true,
+    tasks: 0,
+    model: 'opus',
+    effort: 'medium',
+  },
   {
     id: 2,
-    project: 'demo',
-    question: 'Where is the login token checked, and what happens when it has expired?',
-    answer: [
-      'The token is checked in `src/auth/session.ts:42`, on every request.',
-      '',
-      'When it has expired:',
-      '',
-      '1. `refresh` is called once (`src/auth/session.ts:58`).',
-      '2. If that fails, the person is signed out.',
-      '',
-      '```ts',
-      'if (session.expired()) return refresh(session);',
-      '```',
-    ].join('\n'),
-    files: ['src/auth/session.ts', 'src/auth/refresh.ts'],
-    commit: '4fcc819a0c1e',
-    looked_up: [],
-    unreached: [],
-    when: '2026-12-24 10:12',
-  },
-  {
-    id: 1,
-    project: 'demo',
-    question: 'What would break if the export used UTC?',
-    answer: 'Nothing that is tested.',
-    files: [],
-    commit: '908604c2b7d1',
-    looked_up: [],
-    unreached: [],
-    when: '2026-12-22 16:40',
+    project: 'shop',
+    title: 'Why is checkout slow on mobile?',
+    time: '2 days',
+    running: false,
+    tasks: 1,
+    model: 'sonnet',
+    effort: 'high',
   },
 ];
+
+const chat: ChatView = {
+  id: 3,
+  project: 'shop',
+  title: 'How should receipts be sent?',
+  model: 'opus',
+  effort: 'medium',
+  running: true,
+  doing: 'Reading pyproject.toml',
+  made: [],
+  turns: [
+    {
+      who: 'you',
+      text: "After a payment I want the customer to get a receipt by email. What's the cleanest way to do that here?",
+    },
+    {
+      who: 'agent',
+      answer:
+        "Payments are confirmed in one place, `payments/confirm.py:48`, and the app already sends mail through `mail/send.py`. Two things to watch:\n\n- The confirm call can arrive twice for one payment, so the receipt has to be sent once only.\n- Mail is sent inside the request today. A slow mail server would slow down checkout.\n\nI'd do it in two steps.",
+      looked_up: [],
+      unreached: [],
+      tasks: [
+        {
+          title: 'Send mail in the background',
+          description: 'Move sending out of the request, with retries when the mail server fails.',
+          done_when: ['Confirming a payment returns without waiting for the mail server'],
+          task: null,
+        },
+        {
+          title: 'Send a receipt after a payment',
+          description: 'Email the customer the amount, date and items once the payment is confirmed.',
+          done_when: ['The receipt is sent once, even if the confirmation arrives twice'],
+          task: null,
+        },
+      ],
+    },
+    { who: 'you', text: 'Could the receipt also be a PDF?' },
+  ],
+};
 
 export const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   setup_needed: () => false,
@@ -241,7 +268,8 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
     { name: 'resolve_error', description: 'Marks an error as resolved.', reads: false },
   ],
   read_review: () => null,
-  read_questions: () => asked,
+  read_chats: () => chats,
+  read_chat: () => chat,
   list_notes: () => [],
   new_task_options: () => options,
 };

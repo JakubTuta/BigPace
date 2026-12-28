@@ -17,8 +17,9 @@ use crate::worker::now;
 /// Moves a task that nobody is working on, and records it in its history.
 pub(crate) fn move_task(store: &Store, task: &mut Task, event: Event) -> Result<()> {
     let keeps = matches!(event, Event::Retried | Event::LimitReset | Event::Started);
-    // setup starts over: what the task was waiting for belongs to the last one
-    if event == Event::SetUp {
+    // setup starts over: what the task was waiting for belongs to the last one. A new task has
+    // had none: a queue it was made in stays.
+    if event == Event::SetUp && task.state != State::New {
         task.queue = None;
         task.start_at = None;
         task.after_reset = false;

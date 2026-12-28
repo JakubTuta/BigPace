@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   continueQueue,
+  linkProposal,
   openPull,
   quit,
   readDetail,
@@ -19,6 +20,7 @@ import {
   type Overview,
 } from './api';
 import { Banner } from './Banner';
+import { Chat } from './Chat';
 import { Dialog } from './Dialog';
 import { Filter } from './Filter';
 import { Header } from './Header';
@@ -454,15 +456,22 @@ export function App() {
             )}
           </div>
         )}
+        <Chat
+          shown={page === 'chat'}
+          overview={overview}
+          onToast={toast.show}
+          onStarted={refresh}
+          onOpenTask={openTask}
+          onEdit={(proposed) => {
+            setSeed({ mode: 'chat', ...proposed });
+            setAdding(true);
+          }}
+        />
         <Projects
           shown={page === 'projects'}
           overview={overview}
           onToast={toast.show}
           onChanged={refresh}
-          onMakeTask={(project, description) => {
-            setSeed({ mode: 'question', project, description });
-            setAdding(true);
-          }}
         />
         <Notes shown={page === 'notes'} onToast={toast.show} />
         <Settings shown={page === 'settings'} fixing={fixing} onShown={fixed} />
@@ -478,8 +487,15 @@ export function App() {
         onCreated={(task, into, changed) => {
           // one that the filter would hide must be seen
           if (project !== null && project !== into) setChosen(null);
-          setPage('tasks');
-          setMade(task.id);
+          // one made of a chat's proposal is noted on it, and the chat stays open
+          if (seed?.mode === 'chat') {
+            linkProposal(seed.chat, seed.turn, seed.index, task.id).catch((reason) =>
+              toast.show(String(reason)),
+            );
+          } else {
+            setPage('tasks');
+            setMade(task.id);
+          }
           toast.show(`${changed ? 'Saved' : 'Created'} "${task.title}"`);
           refresh();
           rereadGitHub();

@@ -76,13 +76,16 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 | `bigpace task take-over <id>` | Puts the unfinished work of a task that isn't going on its branch in your repository, and ends the task |
 | `bigpace task remove <id>` | Forgets it and deletes its sandbox folder; a finished branch stays |
 
-## Questions
+## Chat
 
 | Command | What it does |
 |---|---|
-| `bigpace ask <project> "..."` | An agent reads the base branch and answers, naming files and lines. Nothing is changed or run |
-| `bigpace ask <project> --list` | Earlier questions and answers, the newest first |
+| `bigpace ask <project> "..."` | Starts a chat: an agent reads the base branch and answers. Nothing is changed. `--model` and `--effort` choose how |
+| `bigpace ask <project> "..." --chat <number>` | Goes on with a chat |
+| `bigpace ask <project> --list` | Its chats, the one last spoken in first |
 | `bigpace ask <project> --delete <number>` | Forgets one |
+
+Tasks a chat proposes are printed; start them in the app, or with `task add`.
 
 ## GitHub and reviews
 

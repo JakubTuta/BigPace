@@ -316,6 +316,20 @@ fn last_place(store: &Store) -> Result<u64> {
 
 /// Adds the task. Nothing happens to it until its setup is run.
 pub fn create(store: &Store, new: NewTask) -> Result<Task> {
+    create_queued(store, new, None)
+}
+
+/// Adds a task that is to take its turn in a queue. Its place there is the one it is made in,
+/// however long each one's setup takes.
+pub(crate) fn create_queued(store: &Store, new: NewTask, queue: Option<&str>) -> Result<Task> {
+    if let Some(name) = queue
+        && store.queue(name)?.is_none()
+    {
+        store.save_queue(&Queue {
+            name: name.into(),
+            advance: Advance::default(),
+        })?;
+    }
     let source = new.copy_of.map(|id| store.task(id)).transpose()?;
     let checked = checked(store, &new, source.as_ref())?;
     let settings = store.settings()?;
@@ -327,6 +341,7 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
         start_from(&mut task, &project, &settings);
         task.finish = new.finish.unwrap_or(task.finish);
         task.place = id;
+        task.queue = queue.map(Into::into);
         task
     })?;
     // a trusted project's tasks don't wait to be told
@@ -506,7 +521,11 @@ pub fn as_suggested(store: &Store, id: u64) -> Result<Confirm> {
         efforts: form.efforts,
         max_rounds: form.max_rounds,
         finish: form.finish,
-        start: When::Now,
+        // one that was made to take its turn keeps it
+        start: form.queue.map_or(When::Now, |name| When::Queue {
+            name,
+            advance: None,
+        }),
     })
 }
 

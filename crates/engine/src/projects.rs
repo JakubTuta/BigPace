@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentRunner, Reach};
+use crate::chat;
 use crate::checks::{self, Sources};
 use crate::envfile;
 use crate::errand::{self, Brief, Errand};
@@ -534,6 +535,11 @@ pub fn remove(store: &Store, sandbox: &dyn Sandbox, name: &str) -> Result<()> {
         // a folder left behind in the sandbox is no reason to keep the project
         let _ = sandbox.remove(&task.key());
         store.delete_task(task.id)?;
+    }
+    for chat in store.chats()? {
+        if chat.project == name && chat.folder {
+            let _ = sandbox.remove(&chat::folder(chat.id));
+        }
     }
     store.delete_project(name)
 }

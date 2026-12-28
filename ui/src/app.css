@@ -1523,10 +1523,6 @@ code {
 }
 
 /* questions about a project */
-.ask .command-line {
-  align-items: flex-start;
-}
-
 .instructions textarea {
   width: 100%;
   padding: var(--space-12) 14px;
@@ -1541,71 +1537,6 @@ code {
 .instructions textarea:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
-}
-
-.ask textarea {
-  flex: 1;
-  min-height: 64px;
-  padding: var(--space-12) 14px;
-  border: 1px solid var(--line-field);
-  border-radius: var(--radius-field);
-  background: var(--surface-window);
-  color: var(--text-primary);
-  font: var(--type-control);
-  resize: vertical;
-}
-
-.ask textarea:focus-visible {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 2px;
-}
-
-.earlier {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.earlier-question {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--space-8) var(--space-12);
-  border-radius: var(--radius-row);
-  text-align: left;
-}
-
-.earlier-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.earlier-question[aria-expanded='true'] .earlier-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.answered {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-16);
-  padding: var(--space-8) var(--space-12) var(--space-24) 40px;
-}
-
-.answered .note h1 {
-  font: var(--type-section-title);
-}
-
-.answered .note p + p {
-  margin-top: 0;
 }
 
 .note-editor {
@@ -2739,4 +2670,175 @@ code {
 .task-bar > div > span {
   color: var(--text-secondary);
   font: var(--type-meta);
+}
+
+/* chat */
+.new-chat {
+  align-self: flex-start;
+}
+
+.panel.chat {
+  gap: var(--space-16);
+  padding-top: var(--space-20);
+  padding-bottom: var(--space-20);
+  overflow: hidden;
+}
+
+/* a smaller title: the conversation needs the height */
+.panel.chat h1 {
+  font: var(--type-dialog-title);
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.chat-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* the conversation takes what is left, and scrolls above the message box */
+.panel.chat > .chat-scroll {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-20);
+  min-height: 0;
+  padding-right: var(--space-8);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.chat-scroll > * {
+  flex: 0 0 auto;
+}
+
+.said {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-panel);
+  background: var(--surface-window);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.reply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  overflow-wrap: anywhere;
+}
+
+.reply .note p {
+  color: var(--text-primary);
+}
+
+.proposal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-16) var(--space-20);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+  font: var(--type-body);
+}
+
+.proposal-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-12);
+}
+
+.proposal h3,
+.proposal h4 {
+  margin: 0;
+}
+
+.proposal h3 {
+  font: var(--type-section-title);
+}
+
+.proposal h4 {
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+
+.proposal p {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.proposal ul {
+  margin: 0;
+  padding-left: var(--space-20);
+}
+
+.proposal .actions {
+  align-items: center;
+  margin-top: var(--space-4);
+}
+
+.working {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.working-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.chat-box textarea,
+.chat-box select {
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+}
+
+.chat-box textarea {
+  padding: var(--space-12) 14px;
+  resize: none;
+}
+
+.chat-box select {
+  height: var(--control-height);
+  padding: 0 10px;
+}
+
+.chat-box textarea:focus-visible,
+.chat-box select:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.chat-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+.chat-choices .hint {
+  flex: 1;
+  min-width: 200px;
 }

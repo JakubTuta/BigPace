@@ -64,7 +64,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-Five agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **question** agent (Opus, high effort) answers what you ask about a project's code ([0047](decisions/0047-questions-about-a-project.md)).
+Five agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **chat** agent (the model and effort you choose) talks with you about a project and proposes tasks ([0063](decisions/0063-chats-that-end-in-tasks.md)).
 
 ## 3. Code layout
 
@@ -85,7 +85,8 @@ crates/engine/      all logic, no UI
   newtask.rs comments.rs inbox.rs   new tasks, pull request comments, issues
   projects.rs       adding, changing and removing projects; the scout
   reviews.rs        drafts of reviews of teammates' pull requests
-  questions.rs      questions about a project
+  chat.rs           chats about a project, and the tasks they propose
+  activity.rs       what a running agent is doing, from its log
   memory.rs         the notes kept about each project, from one task to the next
   today.rs          what waits for you, across projects
   notes.rs          meeting notes: the facts, the files and when they are due
@@ -144,8 +145,8 @@ claude -p --output-format stream-json --verbose
 
 | Role | Tools |
 |---|---|
-| Setup, scout, review, question, memory | `Read,Grep,Glob` |
-| Planner, reviewer | `Read,Grep,Glob,Bash` ([0056](decisions/0056-the-planner-and-the-reviewer-run-commands.md)) |
+| Setup, scout, review, memory | `Read,Grep,Glob` |
+| Planner, reviewer, chat | `Read,Grep,Glob,Bash` ([0056](decisions/0056-the-planner-and-the-reviewer-run-commands.md)) |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
 

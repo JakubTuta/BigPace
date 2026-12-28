@@ -1,6 +1,6 @@
 # 0047: Questions about a project
 
-**Date:** 2026-12-24 · **Status:** accepted
+**Date:** 2026-12-24 · **Status:** replaced by [0063](0063-chats-that-end-in-tasks.md)
 
 ## Context
 

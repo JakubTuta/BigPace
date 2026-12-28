@@ -1,6 +1,7 @@
 //! Projects, tasks and their history in SQLite. Records are stored as JSON.
 
 use std::cell::Cell;
+use std::cmp::Reverse;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,10 +11,10 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::agent::Usage;
 use crate::billing::Billing;
+use crate::chat::{self, Chat};
 use crate::claude::PlanReading;
 use crate::marks::{self, PartId, TabId};
 use crate::memory::Memory;
-use crate::questions::Question;
 use crate::queue::Queue;
 use crate::reviews::Draft;
 use crate::settings::Settings;
@@ -174,7 +175,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS reviews (project TEXT NOT NULL, number INTEGER NOT NULL,
                  data TEXT NOT NULL, PRIMARY KEY (project, number));
              CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);
-             CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY AUTOINCREMENT,
+             CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY AUTOINCREMENT,
                  project TEXT NOT NULL, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS memory (project TEXT PRIMARY KEY, data TEXT NOT NULL);",
         )?;
@@ -183,7 +184,41 @@ impl Store {
             by_you: Cell::new(false),
         };
         store.keep_marks()?;
+        store.keep_questions_as_chats()?;
         Ok(store)
+    }
+
+    /// The questions asked before there were chats become chats of one answer each.
+    fn keep_questions_as_chats(&self) -> Result<()> {
+        let old = || -> Result<bool> {
+            Ok(self.db.query_row(
+                "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'questions'",
+                [],
+                |row| row.get(0),
+            )?)
+        };
+        if !old()? {
+            return Ok(());
+        }
+        self.alone(|| {
+            // another one of the app may have done it while this one waited
+            if !old()? {
+                return Ok(());
+            }
+            let mut select = self
+                .db
+                .prepare("SELECT project, data FROM questions ORDER BY id")?;
+            let rows = select.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (project, data) = row?;
+                self.add_chat(&mut chat::of_question(project, &data)?)?;
+            }
+            drop(select);
+            self.db.execute_batch("DROP TABLE questions")?;
+            Ok(())
+        })
     }
 
     /// Adds what the task page needs to tell new from seen. Tasks from before it count as
@@ -374,7 +409,7 @@ impl Store {
         self.db
             .execute("DELETE FROM reviews WHERE project = ?1", [name])?;
         self.db
-            .execute("DELETE FROM questions WHERE project = ?1", [name])?;
+            .execute("DELETE FROM chats WHERE project = ?1", [name])?;
         self.db
             .execute("DELETE FROM memory WHERE project = ?1", [name])?;
         Ok(())
@@ -407,38 +442,63 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps a question and its answer, and gives it its number.
-    pub fn save_question(&self, question: &mut Question) -> Result<()> {
+    /// Keeps a new chat, and gives it its number.
+    pub fn add_chat(&self, chat: &mut Chat) -> Result<()> {
         self.db.execute(
-            "INSERT INTO questions (project, data) VALUES (?1, ?2)",
-            params![question.project, serde_json::to_string(question)?],
+            "INSERT INTO chats (project, data) VALUES (?1, ?2)",
+            params![chat.project, serde_json::to_string(chat)?],
         )?;
-        question.id = self.db.last_insert_rowid() as u64;
+        chat.id = self.db.last_insert_rowid() as u64;
         Ok(())
     }
 
-    /// The questions asked about a project, the newest first.
-    pub fn questions(&self, project: &str) -> Result<Vec<Question>> {
-        let mut statement = self
+    pub fn chat(&self, id: u64) -> Result<Chat> {
+        let data: String = self
             .db
-            .prepare("SELECT id, data FROM questions WHERE project = ?1 ORDER BY id DESC")?;
-        let rows = statement.query_map([project], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (id, data) = row?;
-            let mut question: Question = serde_json::from_str(&data)?;
-            question.id = id as u64;
-            Ok(question)
-        })
-        .collect()
+            .query_row("SELECT data FROM chats WHERE id = ?1", [id as i64], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .with_context(|| format!("there is no chat {id}"))?;
+        let mut chat: Chat = serde_json::from_str(&data)?;
+        chat.id = id;
+        Ok(chat)
     }
 
-    pub fn delete_question(&self, id: u64) -> Result<()> {
+    /// Every chat, the one last spoken in first.
+    pub fn chats(&self) -> Result<Vec<Chat>> {
+        let mut select = self.db.prepare("SELECT id, data FROM chats")?;
+        let rows = select.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut chats = Vec::new();
+        for row in rows {
+            let (id, data) = row?;
+            let mut chat: Chat = serde_json::from_str(&data)?;
+            chat.id = id as u64;
+            chats.push(chat);
+        }
+        chats.sort_by_key(|chat| Reverse((chat.updated, chat.id)));
+        Ok(chats)
+    }
+
+    pub fn update_chat(&self, id: u64, change: impl FnOnce(&mut Chat) -> Result<()>) -> Result<()> {
+        self.alone(|| {
+            let mut chat = self.chat(id)?;
+            change(&mut chat)?;
+            self.db.execute(
+                "UPDATE chats SET data = ?2 WHERE id = ?1",
+                params![id as i64, serde_json::to_string(&chat)?],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_chat(&self, id: u64) -> Result<()> {
         let gone = self
             .db
-            .execute("DELETE FROM questions WHERE id = ?1", [id as i64])?;
-        anyhow::ensure!(gone == 1, "there is no question {id}");
+            .execute("DELETE FROM chats WHERE id = ?1", [id as i64])?;
+        anyhow::ensure!(gone == 1, "there is no chat {id}");
         Ok(())
     }
 

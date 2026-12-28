@@ -9,6 +9,7 @@ import {
   type TaskForm,
   type TaskOptions,
 } from './api';
+import type { Proposed } from './Chat';
 import { Criteria } from './Criteria';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
@@ -36,7 +37,7 @@ const empty: Draft = {
 /** What the form starts from, when not from what was last typed. */
 export type Seed =
   | { mode: 'issue'; issue: IssueDraft }
-  | { mode: 'question'; project: string; description: string }
+  | ({ mode: 'chat' } & Proposed)
   | { mode: 'edit' | 'copy'; id: number; form: TaskForm };
 
 /** The form as a task fills it in. */
@@ -54,8 +55,9 @@ function filledFromTask(form: TaskForm): Draft {
 /** What a seed puts into the form. */
 function filled(seed: Seed): Draft {
   if (seed.mode === 'issue') return filledFrom(seed.issue);
-  if (seed.mode === 'question') {
-    return { ...empty, project: seed.project, description: seed.description };
+  if (seed.mode === 'chat') {
+    const { project, title, description, done_when } = seed;
+    return { ...empty, project, title, description, criteria: done_when };
   }
   return filledFromTask(seed.form);
 }
@@ -90,7 +92,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   const setDraft = seed ? setQuoted : setOwn;
   const editing = seed?.mode === 'edit' ? seed : null;
   // the issue the task comes from, and its text, which stays as GitHub had it
-  const issue = !seed || seed.mode === 'question'
+  const issue = !seed || seed.mode === 'chat'
     ? null
     : seed.mode === 'issue'
       ? { number: seed.issue.number, body: seed.issue.body, listed: seed.issue.done_when.length }
