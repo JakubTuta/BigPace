@@ -6,7 +6,9 @@ import { Dialog } from '../shared/Dialog';
 import { copyHandoff } from '../shared/handoff';
 import { Icon } from '../shared/Icon';
 import { empty, filled, issueOf, missingFrom, toTask, type Draft, type Seed } from './draft';
+import { FormFooter } from './FormFooter';
 import { IssueFields } from './IssueFields';
+import { WhereFields } from './WhereFields';
 
 interface Props {
   open: boolean;
@@ -62,9 +64,6 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
 
   const chosen = projects.find((option) => option.name === draft.project);
   const starts = !editing && !!chosen?.trusted;
-  const [base, ...branches] = chosen?.branches ?? [];
-  // a task may have a branch that isn't offered, such as one deleted since: still show it
-  if (draft.from && !branches.includes(draft.from)) branches.push(draft.from);
   const missing = missingFrom(draft, !!chosen, issue);
   const shown = (name: keyof typeof missing) => (tried ? missing[name] : null);
   const invalid = (name: keyof typeof missing) =>
@@ -139,46 +138,14 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
         </header>
         <div className="fields">
           <div className="fields-column">
-            <div className="field">
-              <label htmlFor="project">Project</label>
-              <select
-                id="project"
-                value={draft.project}
-                disabled={!!issue}
-                onChange={(event) => change({ project: event.target.value, from: '' })}
-                {...invalid('project')}
-              >
-                <option value="">Choose a project</option>
-                {projects.map(({ name }) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              {problem('project')}
-            </div>
-            <div className="field">
-              <label htmlFor="from">Start from</label>
-              <select
-                id="from"
-                value={draft.from}
-                disabled={!chosen}
-                onChange={(event) => change({ from: event.target.value })}
-                aria-describedby={draft.from ? 'from-hint' : undefined}
-              >
-                <option value="">{base ?? "The project's base branch"}</option>
-                {branches.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              {draft.from && (
-                <p id="from-hint" className="hint">
-                  Your branch stays as it is. Changes you haven't committed are not included.
-                </p>
-              )}
-            </div>
+            <WhereFields
+              draft={draft}
+              change={change}
+              projects={projects}
+              fromIssue={!!issue}
+              invalid={invalid('project')}
+              problem={problem('project')}
+            />
             <div className="field">
               <label htmlFor="title">Title</label>
               <input
@@ -221,50 +188,16 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
             />
           </div>
         </div>
-        <footer>
-          <div className="summary">
-            {!editing && (
-              <p>
-                {starts
-                  ? 'Trusted project: it runs by itself.'
-                  : 'Nothing runs until you set it up.'}
-              </p>
-            )}
-            {added && (
-              <p role="status" className="added">
-                {added}
-              </p>
-            )}
-            {error && (
-              <p role="alert" className="field-error">
-                {error}
-              </p>
-            )}
-          </div>
-          {!editing && (
-            <button
-              type="button"
-              className="button quiet layered copy-out"
-              disabled={sending}
-              onClick={() => void copy()}
-            >
-              Copy for Claude Code
-            </button>
-          )}
-          {!seed && (
-            <button
-              type="button"
-              className="button quiet layered"
-              disabled={sending}
-              onClick={() => void send(true)}
-            >
-              {starts ? 'Start and add another' : 'Create and add another'}
-            </button>
-          )}
-          <button type="submit" className="button light" disabled={sending}>
-            {editing ? 'Save' : starts ? 'Create and start' : 'Create'}
-          </button>
-        </footer>
+        <FormFooter
+          editing={!!editing}
+          seeded={!!seed}
+          starts={starts}
+          sending={sending}
+          added={added}
+          error={error}
+          onCopy={() => void copy()}
+          onAnother={() => void send(true)}
+        />
       </form>
     </Dialog>
   );

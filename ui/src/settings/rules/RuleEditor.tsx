@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { removeRule, saveRule, type Rule, type RulesPage } from '../../api';
 import { Dialog } from '../../shared/Dialog';
 import { ErrorLine } from '../../shared/ErrorLine';
-import { steps } from './steps';
+import { RuleScope } from './RuleScope';
 
 /** A rule being looked at, and what did not come with it. */
 export interface Open {
@@ -79,90 +79,15 @@ export function RuleEditor({ open, projects, onClose, onSaved }: Props) {
         )}
       </label>
 
-      <div className="field">
-        <span className="field-label">When</span>
-        <div role="group" aria-label="When" className="chips">
-          {(
-            [
-              ['fits', 'When it fits'],
-              ['always', 'Always'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className="chip layered"
-              aria-pressed={rule.when === value}
-              onClick={() => change({ when: value })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="field">
-        <span className="field-label">For</span>
-        <div role="group" aria-label="For" className="ticks">
-          {steps.map((step) => (
-            <label key={step.value} className="tick">
-              <input
-                type="checkbox"
-                checked={rule.steps.includes(step.value)}
-                onChange={(event) =>
-                  change({
-                    steps: event.target.checked
-                      ? [...rule.steps, step.value]
-                      : rule.steps.filter((one) => one !== step.value),
-                  })
-                }
-              />
-              <span>{step.label}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-      <div className="field">
-        <span className="field-label">Projects</span>
-        <div role="group" aria-label="Projects" className="chips">
-          <button
-            type="button"
-            className="chip layered"
-            aria-pressed={!some}
-            onClick={() => setSome(false)}
-          >
-            All
-          </button>
-          <button
-            type="button"
-            className="chip layered"
-            aria-pressed={some}
-            onClick={() => setSome(true)}
-          >
-            Only these
-          </button>
-        </div>
-        {some && (
-          <div className="ticks">
-            {names.map((name) => (
-              <label key={name} className="tick">
-                <input
-                  type="checkbox"
-                  checked={rule.projects.includes(name)}
-                  onChange={(event) =>
-                    change({
-                      projects: event.target.checked
-                        ? [...rule.projects, name]
-                        : rule.projects.filter((one) => one !== name),
-                    })
-                  }
-                />
-                <span>{name}</span>
-              </label>
-            ))}
-          </div>
-        )}
-        {none && <span className="hint">Tick at least one project.</span>}
-      </div>
+
+      <RuleScope
+        rule={rule}
+        change={change}
+        projects={names}
+        some={some}
+        onSome={setSome}
+        none={none}
+      />
 
       <ErrorLine error={error} />
       <div className="actions">
