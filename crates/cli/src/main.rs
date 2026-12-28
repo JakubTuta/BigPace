@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use bigpace_engine::actions;
+use bigpace_engine::bench::{self, Bench};
 use bigpace_engine::billing::Billing;
 use bigpace_engine::chat::{self, Turn};
 use bigpace_engine::claude::ClaudeCli;
@@ -100,6 +101,9 @@ enum Top {
     },
     /// What the agent runs took: rounds, time, tokens and plan usage
     Stats,
+    /// Measure the reviewer on changes whose mistakes are known
+    #[command(subcommand)]
+    Bench(BenchCommand),
     /// Work on every queued task, waiting out usage limits
     Work {
         /// Keep running when there is nothing to do, and pick up new work
@@ -108,6 +112,26 @@ enum Top {
         /// Tasks at once; the app's setting (2 unless changed) if not given
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=4))]
         parallel: Option<u8>,
+    },
+}
+
+#[derive(Subcommand)]
+enum BenchCommand {
+    /// Review the cases in the bench folder, all of them unless some are named
+    Review {
+        cases: Vec<String>,
+        /// What to file the reviews under, such as before or after
+        #[arg(long)]
+        label: String,
+        /// Points of the 5-hour window the bench may use in all
+        #[arg(long, default_value_t = 25.0)]
+        budget: f64,
+    },
+    /// Show what the reviews so far came to
+    Report {
+        /// Every finding in full, next to the mistakes each change is known to have
+        #[arg(long)]
+        full: bool,
     },
 }
 
@@ -355,6 +379,7 @@ fn main() -> Result<()> {
             saved,
         } => review(&store, &data, &project, number, saved),
         Top::Stats => stats_report(&store),
+        Top::Bench(command) => review_bench(&data, command),
         Top::Work { watch, parallel } => {
             if !drive(&data, parallel.map(Into::into), watch)? {
                 bail!("Big Pace is already working in another window");
@@ -450,6 +475,90 @@ fn stats_report(store: &Store) -> Result<()> {
         "\nAPI price is what the tokens would cost without your plan: for comparing, not a charge.\n\
          5-hour is how far that window moved during the task's runs, whatever else used it then."
     );
+    Ok(())
+}
+
+fn review_bench(data: &Path, command: BenchCommand) -> Result<()> {
+    // a folder and a store of its own: cases say what is in the code, and no notes of yours may
+    // give the answers away
+    let folder = data.join("bench");
+    match command {
+        BenchCommand::Review {
+            cases,
+            label,
+            budget,
+        } => {
+            let lock = store::try_lock(&folder)?;
+            ensure!(lock.is_some(), "the bench is already running");
+            let store = Store::open(&store::database(&folder))?;
+            let sandbox = runtime::sandbox(&folder);
+            let agent = ClaudeCli {
+                cancel: Cancel::default(),
+            };
+            let done = Bench {
+                folder: &folder,
+                store: &store,
+                sandbox: &sandbox,
+                agent: &agent,
+                forge: &Gh,
+                say: &|line| println!("{line}"),
+            }
+            .run(&cases, &label, budget)?;
+            println!(
+                "{} reviews done. {:.0} points of the 5-hour window used in all.",
+                done.len(),
+                bench::used(&bench::outcomes(&folder)?)
+            );
+        }
+        BenchCommand::Report { full } => bench_report(&folder, full)?,
+    }
+    Ok(())
+}
+
+fn bench_report(folder: &Path, full: bool) -> Result<()> {
+    let cases = bench::cases(folder)?;
+    let outcomes = bench::outcomes(folder)?;
+    ensure!(!outcomes.is_empty(), "no case has been reviewed yet");
+    println!(
+        "{:<10}  {:<14}  {:>5}  {:>8}  {:>5}  {:>7}  {:>6}",
+        "label", "case", "known", "blocking", "other", "minutes", "5-hour"
+    );
+    for outcome in &outcomes {
+        let case = cases.iter().find(|case| case.name == outcome.case);
+        let findings = &outcome.review.findings;
+        println!(
+            "{:<10}  {:<14}  {:>5}  {:>8}  {:>5}  {:>7.1}  {:>5.0}%",
+            outcome.label,
+            outcome.case,
+            case.map_or(0, |case| case.mistakes.len()),
+            outcome.blocking(),
+            findings.iter().filter(|finding| !finding.blocking).count(),
+            outcome.seconds / 60.0,
+            outcome.points
+        );
+        if !full {
+            continue;
+        }
+        for mistake in case.iter().flat_map(|case| &case.mistakes) {
+            println!("    known:    {mistake}");
+        }
+        for (number, verdict) in outcome.review.done_when.iter().enumerate() {
+            if !verdict.met {
+                println!(
+                    "    BLOCKING: item {} not done: {}",
+                    number + 1,
+                    verdict.evidence
+                );
+            }
+        }
+        for finding in findings {
+            let kind = match finding.blocking {
+                true => "BLOCKING:",
+                false => "other:   ",
+            };
+            println!("    {kind} {} {}", finding.file, finding.description);
+        }
+    }
     Ok(())
 }
 

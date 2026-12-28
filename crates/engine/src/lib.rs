@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod activity;
 pub mod agent;
+pub mod bench;
 pub mod billing;
 pub mod chat;
 pub mod checks;

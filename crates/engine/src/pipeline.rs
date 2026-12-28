@@ -1384,7 +1384,7 @@ impl Engine<'_> {
         }
     }
 
-    fn review(&self, task: &mut Task, project: &Project) -> Result<Event> {
+    pub(crate) fn review(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let from = self.reviewed_from(task)?;
         let diff = self.repo(task).diff(&from)?;
         let prompt = prompts::reviewer(task, &from, &diff, &self.files_for(task, For::Reviewer));

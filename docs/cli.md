@@ -96,6 +96,26 @@ Tasks a chat proposes are printed; start them in the app, or with `task add`.
 | `bigpace reviews` | Pull requests that ask for your review |
 | `bigpace review <project> <number>` | Drafts a review and prints it. Nothing is posted. `--saved` prints the last draft |
 
+## Measuring the reviewer
+
+`bigpace bench review --label before` has the reviewer read changes whose mistakes you already know, through the same step a task goes through. `bigpace bench report --full` shows each review next to those mistakes; matching one with the other is yours to do. Use it before and after changing what the reviewer is told, with a new `--label`.
+
+A case is a JSON file in `bench\cases` in the data folder. It stays on this PC:
+
+```json
+{
+  "repo": "C:\\path\\to\\repository",
+  "from": "the commit the change was made on",
+  "to": "the commit that holds it",
+  "checks": { "setup": "npm ci", "test": "npm test", "others": [] },
+  "title": "What the task was",
+  "done_when": ["What had to be true"],
+  "mistakes": ["What a good review finds"]
+}
+```
+
+`description`, `size` and `plan` are optional. The repository is copied, never changed. The bench has its own database and no project notes, and stops once it has used `--budget` points of the 5-hour window (25 unless said otherwise).
+
 ## Running the work
 
 | Command | What it does |
