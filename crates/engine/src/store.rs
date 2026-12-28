@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Params, Transaction, TransactionBehavior, params};
+use serde::de::DeserializeOwned;
 
 use crate::agent::Usage;
 use crate::billing::Billing;
@@ -379,20 +380,12 @@ impl Store {
     }
 
     pub fn project(&self, name: &str) -> Result<Project> {
-        let data: String = self
-            .db
-            .query_row("SELECT data FROM projects WHERE name = ?1", [name], |row| {
-                row.get(0)
-            })
-            .optional()?
-            .with_context(|| format!("there is no project called {name}"))?;
-        Ok(serde_json::from_str(&data)?)
+        self.one("SELECT data FROM projects WHERE name = ?1", [name])?
+            .with_context(|| format!("there is no project called {name}"))
     }
 
     pub fn projects(&self) -> Result<Vec<Project>> {
-        let mut query = self.db.prepare("SELECT data FROM projects ORDER BY name")?;
-        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+        self.all("SELECT data FROM projects ORDER BY name", [])
     }
 
     pub fn save_queue(&self, queue: &Queue) -> Result<()> {
@@ -404,19 +397,11 @@ impl Store {
     }
 
     pub fn queue(&self, name: &str) -> Result<Option<Queue>> {
-        let data: Option<String> = self
-            .db
-            .query_row("SELECT data FROM queues WHERE name = ?1", [name], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+        self.one("SELECT data FROM queues WHERE name = ?1", [name])
     }
 
     pub fn queues(&self) -> Result<Vec<Queue>> {
-        let mut query = self.db.prepare("SELECT data FROM queues ORDER BY name")?;
-        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+        self.all("SELECT data FROM queues ORDER BY name", [])
     }
 
     pub fn delete_project(&self, name: &str) -> Result<()> {
@@ -435,19 +420,11 @@ impl Store {
 
     /// Every suggestion kept about a project, the oldest first, the answered ones too.
     pub fn suggestions(&self, project: &str) -> Result<Vec<Suggestion>> {
-        let mut statement = self
-            .db
-            .prepare("SELECT id, data FROM suggestions WHERE project = ?1 ORDER BY id")?;
-        let rows = statement.query_map([project], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (id, data) = row?;
-            let mut suggestion: Suggestion = serde_json::from_str(&data)?;
-            suggestion.id = id as u64;
-            Ok(suggestion)
-        })
-        .collect()
+        let sql = "SELECT id, data FROM suggestions WHERE project = ?1 ORDER BY id";
+        let rows = self.numbered::<Suggestion>(sql, [project])?.into_iter();
+        Ok(rows
+            .map(|(id, suggestion)| Suggestion { id, ..suggestion })
+            .collect())
     }
 
     /// Saves it, and gives a new one its number.
@@ -476,31 +453,14 @@ impl Store {
 
     /// The notes kept about a project; none where none were ever begun.
     pub fn memory(&self, project: &str) -> Result<Option<Memory>> {
-        let data: Option<String> = self
-            .db
-            .query_row(
-                "SELECT data FROM memory WHERE project = ?1",
-                [project],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+        self.one("SELECT data FROM memory WHERE project = ?1", [project])
     }
 
-    /// Those notes, for an agent to be given: none where there is nothing in them.
     /// The rules and skills, in the order they were added.
     pub fn rules(&self) -> Result<Vec<Rule>> {
-        let mut statement = self.db.prepare("SELECT id, data FROM rules ORDER BY id")?;
-        let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.map(|row| {
-            let (id, data) = row?;
-            let mut rule: Rule = serde_json::from_str(&data)?;
-            rule.id = id as u64;
-            Ok(rule)
-        })
-        .collect()
+        let sql = "SELECT id, data FROM rules ORDER BY id";
+        let rows = self.numbered::<Rule>(sql, [])?.into_iter();
+        Ok(rows.map(|(id, rule)| Rule { id, ..rule }).collect())
     }
 
     /// Saves a rule, giving a new one its number.
@@ -526,6 +486,7 @@ impl Store {
         Ok(())
     }
 
+    /// The notes about a project for an agent to be given: none where there is nothing in them.
     pub fn notes_of(&self, project: &str) -> Result<Option<String>> {
         let memory = self.memory(project)?.unwrap_or_default();
         Ok((!memory.text.is_empty()).then_some(memory.text))
@@ -550,31 +511,19 @@ impl Store {
     }
 
     pub fn chat(&self, id: u64) -> Result<Chat> {
-        let data: String = self
-            .db
-            .query_row("SELECT data FROM chats WHERE id = ?1", [id as i64], |row| {
-                row.get(0)
-            })
-            .optional()?
+        let chat: Chat = self
+            .one("SELECT data FROM chats WHERE id = ?1", [id as i64])?
             .with_context(|| format!("there is no chat {id}"))?;
-        let mut chat: Chat = serde_json::from_str(&data)?;
-        chat.id = id;
-        Ok(chat)
+        Ok(Chat { id, ..chat })
     }
 
     /// Every chat, the one last spoken in first.
     pub fn chats(&self) -> Result<Vec<Chat>> {
-        let mut select = self.db.prepare("SELECT id, data FROM chats")?;
-        let rows = select.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut chats = Vec::new();
-        for row in rows {
-            let (id, data) = row?;
-            let mut chat: Chat = serde_json::from_str(&data)?;
-            chat.id = id as u64;
-            chats.push(chat);
-        }
+        let rows = self.numbered::<Chat>("SELECT id, data FROM chats", [])?;
+        let mut chats: Vec<Chat> = rows
+            .into_iter()
+            .map(|(id, chat)| Chat { id, ..chat })
+            .collect();
         chats.sort_by_key(|chat| Reverse((chat.updated, chat.id)));
         Ok(chats)
     }
@@ -613,16 +562,10 @@ impl Store {
 
     /// The review drafted for a pull request, if there is one.
     pub fn review(&self, project: &str, number: u64) -> Result<Option<Draft>> {
-        let data: Option<String> = self
-            .db
-            .query_row(
-                "SELECT data FROM reviews WHERE project = ?1 AND number = ?2",
-                params![project, number as i64],
-                |row| row.get(0),
-            )
-            .optional()?;
-        data.map(|data| Ok(serde_json::from_str(&data)?))
-            .transpose()
+        self.one(
+            "SELECT data FROM reviews WHERE project = ?1 AND number = ?2",
+            params![project, number as i64],
+        )
     }
 
     /// Runs `work` while no other process can write.
@@ -631,6 +574,59 @@ impl Store {
         let out = work()?;
         transaction.commit()?;
         Ok(out)
+    }
+
+    /// The record a query finds, if it finds one. Records are stored as JSON.
+    fn one<T: DeserializeOwned>(&self, sql: &str, with: impl Params) -> Result<Option<T>> {
+        let data: Option<String> = self.db.query_row(sql, with, |row| row.get(0)).optional()?;
+        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+    }
+
+    /// Every record a query finds, in its order.
+    fn all<T: DeserializeOwned>(&self, sql: &str, with: impl Params) -> Result<Vec<T>> {
+        let mut query = self.db.prepare(sql)?;
+        let rows = query.query_map(with, |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// The same for records whose number is the row's, selected as `id, data`.
+    fn numbered<T: DeserializeOwned>(&self, sql: &str, with: impl Params) -> Result<Vec<(u64, T)>> {
+        let mut query = self.db.prepare(sql)?;
+        let rows = query.query_map(with, |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, data) = row?;
+            Ok((id as u64, serde_json::from_str(&data)?))
+        })
+        .collect()
+    }
+
+    /// What the `settings` table keeps under `name`: the app's settings, and the other things
+    /// there is one of.
+    fn value(&self, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    fn set_value(&self, name: &str, value: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)",
+            [name, value],
+        )?;
+        Ok(())
+    }
+
+    /// A number kept under `name`; 0 if none is.
+    fn number(&self, name: &str) -> Result<u64> {
+        let value = self.value(name)?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
     /// Stores a new task. `build` gets the id the task will have.
@@ -689,20 +685,12 @@ impl Store {
     }
 
     pub fn task(&self, id: u64) -> Result<Task> {
-        let data: String = self
-            .db
-            .query_row("SELECT data FROM tasks WHERE id = ?1", [id as i64], |row| {
-                row.get(0)
-            })
-            .optional()?
-            .with_context(|| format!("there is no task {id}"))?;
-        Ok(serde_json::from_str(&data)?)
+        self.one("SELECT data FROM tasks WHERE id = ?1", [id as i64])?
+            .with_context(|| format!("there is no task {id}"))
     }
 
     pub fn tasks(&self) -> Result<Vec<Task>> {
-        let mut query = self.db.prepare("SELECT data FROM tasks ORDER BY id")?;
-        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+        self.all("SELECT data FROM tasks ORDER BY id", [])
     }
 
     pub fn delete_task(&self, id: u64) -> Result<()> {
@@ -788,113 +776,58 @@ impl Store {
 
     /// The app's settings; the defaults until something is changed.
     pub fn settings(&self) -> Result<Settings> {
-        let data: Option<String> = self
-            .db
-            .query_row("SELECT value FROM settings WHERE name = 'app'", [], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(match data {
+        Ok(match self.value("app")? {
             Some(data) => serde_json::from_str(&data)?,
             None => Settings::default(),
         })
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('app', ?1)",
-            [serde_json::to_string(settings)?],
-        )?;
-        Ok(())
+        self.set_value("app", &serde_json::to_string(settings)?)
     }
 
     /// The new project being made, if there is one.
     pub fn new_project(&self) -> Result<Option<newproject::Draft>> {
-        let data: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'new_project'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let data = self.value("new_project")?;
         Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
     }
 
     pub fn save_new_project(&self, draft: Option<&newproject::Draft>) -> Result<()> {
         match draft {
-            Some(draft) => self.db.execute(
-                "INSERT OR REPLACE INTO settings (name, value) VALUES ('new_project', ?1)",
-                [serde_json::to_string(draft)?],
-            )?,
-            None => self
-                .db
-                .execute("DELETE FROM settings WHERE name = 'new_project'", [])?,
-        };
-        Ok(())
+            Some(draft) => self.set_value("new_project", &serde_json::to_string(draft)?),
+            None => {
+                self.db
+                    .execute("DELETE FROM settings WHERE name = 'new_project'", [])?;
+                Ok(())
+            }
+        }
     }
 
     /// First-run setup is shown until it is finished. Somebody with a project is past it.
     pub fn setup_needed(&self) -> Result<bool> {
-        let finished: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'set_up'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(finished.is_none() && self.projects()?.is_empty())
+        Ok(self.value("set_up")?.is_none() && self.projects()?.is_empty())
     }
 
     pub fn finish_setup(&self) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('set_up', 'yes')",
-            [],
-        )?;
-        Ok(())
+        self.set_value("set_up", "yes")
     }
 
     /// Until when no agent should be started, in Unix seconds. The limit is account-wide.
     pub fn limit_until(&self) -> Result<u64> {
-        let value: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'limit_until'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+        self.number("limit_until")
     }
 
     pub fn set_limit_until(&self, until: u64) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('limit_until', ?1)",
-            [until.to_string()],
-        )?;
-        Ok(())
+        self.set_value("limit_until", &until.to_string())
     }
 
     /// Until when the plan is waited for because API credits could not pay, in Unix seconds.
     pub fn credits_refused_until(&self) -> Result<u64> {
-        let value: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'credits_refused_until'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+        self.number("credits_refused_until")
     }
 
     pub fn set_credits_refused_until(&self, until: u64) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('credits_refused_until', ?1)",
-            [until.to_string()],
-        )?;
-        Ok(())
+        self.set_value("credits_refused_until", &until.to_string())
     }
 
     /// What runs on API credits cost today and this month, by local time. It is kept apart from
@@ -1012,23 +945,11 @@ impl Store {
 
     /// Up to when the automatic notes of a kind have been dealt with.
     pub fn note_mark(&self, kind: &str) -> Result<u64> {
-        let value: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = ?1",
-                [format!("note_{kind}")],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+        self.number(&format!("note_{kind}"))
     }
 
     pub fn set_note_mark(&self, kind: &str, at: u64) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)",
-            params![format!("note_{kind}"), at.to_string()],
-        )?;
-        Ok(())
+        self.set_value(&format!("note_{kind}"), &at.to_string())
     }
 
     pub fn log(&self, task: u64, text: &str) -> Result<()> {
@@ -1055,11 +976,8 @@ impl Store {
 
     /// The task's agent runs, oldest first.
     pub fn runs(&self, task: u64) -> Result<Vec<Run>> {
-        let mut query = self
-            .db
-            .prepare("SELECT data FROM runs WHERE task_id = ?1 ORDER BY rowid")?;
-        let rows = query.query_map([task as i64], |row| row.get::<_, String>(0))?;
-        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+        let sql = "SELECT data FROM runs WHERE task_id = ?1 ORDER BY rowid";
+        self.all(sql, [task as i64])
     }
 
     /// When the task's history last grew (Unix seconds).
@@ -1085,25 +1003,15 @@ impl Store {
             seven_day: reading.seven_day,
             resets_at: resets_at.unwrap_or(0).max(0) as u64,
         };
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('usage', ?1)",
-            [serde_json::to_string(&(usage, at))?],
-        )?;
-        Ok(())
+        self.set_value("usage", &serde_json::to_string(&(usage, at))?)
     }
 
     /// The last reading of the plan's limits, and when it was taken: what claude.ai said, or
     /// what an agent run reported since.
     pub fn last_usage(&self) -> Result<Option<(Usage, u64)>> {
-        let asked: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'usage'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let asked: Option<(Usage, u64)> = asked.and_then(|data| serde_json::from_str(&data).ok());
+        let asked: Option<(Usage, u64)> = self
+            .value("usage")?
+            .and_then(|data| serde_json::from_str(&data).ok());
         let ran = self.last_run_usage()?;
         Ok(match (asked, ran) {
             (Some(asked), Some(ran)) if ran.1 > asked.1 => Some(ran),
@@ -1127,46 +1035,23 @@ impl Store {
 
     /// When a worker last said it was there (Unix seconds).
     pub fn worker_seen(&self) -> Result<u64> {
-        let value: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'worker_seen'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+        self.number("worker_seen")
     }
 
     pub fn set_worker_seen(&self, at: u64) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('worker_seen', ?1)",
-            [at.to_string()],
-        )?;
-        Ok(())
+        self.set_value("worker_seen", &at.to_string())
     }
 
     /// The tasks the worker is on, listed only while it has no room for another.
     pub fn busy(&self) -> Result<Vec<u64>> {
-        let value: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE name = 'busy'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(value
+        Ok(self
+            .value("busy")?
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default())
     }
 
     pub fn set_busy(&self, tasks: &[u64]) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (name, value) VALUES ('busy', ?1)",
-            [serde_json::to_string(tasks)?],
-        )?;
-        Ok(())
+        self.set_value("busy", &serde_json::to_string(tasks)?)
     }
 
     /// The task's history, oldest first, in local time.
