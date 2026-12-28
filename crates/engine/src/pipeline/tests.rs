@@ -13,9 +13,12 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use super::prepare::work_before;
+use super::runs::KEEP_WARM;
 use super::*;
 use crate::actions;
-use crate::agent::{AgentReport, AgentRequest};
+use crate::agent::{AgentEnd, AgentReport, AgentRequest};
+use crate::billing::Billing;
 use crate::commands;
 use crate::comments;
 use crate::detail;
@@ -25,16 +28,20 @@ use crate::github::{
 use crate::lookup;
 use crate::marks;
 use crate::memory;
+use crate::models::Role;
 use crate::newtask;
+use crate::projects;
 use crate::publish;
 use crate::reviews;
-use crate::sandbox::CommandResult;
+use crate::rules;
+use crate::sandbox::{CommandResult, Profile};
 use crate::screen;
 use crate::settings::Settings;
 use crate::store::Request;
 use crate::tabs;
 use crate::takeover;
-use crate::task::{Checks, Effort, Finish, Gate, SetupNotes, Size};
+use crate::task::{Checks, Conversation, Effort, Finish, Gate, Model, SetupNotes, Size};
+use crate::worker::now;
 
 fn git(folder: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
