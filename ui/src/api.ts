@@ -434,6 +434,8 @@ export interface Project {
   /** The notes the app keeps about it, and when they were last written. */
   memory: string;
   memory_updated: string | null;
+  /** Ways to stop a mistake that happened again, waiting for the person. */
+  suggestions: Suggestion[];
   branches: string[];
   /** The integration branch. */
   dev_branch: string | null;
@@ -455,6 +457,18 @@ export interface Scouted {
   /** What the scout went by. */
   why: string;
   screen: Screen | null;
+}
+
+/** A check to add as a task, or a rule, for a mistake that happened again. */
+export interface Suggestion {
+  id: number;
+  kind: 'check' | 'rule';
+  /** What happened again. */
+  mistake: string;
+  /** The task's title, or the rule's name. */
+  title: string;
+  /** The task's description, or what the rule says. */
+  text: string;
 }
 
 /** How a project's app is started, and where it answers. */
@@ -528,6 +542,15 @@ export function changeEnvFile(name: string, path: string | null): Promise<void> 
 
 export function changeMemory(name: string, text: string): Promise<void> {
   return invoke('change_memory', { name, text });
+}
+
+/** Gives what to tell the person. */
+export function acceptSuggestion(name: string, id: number): Promise<string> {
+  return invoke('accept_suggestion', { name, id });
+}
+
+export function dismissSuggestion(name: string, id: number): Promise<void> {
+  return invoke('dismiss_suggestion', { name, id });
 }
 
 export function changeTrusted(name: string, on: boolean): Promise<void> {

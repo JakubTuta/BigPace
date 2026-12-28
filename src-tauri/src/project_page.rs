@@ -83,6 +83,17 @@ pub fn change_memory(name: String, text: String) -> Result<(), String> {
     said(open_store().and_then(|store| memory::change(&store, &name, &text, worker::now())))
 }
 
+/// Gives what to tell the person.
+#[tauri::command(async)]
+pub fn accept_suggestion(name: String, id: u64) -> Result<String, String> {
+    said(open_store().and_then(|store| memory::accept(&store, &name, id)))
+}
+
+#[tauri::command(async)]
+pub fn dismiss_suggestion(name: String, id: u64) -> Result<(), String> {
+    said(open_store().and_then(|store| memory::dismiss(&store, &name, id)))
+}
+
 #[tauri::command(async)]
 pub fn change_server(name: String, server: String, on: bool) -> Result<(), String> {
     said(open_store().and_then(|store| projects::change_server(&store, &name, &server, on)))

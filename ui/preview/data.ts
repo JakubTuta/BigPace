@@ -146,6 +146,24 @@ function project(name: string, lookup: boolean): Project {
       ? '## Layout\n- Screens are in ui/src, one file each\n- Money is kept in cents\n\n## Traps\n- Run `npm run build` before the tests: they read the built styles'
       : '',
     memory_updated: lookup ? '2026-12-27 18:04' : null,
+    suggestions: lookup
+      ? [
+          {
+            id: 1,
+            kind: 'check',
+            mistake: 'A card used a hex colour instead of a theme colour.',
+            title: 'Lint hard-coded colours',
+            text: "Add a lint rule that rejects hex colours in .tsx files. Its message says to use the theme's colour classes.",
+          },
+          {
+            id: 2,
+            kind: 'rule',
+            mistake: 'A second confirm dialog was written beside the one in components/.',
+            title: 'Reuse the existing dialog',
+            text: 'Before writing a dialog, look in components/ and reuse the one there.',
+          },
+        ]
+      : [],
     branches: ['main'],
     dev_branch: 'dev/me',
   };
@@ -417,6 +435,8 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
   change_screen: () => null,
   try_screen: () => ({ passed: true, output: '', seconds: 183, picture: drawn('Home') }),
   read_picture: (args) => drawn(String(args.name)),
+  accept_suggestion: () => 'Added to Rules and skills',
+  dismiss_suggestion: () => null,
   change_lookup: () => null,
   read_settings: () => settings,
   save_settings: (args) => args.settings,

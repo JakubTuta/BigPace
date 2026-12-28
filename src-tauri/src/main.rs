@@ -411,6 +411,8 @@ fn main() {
             project_page::change_lookup,
             project_page::change_trusted,
             project_page::change_memory,
+            project_page::accept_suggestion,
+            project_page::dismiss_suggestion,
             project_page::change_server,
             project_page::change_instructions,
             project_page::try_command,

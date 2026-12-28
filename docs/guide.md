@@ -108,6 +108,15 @@ The app keeps notes about each project: how the code is laid out, its convention
 
 They are kept by the app, not in your repository, and are at most 6,000 characters. Your own instructions and the repository's count for more.
 
+### When a mistake happens again
+
+A note is advice, and an agent can read it and make the mistake anyway. When that happens, the run that rewrites the notes suggests one of two things, under **Suggested** at the top of the project's page:
+
+- **A check**, where a tool can catch the mistake, such as a lint rule whose message says what to do instead. **Add as a task** makes a task of it, which goes through the usual steps. On a trusted project it starts right away, so the button says **Add and start**.
+- **A rule**, where no tool can. **Add rule** puts it in [Rules and skills](#rules-and-skills), always read by that project's agents.
+
+Nothing is added by itself. **Dismiss** drops a suggestion, and it isn't suggested again. From the command line: `bigpace project suggestions <project>`.
+
 ## Formatting
 
 Where your project has a formatter and the code already passes it, Big Pace runs it on what agents write, before the checks. It finds `cargo fmt`, Prettier, Biome, Ruff, Black, `format` scripts and your own check named `format`. A task's **Timeline** says which it uses, or why it formats nothing.

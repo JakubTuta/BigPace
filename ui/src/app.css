@@ -1080,6 +1080,41 @@ code {
   gap: var(--space-20);
 }
 
+.suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.suggestion-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.suggestion-head span {
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+
+.project .suggestion h3 {
+  margin: 0;
+  font: var(--type-row-title);
+}
+
+.project .commands .suggestion p {
+  margin: 0;
+}
+
+.project .commands p.suggestion-text {
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
 .project .commands h2 {
   margin: 0;
   font: var(--type-section-title);

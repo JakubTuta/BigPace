@@ -39,6 +39,7 @@ import { Icon } from './Icon';
 import { OnScreen, type ScreenTry } from './OnScreen';
 import { Instructions } from './Instructions';
 import { NewProject, nothingTyped, useNewProject, type Typed } from './NewProject';
+import { Suggested } from './Suggested';
 import { Switch } from './Switch';
 import { moveFocus } from './TaskList';
 
@@ -332,6 +333,8 @@ interface PanelProps {
   onOverrides: (overrides: Overrides) => Promise<void>;
   /** Something was saved by a part of the page itself. */
   onSaved: () => Promise<void>;
+  /** A suggestion was added or dismissed. */
+  onAnswered: (said: string | null) => Promise<void>;
   onRemove: () => Promise<void>;
   scout: Scout | undefined;
   onScout: () => void;
@@ -372,6 +375,8 @@ function ProjectPanel(props: PanelProps) {
           </p>
         )}
       </div>
+
+      <Suggested project={project} onAnswered={props.onAnswered} />
 
       <section className="commands">
         <div className="section-head">
@@ -684,6 +689,7 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
                 <span className="row-meta">
                   {project.missing ? 'Folder not found' : gateLabel[project.gate]} ·{' '}
                   {running(project.name)} running
+                  {project.suggestions.length > 0 && ` · ${project.suggestions.length} suggested`}
                 </span>
               </span>
             </button>
@@ -760,6 +766,11 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
           onSaved={async () => {
             await reload();
             onToast('Saved');
+            onChanged();
+          }}
+          onAnswered={async (said) => {
+            await reload();
+            if (said) onToast(said);
             onChanged();
           }}
           onRemove={async () => {
