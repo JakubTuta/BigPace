@@ -71,7 +71,7 @@ Six agents are no step of a task. The **memory** agent (Sonnet) rewrites a proje
 ```
 crates/engine/      all logic, no UI
   state.rs          pure function: (state, event) -> next state
-  pipeline.rs       the steps above and their checks
+  pipeline.rs       the steps above and their checks; pipeline/ has a file for each
   update.rs         merges into an open pull request what its base and branch got since
   bench.rs          measures the reviewer on changes whose mistakes are known
   publish.rs        keeps the branch, or opens the pull request and follows it
@@ -82,6 +82,7 @@ crates/engine/      all logic, no UI
   commands.rs       what a person can do to a task; changes the database only
   actions.rs        the app's buttons, turned into commands
   overview.rs detail.rs tabs.rs   what the app shows: the list, and one task's card and tabs
+                    (detail/: card, buttons, timeline)
   marks.rs          which parts of a task's page changed, for the "New" label
   notices.rs        what the tray and notifications say
   queue.rs          which queued or scheduled task starts next
@@ -104,11 +105,12 @@ crates/engine/      all logic, no UI
   diff.rs           the diff a reviewer is shown
   install.rs        the tool that installs what an implementer adds
   guidelines.rs     the project's instructions, read as Claude Code reads them
-  checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs store.rs
-crates/cli/         `bigpace`: drives the engine without screens
+  checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs
+  store.rs          the database; store/ has a file for each kind of thing kept
+crates/cli/         `bigpace`: drives the engine without screens, a file for each command group
 scripts/sandbox/    builds and checks the WSL2 distribution
 src-tauri/          thin shell: commands, tray, notifications; package.json is at the root
-ui/                 React + TypeScript
+ui/                 React + TypeScript; src/api/ and src/styles/ have a file for each page
 ```
 
 | Choice | Why |
