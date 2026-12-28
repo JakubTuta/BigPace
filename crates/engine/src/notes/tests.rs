@@ -1,9 +1,19 @@
 use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
+
+use super::write::clean;
 use super::*;
 use crate::agent::{AgentEnd, AgentReport, AgentRequest};
+use crate::models::Role;
 use crate::pipeline::tests::LocalSandbox;
-use crate::task::{Plan, PullRequest, Size, TaskType};
+use crate::projects::git;
+use crate::settings::NoteSettings;
+use crate::state::State;
+use crate::store::Store;
+use crate::task::{Plan, Project, PullRequest, Size, Task, TaskType};
 
 type Words = dyn Fn(&[Value]) -> AgentEnd;
 
