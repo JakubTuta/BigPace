@@ -4415,3 +4415,122 @@ fn a_task_made_to_come_after_another_builds_on_its_kept_branch() {
     fixture.project(&["merge", "-q", "--ff-only", &second.branch]);
     assert_eq!(work_before(&fixture.store, &last, &project), None);
 }
+
+/// A task whose tests never passed, taken over to be finished by hand.
+fn taken_over() -> (Fixture, String) {
+    let wrong = || implementer(vec![("feature.txt", "wrong")]);
+    let fixture = Fixture::new(
+        false,
+        vec![plan("feature"), tester(), wrong(), wrong(), wrong()],
+    );
+    let branch = fixture.run().branch;
+    take_over(&fixture).unwrap();
+    (fixture, branch)
+}
+
+/// What the person commits on the branch they were given.
+fn finish_by_hand(fixture: &Fixture, branch: &str, file: &str, content: &str) {
+    let commit = commit_on(fixture, branch, file, content);
+    fixture.project(&["branch", "-qf", branch, &commit]);
+}
+
+#[test]
+fn work_finished_by_hand_is_checked_and_reviewed() {
+    let (fixture, branch) = taken_over();
+    finish_by_hand(&fixture, &branch, "feature.txt", "hello");
+    // they are still on it when they ask
+    fixture.project(&["checkout", "-q", &branch]);
+
+    commands::check_back(&fixture.store, fixture.task).unwrap();
+    assert_eq!(fixture.state(), State::CheckingBack);
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert!(!task.reopen);
+    let prompts = fixture.agent.prompts.borrow();
+    let review = prompts.last().unwrap();
+    assert!(review.contains("+hello"), "{review}");
+}
+
+#[test]
+fn work_by_hand_that_fails_the_checks_goes_back_to_the_agents() {
+    let (fixture, branch) = taken_over();
+    finish_by_hand(&fixture, &branch, "mine.txt", "mine");
+
+    commands::check_back(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![good_implementer(), reviewer(true)]);
+    let task = fixture.advance();
+
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(prompts[prompts.len() - 2].contains("expected text missing"));
+    drop(prompts);
+    let files = fixture.project(&["ls-tree", "-r", "--name-only", &branch]);
+    for file in ["feature.txt", "mine.txt"] {
+        assert!(files.lines().any(|line| line == file), "{file}: {files}");
+    }
+}
+
+#[test]
+fn what_the_base_branch_brought_is_not_reviewed_as_the_task_s_change() {
+    let (fixture, branch) = taken_over();
+    finish_by_hand(&fixture, &branch, "feature.txt", "hello");
+    let newer = commit_on(&fixture, "main", "unrelated.txt", "from main");
+    fixture.project(&["reset", "-q", "--hard", &newer]);
+    let who = ["-c", "user.name=Me", "-c", "user.email=me@example.com"];
+    fixture.project(&["checkout", "-q", &branch]);
+    fixture.project(&[&who[..], &["merge", "-q", "--no-edit", "main"]].concat());
+    fixture.project(&["checkout", "-q", "main"]);
+
+    commands::check_back(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+
+    assert_eq!(task.state, State::Done);
+    assert_eq!(task.base_commit.as_deref(), Some(newer.as_str()));
+    let prompts = fixture.agent.prompts.borrow();
+    assert!(!prompts.last().unwrap().contains("unrelated.txt"));
+}
+
+#[test]
+fn only_a_task_that_was_taken_over_can_be_checked_back() {
+    let fixture = Fixture::new(false, vec![]);
+    assert!(commands::check_back(&fixture.store, fixture.task).is_err());
+    let (fixture, branch) = taken_over();
+    fixture.project(&["branch", "-qD", &branch]);
+    let error = commands::check_back(&fixture.store, fixture.task).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("can't be checked"),
+        "{error:#}"
+    );
+    assert!(matches!(fixture.state(), State::TakenOver { .. }));
+}
+
+#[test]
+fn a_checked_back_task_opens_the_pull_request_it_was_to_have() {
+    let turns = vec![
+        good_implementer(),
+        reviewer(false),
+        good_implementer(),
+        reviewer(false),
+        good_implementer(),
+        reviewer(false),
+    ];
+    let fixture = Fixture::on_github(Finish::PullRequest, turns);
+    let branch = fixture.run().branch;
+    take_over(&fixture).unwrap();
+    assert!(fixture.forge.pushed.borrow().is_empty());
+    finish_by_hand(&fixture, &branch, "mine.txt", "mine");
+
+    commands::check_back(&fixture.store, fixture.task).unwrap();
+    fixture.more(vec![reviewer(true)]);
+    let task = fixture.advance();
+
+    assert_eq!(task.state, State::Checking { round: 1 });
+    let head = fixture.project(&["rev-parse", &branch]);
+    assert_eq!(*fixture.forge.pushed.borrow(), [head.trim()]);
+    assert_eq!(fixture.forge.opened.borrow().len(), 1);
+}

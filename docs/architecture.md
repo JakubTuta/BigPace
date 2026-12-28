@@ -40,7 +40,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 - **Flaky tests.** A failing check is run once more before it costs a round.
 - **Disputed test.** An implementer can report that a tester's test is wrong. The tester looks again, and if the two still disagree the task needs me.
 - **Request changes** on a task that kept its branch works on that branch again, on top of what I committed to it.
-- **Take over** ends a task that isn't going and puts its unfinished work on a branch in my repository, to finish by hand ([0054](decisions/0054-you-can-take-a-task-over.md)).
+- **Take over** ends a task that isn't going and puts its unfinished work on a branch in my repository, to finish by hand ([0054](decisions/0054-you-can-take-a-task-over.md)). Once I have finished it, the app can check and review it and finish it the way the task says ([0067](decisions/0067-work-taken-over-can-come-back.md)).
 - **States** are defined in `state.rs`.
 
 ### Models and effort by task size

@@ -25,15 +25,21 @@ pub(crate) const CI_FOLDER: &str = ".github/";
 impl Engine<'_> {
     pub(crate) fn finish(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let base = task.base_commit.clone().context("the task has no base")?;
-        if let Some(folder) = checked_out_in(&project.repo, &task.branch)? {
-            bail!(
-                "{} is checked out in {folder}, so it can't be written to. Switch that folder to \
-                 another branch, then try again.",
-                task.branch
-            );
+        let named = format!("refs/heads/{}", task.branch);
+        let there = projects::git(&project.repo, &["rev-parse", "--verify", "-q", &named]);
+        // Nothing to write where the branch holds it already, as when your own work passed as it
+        // was: you may still have it checked out.
+        if there.ok() != Some(self.repo(task).head()?) {
+            if let Some(folder) = checked_out_in(&project.repo, &task.branch)? {
+                bail!(
+                    "{} is checked out in {folder}, so it can't be written to. Switch that folder \
+                     to another branch, then try again.",
+                    task.branch
+                );
+            }
+            self.sandbox
+                .export(&task.key(), &project.repo, &base, &task.branch)?;
         }
-        self.sandbox
-            .export(&task.key(), &project.repo, &base, &task.branch)?;
         if !task.finish.opens_pr() {
             return Ok(Event::Exported);
         }

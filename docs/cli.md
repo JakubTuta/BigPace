@@ -74,6 +74,7 @@ bigpace task add --project repository --from half-done-limit --title "Finish the
 | `bigpace task pause <id>` | Interrupts it; `task run` continues the conversation |
 | `bigpace task stop <id>` | Ends it, keeping the work; `task run` picks it up again |
 | `bigpace task take-over <id>` | Puts the unfinished work of a task that isn't going on its branch in your repository, and ends the task |
+| `bigpace task check-back <id>` | Checks and reviews what you committed on a taken-over task's branch, and finishes it as the task says |
 | `bigpace task remove <id>` | Forgets it and deletes its sandbox folder; a finished branch stays |
 
 ## Chat

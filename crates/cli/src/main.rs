@@ -336,6 +336,10 @@ enum TaskCommand {
     TakeOver {
         id: u64,
     },
+    /// Check and review a taken-over task you have finished and committed, then finish it
+    CheckBack {
+        id: u64,
+    },
     /// Forget a task and delete its sandbox folder; a finished branch is kept
     Remove {
         id: u64,
@@ -1160,6 +1164,10 @@ fn task(store: &Store, sandbox: &WslSandbox, data: &Path, command: TaskCommand) 
         TaskCommand::TakeOver { id } => {
             println!("{}", takeover::take_over(store, sandbox, &Gh, id)?);
             println!("Go on with it:  git switch {}", store.task(id)?.branch);
+        }
+        TaskCommand::CheckBack { id } => {
+            commands::check_back(store, id)?;
+            follow(store, data, id)?;
         }
         TaskCommand::Remove { id } => {
             let lock = store::try_lock(data)?;

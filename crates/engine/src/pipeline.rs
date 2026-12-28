@@ -223,6 +223,7 @@ impl Engine<'_> {
             State::Reviewing { .. } => self.review(task, project),
             State::Finishing { .. } => self.finish(task, project),
             State::Updating => self.update(task, project),
+            State::CheckingBack => self.check_back(task, project),
             _ => bail!("there is no step for this state"),
         }
     }
@@ -1171,25 +1172,11 @@ impl Engine<'_> {
                 return Ok(Event::ChecksFailed);
             }
         }
-        for change in changes.iter().filter(|c| protect::is_check_config(&c.path)) {
-            let warning = format!("{} changes how checks or commits work", change.path);
-            if !task.warnings.contains(&warning) {
-                task.warnings.push(warning);
-            }
-        }
-
-        for change in &changes {
-            if let Some(path) = project
-                .risky_paths
-                .iter()
-                .find(|path| protect::is_under(&change.path, path))
-            {
-                let warning = format!("{}{IN_A_RISKY_PATH}{path})", change.path);
-                if !task.warnings.contains(&warning) {
-                    task.warnings.push(warning);
-                }
-            }
-        }
+        warn_about(
+            task,
+            project,
+            changes.iter().map(|change| change.path.as_str()),
+        );
 
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;
         if !outcome.passed {
@@ -1247,6 +1234,50 @@ impl Engine<'_> {
         task.feedback = None;
         task.merging = None;
         self.record(task, round, "checks passed")?;
+        Ok(Event::ChecksPassed)
+    }
+
+    /// What the person finished by hand, or with another tool: checked as it is committed on
+    /// their branch. What fails goes to the implementer, and what passes to the reviewer.
+    fn check_back(&self, task: &mut Task, project: &Project) -> Result<Event> {
+        if let Some(stuck) = self.place_env(task, project)? {
+            return Ok(stuck);
+        }
+        let key = task.key();
+        let repo = self.repo(task);
+        let mut base = task.base_commit.clone().context("the task has no base")?;
+        // where they merged the base branch in, what it brought is not the task's change
+        let onto = if task.finish.opens_pr() {
+            self.forge.fetch(&project.repo, task.pr_base(project))?
+        } else {
+            format!("refs/heads/{}", project.base)
+        };
+        self.sandbox
+            .receive(&key, &project.repo, &[(&onto, "base")])?;
+        let parted = repo.merge_base("refs/bigpace/base", "HEAD")?;
+        if repo.merge_base(&base, &parted)? == base {
+            base = parted;
+            task.base_commit = Some(base.clone());
+        }
+        ensure!(
+            repo.head()? != base,
+            "{} holds nothing of this task: commit your work on it first",
+            task.branch
+        );
+        let changed = repo.changed(&base)?;
+        warn_about(task, project, changed.iter().map(String::as_str));
+        let outcome = checks::run(self.sandbox, &key, &project.checks)?;
+        // what the checks wrote is not part of the change
+        self.exclude_leftovers(task, &repo, |_| false)?;
+        self.sandbox.git(&key, &["checkout", "-q", "--", "."])?;
+        if !outcome.passed {
+            task.feedback = Some(outcome.report);
+            let failed = format!("{} failed", outcome.failed.join(" and "));
+            self.record(task, 1, &failed)?;
+            return Ok(Event::ChecksFailed);
+        }
+        task.check_report = Some(outcome.report);
+        self.note(task, "checks passed on what you committed")?;
         Ok(Event::ChecksPassed)
     }
 
@@ -1504,6 +1535,25 @@ fn runs_by_itself(task: &Task, project: &Project) -> bool {
         && task.risky_areas().is_empty()
         && !task.others_issue()
         && !task.done_when.is_empty()
+}
+
+/// Notes on the task which changed files the person should look at themselves.
+fn warn_about<'a>(task: &mut Task, project: &Project, paths: impl Iterator<Item = &'a str>) {
+    let paths: Vec<&str> = paths.collect();
+    let checking = paths
+        .iter()
+        .filter(|path| protect::is_check_config(path))
+        .map(|path| format!("{path} changes how checks or commits work"));
+    let risky = paths.iter().filter_map(|changed| {
+        let under = |path: &&String| protect::is_under(changed, path);
+        let path = project.risky_paths.iter().find(under)?;
+        Some(format!("{changed}{IN_A_RISKY_PATH}{path})"))
+    });
+    for warning in checking.chain(risky).collect::<Vec<_>>() {
+        if !task.warnings.contains(&warning) {
+            task.warnings.push(warning);
+        }
+    }
 }
 
 /// Why a pass over small findings is given up, if this is how it ends. It can't stop a task,

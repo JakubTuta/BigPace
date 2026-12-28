@@ -282,6 +282,7 @@ fn place(task: &Task, working: bool, busy: &[u64], store: &Store) -> Result<(Gro
         State::Reviewing { .. } => running("In review"),
         State::Finishing { .. } => running("Finishing"),
         State::Updating => running("Updating"),
+        State::CheckingBack => running("Checking your work"),
         State::Checking { .. } => running("Waiting for CI"),
         State::PlanReady => (Needs, Icon::Needs, "Plan ready".into()),
         State::PrOpen => (

@@ -65,6 +65,8 @@ pub enum State {
         /// The step the agents were at.
         at: Box<State>,
     },
+    /// What the person finished after taking the task over is being checked, before review.
+    CheckingBack,
 }
 
 fn first_round() -> u32 {
@@ -178,6 +180,8 @@ pub enum Event {
     Update,
     /// Pushed, with a pull request open.
     Published,
+    /// The person finished a task they took over, and wants it checked and reviewed.
+    CheckBack,
     CiPassed,
     Merged,
     Stuck(Need),
@@ -234,6 +238,7 @@ impl State {
                     | State::Reviewing { .. }
                     | State::Finishing { .. }
                     | State::Updating
+                    | State::CheckingBack
                     | State::Checking { .. }
                     | State::PrOpen
             )
@@ -290,6 +295,7 @@ impl State {
             State::Paused { .. } => "Paused by you".into(),
             State::Stopped { .. } => "Stopped by you".into(),
             State::TakenOver { .. } => "Taken over by you".into(),
+            State::CheckingBack => "Checking your work".into(),
         }
     }
 }
@@ -515,6 +521,10 @@ pub fn transition(state: &State, event: Event, max_rounds: u32) -> Result<State>
                 resume: Box::new(state.clone()),
             }
         }
+        (TakenOver { .. }, Event::CheckBack) => CheckingBack,
+        // what they wrote is checked, and then reviewed like any other change
+        (CheckingBack, Event::ChecksPassed) => Reviewing { round: 1 },
+        (CheckingBack, Event::ChecksFailed) => Implementing { round: 1 },
         (state, Event::TakeOver) if state.can_be_taken_over() => TakenOver {
             at: Box::new(state.stopped_at().unwrap_or(state).clone()),
         },

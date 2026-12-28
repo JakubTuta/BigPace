@@ -847,7 +847,8 @@ fn actions(task: &Task) -> Vec<Action> {
         | State::Implementing { .. }
         | State::Reviewing { .. }
         | State::Finishing { .. }
-        | State::Updating => {
+        | State::Updating
+        | State::CheckingBack => {
             list.push(action(Kind::Pause, "Pause"));
             list.push(stop());
         }
@@ -862,7 +863,7 @@ fn step_of(state: &State) -> Option<usize> {
         State::SettingUp | State::SetupReady => Some(0),
         State::Preparing | State::Planning | State::PlanReady => Some(1),
         State::WritingTests { .. } => Some(2),
-        State::Implementing { .. } | State::Updating => Some(3),
+        State::Implementing { .. } | State::Updating | State::CheckingBack => Some(3),
         State::Reviewing { .. } => Some(4),
         State::Finishing { .. } | State::Checking { .. } | State::PrOpen => Some(5),
         State::NeedsYou { need, resume } => match need {
@@ -910,7 +911,8 @@ fn sentence(store: &Store, task: &Task, history: &[Entry], working: bool) -> Res
         | State::Implementing { .. }
         | State::Reviewing { .. }
         | State::Finishing { .. }
-        | State::Updating => {
+        | State::Updating
+        | State::CheckingBack => {
             if working {
                 "Working on its own. You don't need to do anything."
             } else {

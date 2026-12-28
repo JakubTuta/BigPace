@@ -326,6 +326,34 @@ pub fn request_changes(store: &Store, id: u64, comment: &str, tests: bool) -> Re
     })
 }
 
+/// Has a task that was taken over checked and reviewed, once the person has finished it: what
+/// is committed on its branch then goes on as the task says, to a pull request if it has one.
+pub fn check_back(store: &Store, id: u64) -> Result<Task> {
+    store.update_task(id, |task| {
+        ensure!(
+            matches!(task.state, State::TakenOver { .. }),
+            "task {id} wasn't taken over"
+        );
+        projects::ensure_branch(&store.project(&task.project)?.repo, &task.branch)
+            .with_context(|| format!("{} can't be checked", task.branch))?;
+        // its folder is made again, from the branch as it is now
+        task.reopen = true;
+        task.remembered = false;
+        // what was said of the agents' attempt says nothing of this one
+        task.review = None;
+        task.feedback = None;
+        task.check_report = None;
+        task.handover = None;
+        task.polish = None;
+        task.polished = false;
+        task.disputed = false;
+        task.limit_hits = 0;
+        store.log(id, "you asked to have your work checked and reviewed")?;
+        answered(task);
+        move_task(store, task, Event::CheckBack)
+    })
+}
+
 /// What was on the pull request until now has been answered.
 fn answered(task: &mut Task) {
     if let Some(pr) = &mut task.pr {
