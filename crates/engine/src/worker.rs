@@ -12,6 +12,7 @@ use crate::memory::{self, Due};
 use crate::process::Cancel;
 use crate::state::State;
 use crate::store::Store;
+use crate::task::Task;
 
 const TICK: Duration = Duration::from_millis(300);
 /// How often a worker says it is there.
@@ -86,24 +87,7 @@ impl Worker<'_> {
                 self.store.set_worker_seen(now())?;
                 heard = Some(Instant::now());
             }
-            let finished: Vec<u64> = active
-                .iter()
-                .filter(|(_, (_, handle))| handle.is_finished())
-                .map(|(&id, _)| id)
-                .collect();
-            for id in finished {
-                let Some((_, handle)) = active.remove(&id) else {
-                    continue;
-                };
-                let failure = match handle.join() {
-                    Ok(Ok(())) => continue,
-                    Ok(Err(error)) => format!("{error:#}"),
-                    Err(_) => "the engine crashed".into(),
-                };
-                (self.failed)(&format!("task {id} could not be worked on: {failure}"));
-                let state = commands::give_up(self.store, id, &failure)?;
-                broken.insert(id, state);
-            }
+            self.reap(active, &mut broken)?;
 
             commands::wake(self.store, now())?;
             commands::release(self.store, now())?;
@@ -168,19 +152,7 @@ impl Worker<'_> {
             };
             let tasks = self.store.tasks()?;
             broken.retain(|id, state| tasks.iter().any(|t| t.id == *id && t.state == *state));
-            for task in &tasks {
-                let id = task.id;
-                if active.len() >= limit {
-                    break;
-                }
-                if task.state.is_running() && !active.contains_key(&id) && !broken.contains_key(&id)
-                {
-                    let cancel = Cancel::default();
-                    let flag = cancel.clone();
-                    let advance = self.advance;
-                    active.insert(id, (cancel, scope.spawn(move || advance(id, flag))));
-                }
-            }
+            self.start(scope, active, &broken, &tasks, limit);
 
             let now_busy: Vec<u64> = if active.len() >= limit {
                 active.keys().copied().collect()
@@ -192,50 +164,104 @@ impl Worker<'_> {
                 self.store.set_busy(&busy)?;
             }
 
-            let checking = tasks
-                .iter()
-                .any(|task| matches!(task.state, State::Checking { .. }));
-            if active.is_empty() {
-                let next = tasks
-                    .iter()
-                    .filter_map(|task| match task.state {
-                        State::Waiting { until, .. } => Some((until, "the usage limit")),
-                        State::Ready if task.queue.is_none() => {
-                            task.start_at.map(|at| (at, "a scheduled task"))
-                        }
-                        _ => None,
-                    })
-                    .min();
-                match next {
-                    Some((until, what)) if until != announced => {
-                        announced = until;
-                        (self.say)(&format!(
-                            "Waiting for {what} until {}. Ctrl+C is safe: `bigpace work` continues \
-                             later.",
-                            self.store.clock(until)?
-                        ));
-                    }
-                    Some(_) => {}
-                    None if checking => {
-                        if !said_ci {
-                            said_ci = true;
-                            (self.say)(
-                                "Waiting for CI. Ctrl+C is safe: `bigpace work` continues later.",
-                            );
-                        }
-                    }
-                    None if !self.watch
-                        && following.is_none()
-                        && writing.is_none()
-                        && crate::queue::due(self.store, now())?.is_empty() =>
-                    {
-                        return Ok(());
-                    }
-                    None => {}
-                }
+            if active.is_empty()
+                && !self.say_what_is_waited_for(&tasks, &mut announced, &mut said_ci)?
+                && !self.watch
+                && following.is_none()
+                && writing.is_none()
+                && crate::queue::due(self.store, now())?.is_empty()
+            {
+                return Ok(());
             }
             thread::sleep(TICK);
         }
+    }
+
+    /// Collects the engines that have ended, and gives up on the tasks they failed on.
+    fn reap(&self, active: &mut Active, broken: &mut HashMap<u64, State>) -> Result<()> {
+        let finished: Vec<u64> = active
+            .iter()
+            .filter(|(_, (_, handle))| handle.is_finished())
+            .map(|(&id, _)| id)
+            .collect();
+        for id in finished {
+            let Some((_, handle)) = active.remove(&id) else {
+                continue;
+            };
+            let failure = match handle.join() {
+                Ok(Ok(())) => continue,
+                Ok(Err(error)) => format!("{error:#}"),
+                Err(_) => "the engine crashed".into(),
+            };
+            (self.failed)(&format!("task {id} could not be worked on: {failure}"));
+            let state = commands::give_up(self.store, id, &failure)?;
+            broken.insert(id, state);
+        }
+        Ok(())
+    }
+
+    /// Starts an engine for each task that has a step to run, as far as the limit goes.
+    fn start<'scope, 'env>(
+        &'env self,
+        scope: &'scope thread::Scope<'scope, 'env>,
+        active: &mut Active<'scope>,
+        broken: &HashMap<u64, State>,
+        tasks: &[Task],
+        limit: usize,
+    ) {
+        for task in tasks {
+            let id = task.id;
+            if active.len() >= limit {
+                break;
+            }
+            if task.state.is_running() && !active.contains_key(&id) && !broken.contains_key(&id) {
+                let cancel = Cancel::default();
+                let flag = cancel.clone();
+                let advance = self.advance;
+                active.insert(id, (cancel, scope.spawn(move || advance(id, flag))));
+            }
+        }
+    }
+
+    /// With nothing running: says what there is to wait for, once. False where there is nothing.
+    fn say_what_is_waited_for(
+        &self,
+        tasks: &[Task],
+        announced: &mut u64,
+        said_ci: &mut bool,
+    ) -> Result<bool> {
+        let checking = tasks
+            .iter()
+            .any(|task| matches!(task.state, State::Checking { .. }));
+        let next = tasks
+            .iter()
+            .filter_map(|task| match task.state {
+                State::Waiting { until, .. } => Some((until, "the usage limit")),
+                State::Ready if task.queue.is_none() => {
+                    task.start_at.map(|at| (at, "a scheduled task"))
+                }
+                _ => None,
+            })
+            .min();
+        match next {
+            Some((until, what)) if until != *announced => {
+                *announced = until;
+                (self.say)(&format!(
+                    "Waiting for {what} until {}. Ctrl+C is safe: `bigpace work` continues \
+                     later.",
+                    self.store.clock(until)?
+                ));
+            }
+            Some(_) => {}
+            None if checking => {
+                if !*said_ci {
+                    *said_ci = true;
+                    (self.say)("Waiting for CI. Ctrl+C is safe: `bigpace work` continues later.");
+                }
+            }
+            None => return Ok(false),
+        }
+        Ok(true)
     }
 }
 

@@ -8,7 +8,7 @@ use super::Engine;
 use super::effective;
 use super::scripts_compared_with;
 use super::unlocked;
-use crate::agent::{AgentEnd, AgentRequest, Reach};
+use crate::agent::{AgentEnd, AgentReport, AgentRequest, Reach};
 use crate::billing::{self, Billing, Ran};
 use crate::guidelines;
 use crate::install::Install;
@@ -33,6 +33,18 @@ const MAX_RESUMES: u32 = 3;
 pub(super) enum Answer<T> {
     Got(T),
     Stop(Event),
+}
+
+/// What the end of a run is read by.
+struct Run {
+    /// The task's state it was for.
+    step: String,
+    role: Role,
+    model: &'static str,
+    /// The conversation's id, once the agent has given one.
+    session: Option<String>,
+    /// It went on with a conversation, and didn't start one.
+    continued: bool,
 }
 
 pub(super) fn parse<T: DeserializeOwned>(role: Role, value: Value) -> Result<T> {
@@ -177,6 +189,25 @@ impl Engine<'_> {
             }
             Ran::Done { billing, report } => (billing, report),
         };
+        self.note_run(task, role, billing, &report)?;
+        let run = Run {
+            step,
+            role,
+            model,
+            session,
+            continued,
+        };
+        self.concluded(task, run, report.end)
+    }
+
+    /// Puts into the task's history what a run did besides answering.
+    fn note_run(
+        &self,
+        task: &Task,
+        role: Role,
+        billing: Billing,
+        report: &AgentReport,
+    ) -> Result<()> {
         for why in &report.unreached {
             self.note(task, &format!("{}: {why}", role.name()))?;
         }
@@ -195,23 +226,36 @@ impl Engine<'_> {
             let text = format!("cost: about ${:.2} of API credits", spent.cost_usd);
             self.note(task, &text)?;
         }
-        Ok(match report.end {
+        Ok(())
+    }
+
+    /// What the end of a run means for the task.
+    fn concluded<T: DeserializeOwned>(
+        &self,
+        task: &mut Task,
+        run: Run,
+        end: AgentEnd,
+    ) -> Result<Answer<T>> {
+        Ok(match end {
             AgentEnd::Ok(value) => {
                 task.limit_hits = 0;
-                let answer = parse(role, value.clone())?;
-                if matches!(role, Role::Implementer | Role::Reviewer)
-                    && let Some(session) = session
+                let answer = parse(run.role, value.clone())?;
+                if matches!(run.role, Role::Implementer | Role::Reviewer)
+                    && let Some(session) = run.session
                 {
                     let before = Conversation {
                         session,
-                        model: model.into(),
+                        model: run.model.into(),
                         ended: now(),
                         tests: task.tests_commit.clone(),
                         commit: self.repo(task).head()?,
                     };
-                    task.conversations.insert(role.name().into(), before);
+                    task.conversations.insert(run.role.name().into(), before);
                 }
-                task.answered = Some(Answered { step, value });
+                task.answered = Some(Answered {
+                    step: run.step,
+                    value,
+                });
                 Answer::Got(answer)
             }
             AgentEnd::UsageLimit { .. } => {
@@ -228,8 +272,8 @@ impl Engine<'_> {
             }
             AgentEnd::Failed(reason) => {
                 // the conversation may be what fails: the next run starts over
-                if continued {
-                    self.forget(task, role)?;
+                if run.continued {
+                    self.forget(task, run.role)?;
                 }
                 Answer::Stop(Event::Stuck(Need::StepFailed { reason }))
             }

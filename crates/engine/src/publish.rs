@@ -114,9 +114,33 @@ impl Engine<'_> {
         }
 
         self.forge.push(&project.repo, &task.branch)?;
-        let body = description(task);
         let into = task.pr_base(project);
-        let mut pr = match task.pr.clone().filter(|_| open.is_some()) {
+        let known = task.pr.clone().filter(|_| open.is_some());
+        let mut pr = self.described(task, github, into, known)?;
+        pr.head = head.clone();
+        pr.reviewed = head;
+        pr.pushed_at = now();
+        pr.problem = None;
+        pr.alert = None;
+        // Saved before going on: the pull request exists whatever happens next.
+        self.save_pr(task, pr.clone())?;
+
+        if task.finish == Finish::AutoMerge {
+            self.merge_when_it_may(task, github, into, pr)?;
+        }
+        Ok(Event::Published)
+    }
+
+    /// The pull request with what it says brought up to date, opened where there is none.
+    fn described(
+        &self,
+        task: &Task,
+        github: &str,
+        into: &str,
+        known: Option<PullRequest>,
+    ) -> Result<PullRequest> {
+        let body = description(task);
+        Ok(match known {
             Some(pr) => {
                 self.forge.describe_pr(github, pr.number, &body)?;
                 pr
@@ -150,39 +174,39 @@ impl Engine<'_> {
                     answered_at: 0,
                 }
             }
-        };
-        pr.head = head.clone();
-        pr.reviewed = head;
-        pr.pushed_at = now();
-        pr.problem = None;
-        pr.alert = None;
-        // Saved before going on: the pull request exists whatever happens next.
-        self.save_pr(task, pr.clone())?;
+        })
+    }
 
-        if task.finish == Finish::AutoMerge {
-            let refusal = match doubt(task) {
-                Some(why) => Some(why.to_string()),
-                None => self.forge.auto_merge_refusal(github, into)?,
-            };
-            match refusal {
-                Some(why) if doubt(task).is_some() => {
-                    self.note(task, &format!("not merging by itself: {why}"))?;
-                }
-                Some(why) => {
-                    let note = format!("the app merges it once CI passes, as {why}");
-                    self.note(task, &note)?;
-                }
-                None => {
-                    let (subject, merge_body) = merge_message(task, pr.number);
-                    let head = &pr.reviewed;
-                    self.forge
-                        .merge(github, pr.number, head, true, &subject, &merge_body)?;
-                    pr.auto_merge = true;
-                }
+    /// Tells GitHub to merge it once it may, unless there is a reason not to.
+    fn merge_when_it_may(
+        &self,
+        task: &mut Task,
+        github: &str,
+        into: &str,
+        mut pr: PullRequest,
+    ) -> Result<()> {
+        let refusal = match doubt(task) {
+            Some(why) => Some(why.to_string()),
+            None => self.forge.auto_merge_refusal(github, into)?,
+        };
+        match refusal {
+            Some(why) if doubt(task).is_some() => {
+                self.note(task, &format!("not merging by itself: {why}"))?;
             }
-            self.save_pr(task, pr)?;
+            Some(why) => {
+                let note = format!("the app merges it once CI passes, as {why}");
+                self.note(task, &note)?;
+            }
+            None => {
+                let (subject, merge_body) = merge_message(task, pr.number);
+                let head = &pr.reviewed;
+                self.forge
+                    .merge(github, pr.number, head, true, &subject, &merge_body)?;
+                pr.auto_merge = true;
+            }
         }
-        Ok(Event::Published)
+        self.save_pr(task, pr)?;
+        Ok(())
     }
 
     fn save_pr(&self, task: &mut Task, pr: PullRequest) -> Result<()> {

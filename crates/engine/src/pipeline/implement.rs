@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 use super::Answer;
+use super::Dispute;
 use super::Engine;
 use super::WorkerAnswer;
 use super::author;
@@ -32,6 +33,20 @@ pub(crate) fn has_markers(content: Option<String>) -> bool {
         text.lines()
             .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> "))
     })
+}
+
+/// What the commit of a round that passed says.
+fn commit_message(task: &Task, merge: bool) -> String {
+    let title = plain(&task.title);
+    if merge {
+        format!("Merge the base branch into {}", task.branch)
+    } else if task.pr.is_some() {
+        format!("{title}: fixes")
+    } else if task.review.is_some() {
+        format!("{title}: review fixes")
+    } else {
+        title
+    }
 }
 
 /// npm runs these by itself while it installs.
@@ -124,38 +139,7 @@ impl Engine<'_> {
         // where a tester wrote them, the implementer may not change them, only dispute one
         let gated = project.tester_writes(task.size);
         if let Some(dispute) = answer.disputed_test.filter(|_| gated) {
-            // a tester can't work in the middle of a merge
-            if task.merging.take().is_some() {
-                repo.abort_merge()?;
-                return Ok(Event::Stuck(Need::Outdated {
-                    why: format!(
-                        "While resolving the conflict, the implementer found the test in {} \
-                         wrong: {}. Resolve it on GitHub, then press Update.",
-                        dispute.file, dispute.reason
-                    ),
-                }));
-            }
-            // The attempt is built on a test that may be wrong: start again from the commit.
-            task.conversations.clear();
-            self.restore_folder(task)?;
-            task.feedback = Some(format!(
-                "The implementer says the test in {} is wrong: {}. Check it, and fix it if so.",
-                dispute.file, dispute.reason
-            ));
-            task.learn(&format!(
-                "the implementer said the test in {} was wrong: {}",
-                dispute.file, dispute.reason
-            ));
-            self.record(task, round, "a test is disputed")?;
-            // the tester looks first: the person is asked if the two still disagree
-            if !task.disputed && round < task.max_rounds {
-                task.disputed = true;
-                return Ok(Event::Disputed);
-            }
-            return Ok(Event::Stuck(Need::TestDisputed {
-                file: dispute.file,
-                reason: dispute.reason,
-            }));
+            return self.dispute(task, round, dispute);
         }
 
         // before the gate, so that a test file the formatter touched goes back with the rest
@@ -242,16 +226,7 @@ impl Engine<'_> {
             return Ok(Event::ChecksFailed);
         }
         // Commits what was staged before the checks ran, so their output stays out.
-        let title = plain(&task.title);
-        let message = if merging.is_some() {
-            format!("Merge the base branch into {}", task.branch)
-        } else if task.pr.is_some() {
-            format!("{title}: fixes")
-        } else if task.review.is_some() {
-            format!("{title}: review fixes")
-        } else {
-            title
-        };
+        let message = commit_message(task, merging.is_some());
         let committed = repo.commit(author(project), &message)?;
         if !committed && task.polish.is_some() {
             self.drop_polish(task, "nothing was changed")?;
@@ -287,6 +262,44 @@ impl Engine<'_> {
         task.merging = None;
         self.record(task, round, "checks passed")?;
         Ok(Event::ChecksPassed)
+    }
+
+    /// The implementer says a tester's test is wrong. The tester looks first; where the two
+    /// still disagree, the person decides.
+    fn dispute(&self, task: &mut Task, round: u32, dispute: Dispute) -> Result<Event> {
+        let repo = self.repo(task);
+        // a tester can't work in the middle of a merge
+        if task.merging.take().is_some() {
+            repo.abort_merge()?;
+            return Ok(Event::Stuck(Need::Outdated {
+                why: format!(
+                    "While resolving the conflict, the implementer found the test in {} \
+                         wrong: {}. Resolve it on GitHub, then press Update.",
+                    dispute.file, dispute.reason
+                ),
+            }));
+        }
+        // The attempt is built on a test that may be wrong: start again from the commit.
+        task.conversations.clear();
+        self.restore_folder(task)?;
+        task.feedback = Some(format!(
+            "The implementer says the test in {} is wrong: {}. Check it, and fix it if so.",
+            dispute.file, dispute.reason
+        ));
+        task.learn(&format!(
+            "the implementer said the test in {} was wrong: {}",
+            dispute.file, dispute.reason
+        ));
+        self.record(task, round, "a test is disputed")?;
+        // the tester looks first: the person is asked if the two still disagree
+        if !task.disputed && round < task.max_rounds {
+            task.disputed = true;
+            return Ok(Event::Disputed);
+        }
+        Ok(Event::Stuck(Need::TestDisputed {
+            file: dispute.file,
+            reason: dispute.reason,
+        }))
     }
 
     /// What the person finished by hand, or with another tool: checked as it is committed on
