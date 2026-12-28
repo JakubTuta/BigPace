@@ -78,6 +78,8 @@ pub enum Input {
     Required,
 }
 
+const PR_CHANGES: &str = "What should change in the pull request?";
+
 fn action(kind: Kind, label: &str) -> Action {
     Action {
         kind,
@@ -132,71 +134,86 @@ pub fn offered(store: &Store, task: &Task) -> Result<Vec<Action>> {
     Ok(list)
 }
 
+/// With another word on the button that leaves things as they are.
+fn declined(mut action: Action, cancel: &str) -> Action {
+    if let Some(ask) = &mut action.ask {
+        ask.cancel = cancel.into();
+    }
+    action
+}
+
+fn stop() -> Action {
+    let question = "Stop this task? Its work so far and its branch are kept.";
+    let stop = asking(Kind::Stop, "Stop", question, "Stop task", Input::None);
+    declined(stop, "Keep it")
+}
+
+/// For a task that nothing has been written for.
+fn remove() -> Action {
+    let question = "Remove this task? Nothing has been written for it.";
+    let remove = asking(Kind::Remove, "Remove", question, "Remove task", Input::None);
+    declined(remove, "Keep it")
+}
+
+fn delete() -> Action {
+    let question = "Delete this task? Its work so far is thrown away. A branch or pull request \
+                    already pushed stays.";
+    let delete = asking(Kind::Delete, "Delete", question, "Delete task", Input::None);
+    declined(delete, "Keep it")
+}
+
+fn open_pr(task: &Task) -> Option<Action> {
+    task.pr.as_ref().map(|_| action(Kind::OpenPr, "Open PR"))
+}
+
+fn open_in_editor() -> Action {
+    action(Kind::OpenInEditor, "Open in VS Code")
+}
+
+fn request_changes(question: &str, confirm: &str) -> Action {
+    let kind = Kind::RequestChanges;
+    asking(kind, "Request changes", question, confirm, Input::Required)
+}
+
+fn retry_with_note(question: &str, confirm: &str) -> Action {
+    let kind = Kind::Retry;
+    asking(
+        kind,
+        "Retry with a note",
+        question,
+        confirm,
+        Input::Optional,
+    )
+}
+
+fn take_over(task: &Task) -> Option<Action> {
+    task.state.can_be_taken_over().then(|| {
+        asking(
+            Kind::TakeOver,
+            "Take over",
+            "Put the work so far on a branch in your repository, for you to finish? The agents \
+             won't work on this task again.",
+            "Take over",
+            Input::None,
+        )
+    })
+}
+
+fn hand_off(task: &Task) -> Action {
+    let kind = Kind::HandOff;
+    let label = "Copy for Claude Code";
+    if !task.state.can_be_taken_over() {
+        return action(kind, label);
+    }
+    // copying ends the agents' work on it, which is asked about
+    let question = "The work so far goes on a branch in your repository, and the agents stop \
+                    working on this task. Then the message is copied.";
+    let hand_off = asking(kind, label, question, "Copy", Input::None);
+    declined(hand_off, "Keep it")
+}
+
 /// What a person can do with the task as it stands, whatever else there is.
 pub(super) fn actions(task: &Task) -> Vec<Action> {
-    let stop = || Action {
-        kind: Kind::Stop,
-        label: "Stop".into(),
-        ask: Some(Ask {
-            question: "Stop this task? Its work so far and its branch are kept.".into(),
-            confirm: "Stop task".into(),
-            cancel: "Keep it".into(),
-            input: Input::None,
-        }),
-    };
-    let open_pr = || task.pr.as_ref().map(|_| action(Kind::OpenPr, "Open PR"));
-    let changes = |what: &str, confirm: &str| {
-        let question = format!("What should change in the {what}?");
-        asking(
-            Kind::RequestChanges,
-            "Request changes",
-            &question,
-            confirm,
-            Input::Required,
-        )
-    };
-    // for a task that nothing has been written for
-    let remove = || {
-        let mut remove = asking(
-            Kind::Remove,
-            "Remove",
-            "Remove this task? Nothing has been written for it.",
-            "Remove task",
-            Input::None,
-        );
-        if let Some(ask) = &mut remove.ask {
-            ask.cancel = "Keep it".into();
-        }
-        remove
-    };
-    let take_over = || {
-        task.state.can_be_taken_over().then(|| {
-            asking(
-                Kind::TakeOver,
-                "Take over",
-                "Put the work so far on a branch in your repository, for you to finish? The \
-                 agents won't work on this task again.",
-                "Take over",
-                Input::None,
-            )
-        })
-    };
-    let hand_off = || {
-        let mut hand_off = action(Kind::HandOff, "Copy for Claude Code");
-        // copying ends the agents' work on it, which is asked about
-        if task.state.can_be_taken_over() {
-            hand_off.ask = Some(Ask {
-                question: "The work so far goes on a branch in your repository, and the agents \
-                           stop working on this task. Then the message is copied."
-                    .into(),
-                confirm: "Copy".into(),
-                cancel: "Keep it".into(),
-                input: Input::None,
-            });
-        }
-        hand_off
-    };
-    let open_in_editor = || action(Kind::OpenInEditor, "Open in VS Code");
     let mut list = Vec::new();
     match &task.state {
         State::New => {
@@ -217,19 +234,22 @@ pub(super) fn actions(task: &Task) -> Vec<Action> {
         }
         State::PlanReady => {
             list.push(action(Kind::Approve, "Approve plan"));
-            list.push(changes("plan", "Send to planner"));
+            list.push(request_changes(
+                "What should change in the plan?",
+                "Send to planner",
+            ));
             list.push(stop());
         }
         State::Checking { .. } => {
-            list.extend(open_pr());
-            list.push(changes("pull request", "Send"));
+            list.extend(open_pr(task));
+            list.push(request_changes(PR_CHANGES, "Send"));
             list.push(action(Kind::Update, "Update"));
             list.push(stop());
         }
         State::PrOpen => {
-            list.extend(open_pr());
+            list.extend(open_pr(task));
             list.push(open_in_editor());
-            list.push(changes("pull request", "Send"));
+            list.push(request_changes(PR_CHANGES, "Send"));
             // the main button where only an update will help
             let update = action(Kind::Update, "Update");
             match alert_of(task) {
@@ -238,139 +258,45 @@ pub(super) fn actions(task: &Task) -> Vec<Action> {
             }
         }
         State::Waiting { .. } => {
-            list.push(hand_off());
-            list.extend(take_over());
+            list.push(hand_off(task));
+            list.extend(take_over(task));
             list.push(stop());
         }
         State::Paused { .. } => {
             list.push(action(Kind::Retry, "Resume"));
-            list.push(hand_off());
-            list.extend(take_over());
+            list.push(hand_off(task));
+            list.extend(take_over(task));
             list.push(stop());
         }
         State::Stopped { .. } => {
             list.push(action(Kind::Retry, "Retry"));
-            list.push(hand_off());
-            list.extend(take_over());
-            list.extend(open_pr());
+            list.push(hand_off(task));
+            list.extend(take_over(task));
+            list.extend(open_pr(task));
             list.push(action(Kind::Duplicate, "Duplicate"));
-            let mut delete = asking(
-                Kind::Delete,
-                "Delete",
-                "Delete this task? Its work so far is thrown away. A branch or pull request \
-                 already pushed stays.",
-                "Delete task",
-                Input::None,
-            );
-            if let Some(ask) = &mut delete.ask {
-                ask.cancel = "Keep it".into();
-            }
-            list.push(delete);
+            list.push(delete());
         }
         State::Done => {
             list.push(open_in_editor());
-            list.push(asking(
-                Kind::RequestChanges,
-                "Request changes",
-                "What should change in the branch? Agents start from what is committed on it.",
-                "Send",
-                Input::Required,
-            ));
+            let question =
+                "What should change in the branch? Agents start from what is committed on it.";
+            list.push(request_changes(question, "Send"));
             list.push(action(Kind::Duplicate, "Duplicate"));
         }
         State::Merged => {
-            list.extend(open_pr());
+            list.extend(open_pr(task));
             list.push(action(Kind::Duplicate, "Duplicate"));
         }
         State::TakenOver { .. } => {
             list.push(action(Kind::CheckBack, "Check and review"));
-            list.push(hand_off());
-            list.extend(open_pr());
+            list.push(hand_off(task));
+            list.extend(open_pr(task));
             list.push(action(Kind::Duplicate, "Duplicate"));
         }
         State::NeedsYou { need, .. } => {
-            let with_note = |question: &str, confirm: &str| {
-                asking(
-                    Kind::Retry,
-                    "Retry with a note",
-                    question,
-                    confirm,
-                    Input::Optional,
-                )
-            };
-            match need {
-                Need::TestsFailing | Need::ReviewOpen { .. } | Need::CiFailing => {
-                    let confirm = format!("Start {} new rounds", task.max_rounds);
-                    list.push(with_note("What should it try differently?", &confirm));
-                    list.extend(open_pr());
-                    // a base branch that has moved on is a common reason for CI to fail
-                    if *need == Need::CiFailing && task.pr.is_some() {
-                        list.push(action(Kind::Update, "Update"));
-                    }
-                }
-                Need::Outdated { .. } => {
-                    list.push(action(Kind::Update, "Update"));
-                    list.extend(open_pr());
-                }
-                Need::Question { .. } => list.push(asking(
-                    Kind::Answer,
-                    "Answer",
-                    "Your answer",
-                    "Send answer",
-                    Input::Required,
-                )),
-                Need::TestDisputed { .. } => list.push(action(Kind::Retry, "Send to tester")),
-                Need::ResumeFailed => list.push(action(Kind::Retry, "Resume")),
-                Need::SetupFailed { .. } | Need::BaselineFailing { .. } => {
-                    list.push(action(Kind::Retry, "Try again"))
-                }
-                Need::Blocked { .. } => {
-                    list.push(action(Kind::HowToFix, "How to fix"));
-                    list.push(action(Kind::Retry, "Try again"));
-                }
-                Need::NewTestsPass | Need::NewTestsFail | Need::StepFailed { .. } => {
-                    list.push(with_note("Anything it should know?", "Try again"));
-                    list.extend(open_pr());
-                }
-                Need::NoTestsWritten { expected, .. } => {
-                    list.push(with_note("Anything it should know?", "Try again"));
-                    // the main button where the tester says there is nothing to test
-                    let skip = action(Kind::SkipTests, "Skip tests");
-                    match expected {
-                        true => list.insert(0, skip),
-                        false => list.push(skip),
-                    }
-                    list.extend(open_pr());
-                }
-                Need::ConfirmTests { .. } => {
-                    list.push(action(Kind::Approve, "Use this command"));
-                    list.push(with_note("What should it do differently?", "Try again"));
-                }
-                Need::CiFiles { .. } => {
-                    let mut allow = asking(
-                        Kind::Approve,
-                        "Allow the push",
-                        "Push these files? They run with the repository's secrets.",
-                        "Allow the push",
-                        Input::None,
-                    );
-                    if let Some(ask) = &mut allow.ask {
-                        ask.cancel = "Not yet".into();
-                    }
-                    list.push(allow);
-                }
-                Need::PrClosed => {
-                    list.push(action(Kind::Retry, "Open a new one"));
-                    list.extend(open_pr());
-                }
-                Need::OnlyTests { .. } => {
-                    list.push(changes("pull request", "Send"));
-                    list.extend(open_pr());
-                    list.push(action(Kind::Update, "Update"));
-                }
-            }
-            list.push(hand_off());
-            list.extend(take_over());
+            offer_for_need(&mut list, task, need);
+            list.push(hand_off(task));
+            list.extend(take_over(task));
             list.push(stop());
         }
         State::SettingUp
@@ -387,4 +313,75 @@ pub(super) fn actions(task: &Task) -> Vec<Action> {
         }
     }
     list
+}
+
+/// What gets a task that needs you going again.
+fn offer_for_need(list: &mut Vec<Action>, task: &Task, need: &Need) {
+    match need {
+        Need::TestsFailing | Need::ReviewOpen { .. } | Need::CiFailing => {
+            let confirm = format!("Start {} new rounds", task.max_rounds);
+            list.push(retry_with_note("What should it try differently?", &confirm));
+            list.extend(open_pr(task));
+            // a base branch that has moved on is a common reason for CI to fail
+            if *need == Need::CiFailing && task.pr.is_some() {
+                list.push(action(Kind::Update, "Update"));
+            }
+        }
+        Need::Outdated { .. } => {
+            list.push(action(Kind::Update, "Update"));
+            list.extend(open_pr(task));
+        }
+        Need::Question { .. } => list.push(asking(
+            Kind::Answer,
+            "Answer",
+            "Your answer",
+            "Send answer",
+            Input::Required,
+        )),
+        Need::TestDisputed { .. } => list.push(action(Kind::Retry, "Send to tester")),
+        Need::ResumeFailed => list.push(action(Kind::Retry, "Resume")),
+        Need::SetupFailed { .. } | Need::BaselineFailing { .. } => {
+            list.push(action(Kind::Retry, "Try again"))
+        }
+        Need::Blocked { .. } => {
+            list.push(action(Kind::HowToFix, "How to fix"));
+            list.push(action(Kind::Retry, "Try again"));
+        }
+        Need::NewTestsPass | Need::NewTestsFail | Need::StepFailed { .. } => {
+            list.push(retry_with_note("Anything it should know?", "Try again"));
+            list.extend(open_pr(task));
+        }
+        Need::NoTestsWritten { expected, .. } => {
+            list.push(retry_with_note("Anything it should know?", "Try again"));
+            // the main button where the tester says there is nothing to test
+            let skip = action(Kind::SkipTests, "Skip tests");
+            match expected {
+                true => list.insert(0, skip),
+                false => list.push(skip),
+            }
+            list.extend(open_pr(task));
+        }
+        Need::ConfirmTests { .. } => {
+            list.push(action(Kind::Approve, "Use this command"));
+            list.push(retry_with_note(
+                "What should it do differently?",
+                "Try again",
+            ));
+        }
+        Need::CiFiles { .. } => {
+            let question = "Push these files? They run with the repository's secrets.";
+            let allow = "Allow the push";
+            let push = asking(Kind::Approve, allow, question, allow, Input::None);
+            list.push(declined(push, "Not yet"));
+        }
+        Need::PrClosed => {
+            list.push(action(Kind::Retry, "Open a new one"));
+            list.extend(open_pr(task));
+        }
+        Need::OnlyTests { .. } => {
+            list.push(request_changes(PR_CHANGES, "Send"));
+            list.extend(open_pr(task));
+            list.push(action(Kind::Update, "Update"));
+        }
+    }
 }
