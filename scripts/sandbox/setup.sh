@@ -14,6 +14,9 @@ RUST_VERSION=1.100.1
 # Chrome's headless shell, for `screenshot` (Chrome for Testing)
 BROWSER_VERSION=159.0.8154.112
 BROWSER_SHA256=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802
+# drives that browser, for `browse`
+PLAYWRIGHT_VERSION=1.66.1
+PLAYWRIGHT_SHA256=278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743
 AGENT=agent
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -79,6 +82,19 @@ if [ "$(cat /opt/bigpace-browser/version 2>/dev/null || true)" != "$BROWSER_VERS
   chmod -R a+rX,go-w /opt/bigpace-browser
 fi
 
+step "Playwright $PLAYWRIGHT_VERSION"
+# its core library alone, which needs no other package
+if [ "$(cat /opt/bigpace-playwright/bigpace-version 2>/dev/null || true)" != "$PLAYWRIGHT_VERSION" ]; then
+  fetch "https://registry.npmjs.org/playwright-core/-/playwright-core-$PLAYWRIGHT_VERSION.tgz" "$PLAYWRIGHT_SHA256" "$tmp/playwright.tgz"
+  mkdir "$tmp/playwright"
+  tar -xzf "$tmp/playwright.tgz" -C "$tmp/playwright" --strip-components=1 --no-same-owner
+  rm -rf /opt/bigpace-playwright
+  mv "$tmp/playwright" /opt/bigpace-playwright
+  echo "$PLAYWRIGHT_VERSION" > /opt/bigpace-playwright/bigpace-version
+  chown -R root:root /opt/bigpace-playwright
+  chmod -R a+rX,go-w /opt/bigpace-playwright
+fi
+
 step "agent user"
 id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$AGENT"
 passwd --lock "$AGENT" >/dev/null
@@ -115,6 +131,7 @@ install -D -o root -g root -m 644 "$here/srt-setup.json" /etc/bigpace/srt-setup.
 install -D -o root -g root -m 644 "$here/srt-tools.json" /etc/bigpace/srt-tools.json
 install -o root -g root -m 755 "$here/tools.sh" /usr/local/bin/bigpace-tools
 install -o root -g root -m 755 "$here/screenshot.sh" /usr/local/bin/screenshot
+install -o root -g root -m 755 "$here/browse.js" /usr/local/bin/browse
 install -o root -g root -m 755 "$here/task-git.sh" /usr/local/bin/bigpace-git
 install -o root -g root -m 755 "$here/task.sh" /usr/local/bin/bigpace-task
 install -o root -g root -m 644 "$here/wsl.conf" /etc/wsl.conf

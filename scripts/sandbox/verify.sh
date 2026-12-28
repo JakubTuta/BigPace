@@ -11,7 +11,7 @@ main() {
   local key="$HOME/.config/bigpace/api-key" canary_key=sk-ant-api03-verify-canary
 
   # a saved key is never removed, only one this script planted
-  cleanup() { [ "$(cat "$key" 2>/dev/null)" = "$canary_key" ] && rm -f "$key"; rm -rf "$HOME"/verify-mock; rm -rf /opt/bigpace-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME"/caches/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker"; }
+  cleanup() { [ "$(cat "$key" 2>/dev/null)" = "$canary_key" ] && rm -f "$key"; rm -rf "$HOME"/verify-mock; rm -rf /opt/bigpace-tools/verify-* /opt/rust/rustup/verify-* "$HOME"/work/verify-* "$HOME"/git/verify-* "$HOME"/runs/verify-* "$HOME"/caches/verify-* "$HOME/verify-source" "$HOME"/.ssh/verify-canary-* "$HOME"/.claude/verify-canary-* "$HOME/verify-escape" "$HOME/verify-marker" "$HOME/verify-browse"; }
   result() { if [ "$1" = "$2" ]; then echo "  pass  $3"; else echo "  FAIL  $3 (expected $1, got $2)"; failed=1; fi; }
 
   if [ ! -f "$checks" ]; then
@@ -188,6 +188,21 @@ SAME
   result "*" "$(cat "$made/.bigpace-screenshots/.gitignore" 2>/dev/null)" "git is told to leave the screenshots alone"
   bigpace-task run verify-t checks 'echo x > /opt/bigpace-browser/verify-w' >/dev/null 2>&1
   result no "$([ -e /opt/bigpace-browser/verify-w ] && echo yes || echo no)" "project commands cannot change the browser"
+  printf '<a href="#there" onclick="document.body.append(%s)">go</a>' "'clicked'" > "$made/page.html"
+  bigpace-task run verify-t checks "browse http://localhost:8798/page.html --serve 'python3 -m http.server 8798' <<'JS'
+await page.getByRole('link', { name: 'go' }).click();
+console.log(await page.locator('body').innerText());
+await picture('used');
+JS" > "$HOME/verify-browse" 2>&1
+  result yes "$(grep -q clicked "$HOME/verify-browse" && [ -s "$made/.bigpace-screenshots/used.png" ] && echo yes || echo no)" "browse clicks in a server it starts and takes a picture, inside the sandbox"
+  result no "$(bigpace-task run verify-t checks "echo \"await page.goto('https://example.com')\" | browse page.html" >/dev/null 2>&1 && echo yes || echo no)" "browse reaches this machine only"
+  result no "$(bigpace-task run verify-t checks 'echo x > /opt/bigpace-playwright/verify-w; echo x >> /usr/local/bin/browse' >/dev/null 2>&1; [ -e /opt/bigpace-playwright/verify-w ] && echo yes || echo no)" "project commands cannot change browse or Playwright"
+  result yes "$([ "$(bigpace-task picture verify-t used 2>/dev/null | head -c 4 | tail -c 3)" = PNG ] && echo yes || echo no)" "the app can read a picture out"
+  echo secret > "$HOME/.ssh/verify-canary-picture"
+  ln -sf "$HOME/.ssh/verify-canary-picture" "$made/.bigpace-screenshots/planted.png"
+  result "" "$(bigpace-task picture verify-t planted 2>/dev/null)" "a link left as a picture hands nothing over"
+  bigpace-task picture verify-t ../page >/dev/null 2>&1
+  result 64 "$?" "refuses a picture name that leaves the folder"
   bigpace-task tools verify-t 'node@1;id' >/dev/null 2>&1
   result 64 "$?" "refuses a tool name with a command in it"
   cp "$task/mark.sh" "$made/mark.sh"

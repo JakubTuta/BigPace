@@ -11,6 +11,7 @@
 #   instructions <task>                  text on stdin, kept outside the task folder
 #   exclude <task>                       patterns on stdin, never committed
 #   put <task> <path>                    a file for the task folder on stdin
+#   picture <task> <name>                a picture an agent took, on stdout
 #   agent <task> <claude arguments...>   runs Claude in the task folder, prompt on stdin
 #   api-agent <task> <arguments...>      the same, paid with API credits
 # Either takes --open-network first, for a trusted project: its commands may reach the sites
@@ -152,6 +153,17 @@ case $sub in
       --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
       --dev /dev --tmpfs /tmp --bind "$work" "$work" --chdir "$work" \
       /bin/sh -c 'mkdir -p -- "$(dirname -- "$1")" && rm -rf -- "$1" && cat >"$1"' sh "$path"
+    ;;
+  picture)
+    picture=${1:?}
+    [[ $picture =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "bigpace-task: bad name" >&2; exit 64; }
+    # Read inside a sandbox that holds only the task folder, so that a link planted there can't
+    # hand over another file. Never more than one byte past what the app takes.
+    exec bwrap --die-with-parent --new-session --unshare-all \
+      --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+      --dev /dev --ro-bind "$work" "$work" \
+      /bin/sh -c '[ -f "$1" ] || exit 66; head -c 5000001 -- "$1"' sh \
+      "$work/.bigpace-screenshots/$picture.png"
     ;;
   tools)
     for tool in "$@"; do
