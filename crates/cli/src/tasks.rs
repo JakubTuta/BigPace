@@ -17,35 +17,38 @@ use bigpace_engine::state::{Need, State};
 use bigpace_engine::store::{self, Request, Store};
 use bigpace_engine::takeover;
 use bigpace_engine::task::{Effort, Finish, Model, Task};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 
 use super::FinishArg;
 use super::drive;
 
+#[derive(Args)]
+pub(super) struct AddArgs {
+    #[arg(long)]
+    project: String,
+    /// Take the title and text from this GitHub issue
+    #[arg(long)]
+    issue: Option<u64>,
+    #[arg(long, required_unless_present = "issue")]
+    title: Option<String>,
+    #[arg(long, default_value = "")]
+    description: String,
+    /// What must be true when the task is finished; repeatable. An issue's own "Done when"
+    /// list is used if you give none
+    #[arg(long = "done-when", required_unless_present = "issue")]
+    done_when: Vec<String>,
+    /// Overrides the project's choice
+    #[arg(long, value_enum)]
+    when_done: Option<FinishArg>,
+    /// Start from the last commit of this branch of yours, which is never changed; the
+    /// project's base branch if not given
+    #[arg(long, value_name = "BRANCH")]
+    from: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub(super) enum TaskCommand {
-    Add {
-        #[arg(long)]
-        project: String,
-        /// Take the title and text from this GitHub issue
-        #[arg(long)]
-        issue: Option<u64>,
-        #[arg(long, required_unless_present = "issue")]
-        title: Option<String>,
-        #[arg(long, default_value = "")]
-        description: String,
-        /// What must be true when the task is finished; repeatable. An issue's own "Done when"
-        /// list is used if you give none
-        #[arg(long = "done-when", required_unless_present = "issue")]
-        done_when: Vec<String>,
-        /// Overrides the project's choice
-        #[arg(long, value_enum)]
-        when_done: Option<FinishArg>,
-        /// Start from the last commit of this branch of yours, which is never changed; the
-        /// project's base branch if not given
-        #[arg(long, value_name = "BRANCH")]
-        from: Option<String>,
-    },
+    Add(AddArgs),
     List,
     Show {
         id: u64,
@@ -185,69 +188,7 @@ pub(super) fn task(
     command: TaskCommand,
 ) -> Result<()> {
     match command {
-        TaskCommand::Add {
-            project,
-            issue,
-            title,
-            description,
-            mut done_when,
-            when_done,
-            from,
-        } => {
-            let found = store.project(&project)?;
-            let finish = when_done.map(Finish::from);
-            ensure!(
-                found.github.is_some() || !finish.is_some_and(Finish::opens_pr),
-                "pull requests need an origin on GitHub: add the project again once it has one"
-            );
-            let issue = match issue {
-                Some(number) => Some(inbox::read(store, &found, number, &github::issue)?),
-                None => None,
-            };
-            if let Some(issue) = &issue
-                && done_when.is_empty()
-            {
-                done_when = github::done_when(&issue.body);
-            }
-            let title = title
-                .or_else(|| issue.as_ref().map(|i| i.title.clone()))
-                .context("give the task a --title")?;
-            // your own words stay outside the quoted issue
-            let (description, note) = match &issue {
-                Some(issue) => (issue.body.clone(), description),
-                None => (description, String::new()),
-            };
-            let task = newtask::create(
-                store,
-                NewTask {
-                    project,
-                    title,
-                    description,
-                    done_when,
-                    issue: issue.map(|issue| issue.number),
-                    note,
-                    copy_of: None,
-                    from_branch: from,
-                    finish,
-                },
-            )?;
-            if task.issue.is_some() {
-                println!("{}", task.title);
-                for item in &task.done_when {
-                    println!("Done when: {item}");
-                }
-            }
-            match task.state {
-                State::SettingUp => println!(
-                    "Added task {0}. Its project is trusted: work it with: bigpace task run {0}",
-                    task.id
-                ),
-                _ => println!(
-                    "Added task {0}. Set it up with: bigpace task run {0}",
-                    task.id
-                ),
-            }
-        }
+        TaskCommand::Add(args) => add(store, args)?,
         TaskCommand::List => list(store)?,
         TaskCommand::Show { id } => {
             let task = store.task(id)?;
@@ -360,6 +301,72 @@ pub(super) fn task(
                 println!("Its pull request is still on GitHub: {}", pr.url);
             }
         }
+    }
+    Ok(())
+}
+
+fn add(store: &Store, args: AddArgs) -> Result<()> {
+    let AddArgs {
+        project,
+        issue,
+        title,
+        description,
+        mut done_when,
+        when_done,
+        from,
+    } = args;
+    let found = store.project(&project)?;
+    let finish = when_done.map(Finish::from);
+    ensure!(
+        found.github.is_some() || !finish.is_some_and(Finish::opens_pr),
+        "pull requests need an origin on GitHub: add the project again once it has one"
+    );
+    let issue = match issue {
+        Some(number) => Some(inbox::read(store, &found, number, &github::issue)?),
+        None => None,
+    };
+    if let Some(issue) = &issue
+        && done_when.is_empty()
+    {
+        done_when = github::done_when(&issue.body);
+    }
+    let title = title
+        .or_else(|| issue.as_ref().map(|i| i.title.clone()))
+        .context("give the task a --title")?;
+    // your own words stay outside the quoted issue
+    let (description, note) = match &issue {
+        Some(issue) => (issue.body.clone(), description),
+        None => (description, String::new()),
+    };
+    let task = newtask::create(
+        store,
+        NewTask {
+            project,
+            title,
+            description,
+            done_when,
+            issue: issue.map(|issue| issue.number),
+            note,
+            copy_of: None,
+            from_branch: from,
+            finish,
+        },
+    )?;
+    if task.issue.is_some() {
+        println!("{}", task.title);
+        for item in &task.done_when {
+            println!("Done when: {item}");
+        }
+    }
+    match task.state {
+        State::SettingUp => println!(
+            "Added task {0}. Its project is trusted: work it with: bigpace task run {0}",
+            task.id
+        ),
+        _ => println!(
+            "Added task {0}. Set it up with: bigpace task run {0}",
+            task.id
+        ),
     }
     Ok(())
 }
