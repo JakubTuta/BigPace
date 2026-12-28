@@ -87,15 +87,15 @@ crates/engine/      all logic, no UI
   notices.rs        what the tray and notifications say
   queue.rs          which queued or scheduled task starts next
   newtask.rs comments.rs inbox.rs   new tasks, pull request comments, issues
-  projects.rs       adding, changing and removing projects; the scout
+  projects.rs       adding, changing and removing projects; the scout (projects/)
   reviews.rs        drafts of reviews of teammates' pull requests
   chat.rs           chats about a project, and the tasks they propose
   activity.rs       what a running agent is doing, from its log
   memory.rs         the notes kept about each project, from one task to the next
   today.rs          what waits for you, across projects
-  notes.rs          meeting notes: the facts, the files and when they are due
+  notes.rs          meeting notes: the facts, the files and when they are due (notes/)
   errand.rs         one agent run outside any task (scout, notes, review)
-  github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it
+  github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it (github/)
   billing.rs settings.rs system.rs   what pays, the app's settings, the system check
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
   sandbox.rs        the only way to reach task files (bigpace-task, bigpace-git)
@@ -105,7 +105,8 @@ crates/engine/      all logic, no UI
   diff.rs           the diff a reviewer is shown
   install.rs        the tool that installs what an implementer adds
   guidelines.rs     the project's instructions, read as Claude Code reads them
-  checks.rs ci.rs protect.rs git.rs prompts.rs models.rs process.rs task.rs
+  prompts.rs        what each agent is told, and the shape of its answer (prompts/)
+  checks.rs ci.rs protect.rs git.rs models.rs process.rs task.rs
   store.rs          the database; store/ has a file for each kind of thing kept
 crates/cli/         `bigpace`: drives the engine without screens, a file for each command group
 scripts/sandbox/    builds and checks the WSL2 distribution

@@ -9,6 +9,10 @@
 | `store.rs` | what is kept: tasks, projects, chats, settings, marks, times |
 | `pipeline.rs` | step: setup, prepare, plan, tester, implement, review, and the agent runs |
 | `detail.rs` | part of the page: card, actions, timeline |
+| `github.rs` | the real `gh` and `git`, reading its answers, the lists, text |
+| `prompts.rs` | system prompts, the task written out, the message of each step, answer shapes |
+| `notes.rs` | files, facts, writing, schedule |
+| `projects.rs` | adding, showing, changing, trying a command, the scout |
 | `crates/cli/src/main.rs` | command group |
 | `ui/src/api/`, `ui/src/styles/` | page of the app |
 | the screens' components | a folder per page, with a file per section, step or part; `shared/` for what several use |
