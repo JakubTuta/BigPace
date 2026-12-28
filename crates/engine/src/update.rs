@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 
 use crate::checks;
 use crate::memory;
-use crate::pipeline::{ALWAYS_EXCLUDED, Engine, author, literal_pattern};
+use crate::pipeline::{ALWAYS_EXCLUDED, Engine, author, literal_pattern, setup_failed};
 use crate::protect;
 use crate::sandbox::Profile;
 use crate::state::{Event, Need};
@@ -113,10 +113,8 @@ impl Engine<'_> {
 
         if let Some(setup) = &project.checks.setup {
             let result = self.sandbox.run(&key, Profile::Setup, setup)?;
-            if !result.ok {
-                return Ok(Event::Stuck(Need::SetupFailed {
-                    output: result.output,
-                }));
+            if let Some(stuck) = setup_failed(result) {
+                return Ok(stuck);
             }
         }
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;

@@ -25,7 +25,7 @@ use crate::prompts;
 use crate::queue::LONGEST_NAME;
 use crate::sandbox::Sandbox;
 use crate::state::State;
-use crate::store::Store;
+use crate::store::{self, Store};
 use crate::task::{Checks, Effort, Finish, Gate, Model};
 
 /// The sandbox folder the agent reads, and the folder its logs go in.
@@ -367,7 +367,7 @@ impl Steps<'_> {
             folder: FOLDER,
             repo: &repo,
             start: &start,
-            log: self.data.join("logs").join(FOLDER).join(&draft.log),
+            log: store::logs(self.data).join(FOLDER).join(&draft.log),
             reach: Reach::default(),
             own: None,
             memory: None,

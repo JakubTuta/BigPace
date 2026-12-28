@@ -39,7 +39,7 @@ fn with_engine<T>(
         agent: &agent,
         forge: &Gh,
         web: &lookup::Http,
-        logs: data.join("logs"),
+        logs: store::logs(data),
         progress: &|id, text| progress(id, text),
     })
 }
@@ -57,7 +57,7 @@ const LOG_KEPT: u64 = 1024 * 1024;
 
 /// Adds a line to `logs/app.log` in the data folder: the app has no console to say it on.
 pub fn log(data: &Path, text: &str) {
-    let folder = data.join("logs");
+    let folder = store::logs(data);
     let file = folder.join("app.log");
     let _ = fs::create_dir_all(&folder);
     if fs::metadata(&file).is_ok_and(|meta| meta.len() > LOG_KEPT) {

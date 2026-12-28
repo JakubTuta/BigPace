@@ -42,6 +42,11 @@ pub fn data_folder() -> Result<PathBuf> {
     Ok(Path::new(&home).join(".bigpace"))
 }
 
+/// The folder of agent runs' logs, and of `app.log`, in the data folder.
+pub fn logs(folder: &Path) -> PathBuf {
+    folder.join("logs")
+}
+
 /// The database in the data folder.
 pub fn database(folder: &Path) -> PathBuf {
     folder.join("bigpace.db")

@@ -110,20 +110,25 @@ pub trait Post {
     fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Sent>;
 }
 
+/// How the app calls out. It follows no redirect by itself, which would take a token somewhere
+/// the person didn't name, and hands back an answer whatever its status says.
+pub(crate) fn https_agent(wait: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(wait))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .https_only(true)
+        .user_agent("bigpace")
+        .build()
+        .into()
+}
+
 pub struct Https;
 
 impl Post for Https {
     fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Sent> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(WAIT))
-            // a redirect would take the token somewhere the person didn't name
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            .https_only(true)
-            .user_agent("bigpace")
-            .build()
-            .into();
+        let agent = https_agent(WAIT);
         let mut request = agent.post(url);
         for (name, value) in headers {
             request = request.header(*name, value);

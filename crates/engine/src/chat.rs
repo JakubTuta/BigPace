@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity;
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner, Reach};
-use crate::billing::{self, Pay, Ran};
+use crate::billing;
 use crate::commands;
 use crate::git::Repo;
 use crate::guidelines;
@@ -308,12 +308,7 @@ fn respond(
     let chat = store.chat(id)?;
     let project = store.project(&chat.project)?;
     // asked before a folder is made for it
-    if let Pay::Wait(until) = billing::pay(store, now)? {
-        bail!(
-            "the usage limit is reached: try again after {}",
-            store.clock(until)?
-        );
-    }
+    billing::pay_now(store, now)?;
     let name = folder(id);
     let kept = chat.folder && refresh(sandbox, &name, &project).is_ok();
     if !kept {
@@ -390,14 +385,7 @@ fn respond(
             })?;
             Ok(())
         })?;
-        let report = match ran {
-            Ran::Done { report, .. } => report,
-            Ran::Wait { until, why } => bail!(
-                "{}: try again after {}",
-                why.as_deref().unwrap_or("the usage limit is reached"),
-                store.clock(until)?
-            ),
-        };
+        let report = ran.or_try_later(store)?;
         match report.end {
             AgentEnd::Ok(value) => {
                 let answer: Answer =

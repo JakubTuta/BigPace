@@ -768,7 +768,7 @@ fn review(store: &Store, data: &Path, project: &str, number: u64, saved: bool) -
             agent: &agent,
             forge: &Gh,
         };
-        let logs = data.join("logs");
+        let logs = store::logs(data);
         reviews::draft(store, &outside, project, number, &logs, worker::now())?
     };
     println!("{}  {}\n\n{}", draft.title, draft.url, draft.text());
@@ -804,7 +804,7 @@ fn ask(
             .unwrap_or(Effort::Medium),
         text,
     };
-    let logs = data.join("logs");
+    let logs = store::logs(data);
     let pending = chat::begin(store, &logs, message, worker::now())?;
     let id = pending.id;
     let cancel = Cancel::default();
@@ -848,7 +848,7 @@ fn chats(
 ) -> Result<()> {
     // an unknown name is a mistake, not a project without chats
     store.project(project)?;
-    let logs = data.join("logs");
+    let logs = store::logs(data);
     if let Some(id) = delete {
         ensure!(
             store.chat(id)?.project == project,

@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner, Reach};
-use crate::billing::{self, Pay, Ran};
+use crate::billing;
 use crate::git::Repo;
 use crate::guidelines;
 use crate::models::Role;
@@ -65,12 +65,7 @@ pub fn run<T: DeserializeOwned>(
     brief: &mut Briefing,
 ) -> Result<Done<T>> {
     // asked before a folder is made for it
-    if let Pay::Wait(until) = billing::pay(store, now)? {
-        bail!(
-            "the usage limit is reached: try again after {}",
-            store.clock(until)?
-        );
-    }
+    billing::pay_now(store, now)?;
     // held until the folder is gone again
     let _turn = turn(&errand)?;
     sandbox.create(errand.folder, errand.repo, errand.start, errand.folder)?;
@@ -148,14 +143,8 @@ fn ask<T: DeserializeOwned>(
             install: None,
         })
     };
-    let report = match billing::run(store, agent, 0, now, &mut request, &mut |_| Ok(()))? {
-        Ran::Done { report, .. } => report,
-        Ran::Wait { until, why } => bail!(
-            "{}: try again after {}",
-            why.as_deref().unwrap_or("the usage limit is reached"),
-            store.clock(until)?
-        ),
-    };
+    let ran = billing::run(store, agent, 0, now, &mut request, &mut |_| Ok(()))?;
+    let report = ran.or_try_later(store)?;
     match report.end {
         AgentEnd::Ok(value) => {
             let answer = serde_json::from_value(value).with_context(|| {

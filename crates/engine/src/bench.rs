@@ -19,7 +19,7 @@ use crate::projects;
 use crate::sandbox::{Profile, Sandbox};
 use crate::state::{Event, State};
 use crate::stats::Total;
-use crate::store::Store;
+use crate::store::{self, Store};
 use crate::task::{Checks, Effort, Plan, Project, Review, Size, Task};
 use crate::tools;
 
@@ -179,7 +179,7 @@ impl Bench<'_> {
             agent: self.agent,
             forge: self.forge,
             web: &crate::lookup::Http,
-            logs: self.folder.join("logs"),
+            logs: store::logs(self.folder),
             progress: &|_, line| (self.say)(&format!("  {line}")),
         };
         let key = task.key();

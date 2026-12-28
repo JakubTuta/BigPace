@@ -91,15 +91,7 @@ pub struct Http;
 
 impl Web for Http {
     fn get(&self, address: &str, key: Option<&str>) -> Result<Answer> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(WAIT))
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            .https_only(true)
-            .user_agent("bigpace")
-            .build()
-            .into();
+        let agent = mcp::https_agent(WAIT);
         let mut request = agent.get(address);
         if let Some(key) = key {
             request = request.header("Authorization", &format!("Bearer {key}"));

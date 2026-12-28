@@ -1,7 +1,7 @@
 //! What agent runs are paid with: the claude.ai plan, or pre-paid API credits. The person
 //! chooses in Settings, and code decides for each run by that choice.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentEnd, AgentReport, AgentRequest, AgentRunner};
@@ -108,6 +108,31 @@ pub fn run<'a>(
             _ => {}
         }
         return Ok(Ran::Done { billing, report });
+    }
+}
+
+/// For a run somebody is waiting on: says when to try again if nothing can pay for it now.
+pub fn pay_now(store: &Store, now: u64) -> Result<()> {
+    if let Pay::Wait(until) = pay(store, now)? {
+        bail!(
+            "the usage limit is reached: try again after {}",
+            store.clock(until)?
+        );
+    }
+    Ok(())
+}
+
+impl Ran {
+    /// The report of a run somebody is waiting on, or when to try again.
+    pub fn or_try_later(self, store: &Store) -> Result<AgentReport> {
+        match self {
+            Ran::Done { report, .. } => Ok(report),
+            Ran::Wait { until, why } => bail!(
+                "{}: try again after {}",
+                why.as_deref().unwrap_or("the usage limit is reached"),
+                store.clock(until)?
+            ),
+        }
     }
 }
 

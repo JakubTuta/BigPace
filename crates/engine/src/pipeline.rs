@@ -28,7 +28,7 @@ use crate::protect;
 use crate::publish;
 use crate::reading::{self, For};
 use crate::rules;
-use crate::sandbox::{Profile, Sandbox};
+use crate::sandbox::{CommandResult, Profile, Sandbox};
 use crate::screen;
 use crate::settings;
 use crate::skills;
@@ -658,19 +658,15 @@ impl Engine<'_> {
         if !wanted.is_empty() {
             self.note(task, &format!("getting {}", wanted.join(" ")))?;
             let result = self.sandbox.tools(&key, &wanted)?;
-            if !result.ok {
-                return Ok(Event::Stuck(Need::SetupFailed {
-                    output: result.output,
-                }));
+            if let Some(stuck) = setup_failed(result) {
+                return Ok(stuck);
             }
         }
 
         if let Some(setup) = &project.checks.setup {
             let result = self.sandbox.run(&key, Profile::Setup, setup)?;
-            if !result.ok {
-                return Ok(Event::Stuck(Need::SetupFailed {
-                    output: result.output,
-                }));
+            if let Some(stuck) = setup_failed(result) {
+                return Ok(stuck);
             }
         }
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;
@@ -937,10 +933,8 @@ impl Engine<'_> {
             let result = self
                 .sandbox
                 .run(&task.key(), Profile::Setup, &unlocked(setup))?;
-            if !result.ok {
-                return Ok(Event::Stuck(Need::SetupFailed {
-                    output: result.output,
-                }));
+            if let Some(stuck) = setup_failed(result) {
+                return Ok(stuck);
             }
             // of what installing wrote, only a new lock file or manifest is part of the change
             self.exclude_leftovers(task, &repo, protect::is_manifest)?;
@@ -1580,6 +1574,12 @@ impl Engine<'_> {
             Event::ReviewFailed { tests }
         })
     }
+}
+
+/// The event that stops a task whose tools or setup command failed; none if it worked.
+pub(crate) fn setup_failed(result: CommandResult) -> Option<Event> {
+    let output = result.output;
+    (!result.ok).then_some(Event::Stuck(Need::SetupFailed { output }))
 }
 
 /// Whether a task starts on its setup's suggestion without the person: in a project they trust,

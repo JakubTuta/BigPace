@@ -19,7 +19,7 @@ use crate::projects::git;
 use crate::sandbox::Sandbox;
 use crate::settings::{NoteSettings, When};
 use crate::state::{Need, State};
-use crate::store::Store;
+use crate::store::{self, Store};
 use crate::task::{Project, Task};
 
 /// The sandbox folder the agent runs in. It holds nothing: the facts are in the prompt.
@@ -552,8 +552,7 @@ fn ask(
         folder: FOLDER,
         repo: &empty_repository(data)?,
         start: "refs/heads/main",
-        log: data
-            .join("logs")
+        log: store::logs(data)
             .join(FOLDER)
             .join(format!("{date}-{}.jsonl", kind.name())),
         reach: Reach::default(),
