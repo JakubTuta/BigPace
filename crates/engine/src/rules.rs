@@ -8,8 +8,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use yaml_rust2::YamlLoader;
 
+use crate::github;
 use crate::guidelines;
 use crate::models::Role;
 use crate::skills::Skill;
@@ -254,6 +256,58 @@ impl Source for Folder<'_> {
     fn read(&self, file: &str) -> Result<String> {
         fs::read_to_string(self.0.join(file)).with_context(|| format!("could not read {file}"))
     }
+}
+
+/// The folder on GitHub a link points at.
+struct OnGitHub<'a>(&'a Link);
+
+impl OnGitHub<'_> {
+    fn path(&self, below: &str) -> String {
+        let parts = [self.0.folder.as_str(), below];
+        let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        parts.join("/")
+    }
+}
+
+impl Source for OnGitHub<'_> {
+    fn list(&self, folder: &str) -> Result<Vec<(String, bool)>> {
+        let path = self.path(folder);
+        let listed = github::contents(&self.0.repo, &self.0.version, &path, false)?;
+        let listed: Value = serde_json::from_str(&listed)?;
+        let entries = listed.as_array().context("that is not a folder")?;
+        Ok(entries
+            .iter()
+            // anything else is a link or another repository
+            .filter(|entry| entry["type"] == "file" || entry["type"] == "dir")
+            .filter_map(|entry| Some((entry["name"].as_str()?.into(), entry["type"] == "dir")))
+            .collect())
+    }
+
+    fn read(&self, file: &str) -> Result<String> {
+        github::contents(&self.0.repo, &self.0.version, &self.path(file), true)
+    }
+}
+
+/// Reads the skill at `from`: a folder or a Markdown file on this computer, or a link to one
+/// on GitHub.
+pub fn read_skill(from: &str) -> Result<Imported> {
+    let from = from.trim().trim_matches('"');
+    ensure!(!from.is_empty(), "give a folder or a link");
+    if from.starts_with("http") {
+        let link = link(from)?;
+        return import(&OnGitHub(&link), link.file.as_deref(), from);
+    }
+    let path = Path::new(from);
+    if !path.is_file() {
+        return import(&Folder(path), None, from);
+    }
+    let name = path.file_name().and_then(|name| name.to_str());
+    let name = name.context("that file can't be read")?;
+    ensure!(name.ends_with(".md"), "{name} is not a Markdown file");
+    let folder = path.parent().context("that file can't be read")?;
+    // a skill's SKILL.md means the whole skill
+    let only = (name != "SKILL.md").then_some(name);
+    import(&Folder(folder), only, from)
 }
 
 /// A skill as it was read, not yet saved.
@@ -582,5 +636,39 @@ mod tests {
         ] {
             assert!(link(no).is_err(), "{no}");
         }
+    }
+
+    #[test]
+    fn a_skill_is_read_from_a_folder_or_from_the_one_file_named() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("SKILL.md"), "the whole skill").unwrap();
+        fs::write(folder.path().join("extra.md"), "more").unwrap();
+        fs::write(folder.path().join("run.sh"), "true").unwrap();
+        let read = |name: &str| {
+            let path = folder.path().join(name);
+            read_skill(&format!("\"{}\"", path.display())).unwrap()
+        };
+
+        for whole in ["", "SKILL.md"] {
+            let skill = read(whole);
+            assert_eq!(skill.rule.text, "the whole skill");
+            assert_eq!(skill.rule.files.keys().collect::<Vec<_>>(), ["extra.md"]);
+            assert_eq!(skill.left_out, ["run.sh"]);
+        }
+        let one = read("extra.md");
+        assert_eq!(one.rule.text, "more");
+        assert!(one.rule.files.is_empty());
+    }
+
+    #[test]
+    #[ignore = "needs gh signed in and the network"]
+    fn the_suggested_skill_can_be_read_from_github() {
+        let suggested = suggestions()
+            .into_iter()
+            .find_map(|rule| rule.source)
+            .unwrap();
+        let skill = read_skill(&suggested).unwrap();
+        assert_eq!(skill.rule.name, "frontend-design");
+        assert!(!skill.rule.text.is_empty());
     }
 }

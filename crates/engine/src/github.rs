@@ -190,6 +190,16 @@ fn gh_json(args: &[&str]) -> Result<Value> {
     Ok(serde_json::from_str(&gh(args, "")?)?)
 }
 
+/// What a path of a repository holds, as GitHub's contents API gives it: a folder's listing, or
+/// with `raw` a file's text.
+pub fn contents(repo: &str, version: &str, path: &str, raw: bool) -> Result<String> {
+    let path = path.replace(' ', "%20");
+    let address = format!("repos/{repo}/contents/{path}?ref={version}");
+    let kind = if raw { "raw+json" } else { "json" };
+    let accept = format!("Accept: application/vnd.github.{kind}");
+    gh(&["api", &address, "-H", &accept], "")
+}
+
 fn git(local: &Path, args: &[&str]) -> Result<String> {
     let mut command = process::command("git");
     command.arg("-C").arg(local).args(args);
