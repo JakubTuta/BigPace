@@ -1,50 +1,11 @@
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useState } from 'react';
 
-import {
-  listNotes,
-  openNotesFolder,
-  readNote,
-  saveNote,
-  writeNote,
-  type NoteEntry,
-  type NoteKind,
-} from '../api';
+import { listNotes, readNote, saveNote, writeNote, type NoteEntry, type NoteKind } from '../api';
 import { ErrorLine } from '../shared/ErrorLine';
-import { Markdown } from '../shared/Markdown';
-import { moveFocus } from '../shared/moveFocus';
-
-const kinds: { value: NoteKind; label: string }[] = [
-  { value: 'daily', label: 'Daily' },
-  { value: 'weekly', label: 'Weekly' },
-  { value: 'monthly', label: 'Monthly' },
-];
-
-const label = (kind: NoteKind) => kinds.find((one) => one.value === kind)?.label ?? kind;
-const keyOf = (note: NoteEntry) => `${note.date}-${note.kind}`;
-
-/** `2026-12-23` as it is read in a list. */
-function dayName(date: string) {
-  const [year, month, day] = date.split('-').map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-}
-
-/** Today, the way notes are named. */
-function today() {
-  const now = new Date();
-  const two = (value: number) => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
-}
-
-/** What was typed over a note, and the text it was typed over. */
-interface Draft {
-  seen: string;
-  text: string;
-}
+import { keyOf } from './dates';
+import { NoteList } from './NoteList';
+import { NoteView, type Draft } from './NoteView';
 
 interface Props {
   /** Stays mounted when hidden, so that an unsaved change is kept. */
@@ -155,43 +116,14 @@ export function Notes({ shown, onToast }: Props) {
 
   return (
     <div className="body">
-      <div className="list-column">
-        <div className="note-buttons" role="group" aria-label="Write a note now">
-          {kinds.map((kind) => (
-            <button
-              key={kind.value}
-              type="button"
-              className="button neutral"
-              disabled={writing !== null}
-              onClick={() => void write(kind.value, false)}
-            >
-              {kind.label}
-            </button>
-          ))}
-        </div>
-        <p role="status" className="hint">
-          {writing ? `Writing the ${writing} note…` : 'A note covers everything up to now.'}
-        </p>
-        <div className="task-list project-list" onKeyDown={moveFocus}>
-          {notes?.map((note) => (
-            <button
-              key={keyOf(note)}
-              type="button"
-              className="row layered"
-              aria-current={openKey === keyOf(note) ? 'true' : undefined}
-              onClick={() => show(keyOf(note))}
-            >
-              <span className="row-text">
-                <span className="row-title">{dayName(note.date)}</span>
-                <span className="row-meta">
-                  {label(note.kind)}
-                  {drafts[keyOf(note)] && ' · not saved'}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
+      <NoteList
+        notes={notes ?? []}
+        openKey={openKey}
+        unsaved={drafts}
+        writing={writing}
+        onWrite={(kind) => void write(kind, false)}
+        onOpen={show}
+      />
       <main className="panel">
         <ErrorLine error={error} />
         {!open && notes && <p className="panel-note">No notes yet. Write one with a button.</p>}
@@ -221,81 +153,21 @@ export function Notes({ shown, onToast }: Props) {
           </div>
         )}
         {open && openKey && text !== null && (
-          <>
-            <div className="actions">
-              {draft ? (
-                <>
-                  <button
-                    type="button"
-                    className="button light"
-                    onClick={() => void save(open, draft)}
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    className="button quiet layered"
-                    onClick={() => {
-                      setError(null);
-                      dropDraft(openKey);
-                    }}
-                  >
-                    Discard changes
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" className="button light" onClick={() => void copy(text)}>
-                    Copy
-                  </button>
-                  <button
-                    type="button"
-                    className="button neutral"
-                    onClick={() =>
-                      setDrafts((now) => ({ ...now, [openKey]: { seen: text, text } }))
-                    }
-                  >
-                    Edit
-                  </button>
-                  {open.date === today() && (
-                    <button
-                      type="button"
-                      className="button outline layered"
-                      disabled={writing !== null}
-                      onClick={() => setAsking(openKey)}
-                    >
-                      Write again
-                    </button>
-                  )}
-                </>
-              )}
-              <button
-                type="button"
-                className="button outline layered"
-                onClick={() =>
-                  void openNotesFolder().catch((reason) => setError(String(reason)))
-                }
-              >
-                Open folder
-              </button>
-            </div>
-            {draft ? (
-              <textarea
-                className="note-editor"
-                aria-label={`The ${open.kind} note of ${dayName(open.date)}`}
-                value={draft.text}
-                autoFocus
-                onChange={(event) =>
-                  setDrafts((now) => ({
-                    ...now,
-                    [openKey]: { ...draft, text: event.target.value },
-                  }))
-                }
-              />
-            ) : (
-              <Markdown text={text} />
-            )}
-          </>
+          <NoteView
+            note={open}
+            text={text}
+            draft={draft}
+            writing={writing !== null}
+            onDraft={(changed) => setDrafts((now) => ({ ...now, [openKey]: changed }))}
+            onSave={(changed) => void save(open, changed)}
+            onDiscard={() => {
+              setError(null);
+              dropDraft(openKey);
+            }}
+            onCopy={() => void copy(text)}
+            onWriteAgain={() => setAsking(openKey)}
+            onError={setError}
+          />
         )}
       </main>
     </div>
