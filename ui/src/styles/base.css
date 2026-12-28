@@ -1,0 +1,98 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+  font-family: var(--font-text);
+  user-select: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--line-control);
+}
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+/* quiet things darken or lighten by a layer over whatever they sit on */
+.layered:hover {
+  background-image: linear-gradient(var(--overlay-hover), var(--overlay-hover));
+}
+
+.layered:active {
+  background-image: linear-gradient(var(--overlay-press), var(--overlay-press));
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+strong {
+  font-weight: 600;
+}
+
+code {
+  font: var(--type-code);
+  user-select: text;
+}
+
+.icon {
+  flex: 0 0 auto;
+}
+
+.state-needs {
+  color: var(--state-needs);
+}
+.state-running {
+  color: var(--state-running);
+}
+.state-waiting,
+.state-paused {
+  color: var(--state-waiting);
+}
+.state-queued,
+.state-stopped {
+  color: var(--state-queued);
+}
+.state-done {
+  color: var(--state-done);
+}
+
+[class^='state-'] {
+  display: inline-flex;
+}

@@ -1,0 +1,91 @@
+/* comments on the pull request */
+.comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+
+.comments ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comments li {
+  display: flex;
+  gap: 14px;
+  padding: 14px var(--space-16);
+  border-radius: var(--radius-field);
+  background: var(--surface-panel);
+}
+
+.comments li > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+}
+
+.comment-head label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  cursor: pointer;
+}
+
+/* shown whole and as typed, so that nothing in it is hidden from the person who sends it */
+.comment-body {
+  max-height: 240px;
+  overflow-y: auto;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.comment-body:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.tick input:focus-visible,
+.comments li > input:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+/* a queue's line above its tasks */
+.queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 16px 0;
+  color: var(--text-secondary);
+}
+
+.queue-head h3 {
+  margin: 0;
+  font: var(--type-meta);
+}
+
+.queue-head button {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: var(--type-meta);
+  font-weight: 600;
+  color: var(--text-primary);
+}

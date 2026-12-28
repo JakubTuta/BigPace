@@ -1,0 +1,293 @@
+/* main panel */
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-32);
+  /* the list column gives way first: about 340 wide in the smallest window */
+  min-width: 384px;
+  padding: var(--space-36) clamp(24px, 3.4vw, 40px);
+  overflow-y: auto;
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  user-select: text;
+}
+
+.panel-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-20);
+  color: var(--text-secondary);
+}
+
+.panel-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-weight: 600;
+}
+
+.panel h1 {
+  font: var(--type-page-title);
+  overflow-wrap: anywhere;
+}
+
+.panel-note {
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+/* the panel's sections keep their height and the panel scrolls */
+.panel > * {
+  flex: 0 0 auto;
+}
+
+.panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.caution-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--signal-caution);
+}
+
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+}
+
+.question label {
+  font: var(--type-label);
+}
+
+.question textarea,
+.answer textarea {
+  width: 100%;
+  padding: var(--space-12) 14px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-field);
+  background: var(--surface-window);
+  color: var(--text-primary);
+  font: var(--type-control);
+  resize: vertical;
+}
+
+.question textarea:focus-visible,
+.answer textarea:focus-visible,
+.output:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.action-error {
+  color: var(--signal-error);
+}
+
+.stages {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(max-content, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stages li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.stages li.current {
+  font-weight: 600;
+}
+
+.stages li[class*='state-'] {
+  display: flex;
+}
+
+.stages li.current.state-needs {
+  color: var(--state-needs);
+}
+.stages li.current.state-running {
+  color: var(--state-running);
+}
+.stages li.current.state-waiting,
+.stages li.current.state-paused {
+  color: var(--state-waiting);
+}
+.stages li.current.state-queued {
+  color: var(--state-queued);
+}
+
+.stage-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-subtle);
+}
+
+.finished .stage-bar {
+  background: var(--line-field);
+}
+
+.current .stage-bar {
+  background: currentColor;
+}
+
+/* one column as wide as the panel, but no wider than reads comfortably */
+.reading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+  max-width: 76ch;
+  font: var(--type-body);
+}
+
+.setup-models {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+  align-items: start;
+  gap: var(--space-12) 6px;
+}
+
+/* five side by side, and "Extra high" still fits */
+.form .setup-models select {
+  padding: 0 var(--space-4);
+}
+
+.setup-models > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.panel h2 {
+  margin-bottom: var(--space-8);
+  font: var(--type-label);
+}
+
+.panel:where(:not(.task)) section p {
+  color: var(--text-secondary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.panel:where(:not(.task)) section p + p {
+  margin-top: var(--space-8);
+}
+
+.verdict-unmet {
+  color: var(--signal-caution);
+}
+
+.output {
+  max-height: min(480px, 60vh);
+  margin: var(--space-8) 0 0;
+  padding: var(--space-12) var(--space-16);
+  overflow: auto;
+  border-radius: var(--radius-row);
+  background: var(--surface-window);
+  color: var(--text-secondary);
+  font: var(--type-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--space-16);
+  color: var(--text-secondary);
+}
+
+.timeline li span {
+  overflow-wrap: anywhere;
+}
+
+.timeline li span:first-child {
+  color: var(--text-tertiary);
+}
+
+/* a mark and, for what is worth finding again, the words in its colour */
+.timeline li span:last-child::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-8);
+  border-radius: 50%;
+  background: var(--tone, var(--line-control));
+}
+
+.tone-needs {
+  --tone: var(--state-needs);
+}
+.tone-failed {
+  --tone: var(--signal-error);
+}
+.tone-caution {
+  --tone: var(--signal-caution);
+}
+.tone-passed {
+  --tone: var(--state-done);
+}
+.tone-working {
+  --tone: var(--state-running);
+}
+.tone-waiting {
+  --tone: var(--state-waiting);
+}
+.tone-you {
+  --tone: var(--text-primary);
+}
+
+.timeline li:is(.tone-needs, .tone-failed, .tone-caution, .tone-passed, .tone-you) span:last-child {
+  color: var(--tone);
+}
+
+/* notification */
+.toast-place {
+  position: fixed;
+  right: 0;
+  bottom: 28px;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: min(640px, calc(100vw - 48px));
+  padding: 14px 22px;
+  border-radius: var(--radius-field);
+  background: var(--text-primary);
+  box-shadow: var(--shadow-toast);
+  color: var(--text-on-light);
+  font: var(--type-label);
+}

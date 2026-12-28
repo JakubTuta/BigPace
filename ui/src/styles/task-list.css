@@ -1,0 +1,94 @@
+/* The padding leaves room for focus outlines inside the scrolling box. The scrollbar sits in the
+   gap between the columns, so the rows keep their width. */
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+  min-height: 0;
+  margin: -4px -12px -4px -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.group-heading {
+  padding: 0 var(--space-16);
+  font: var(--type-meta);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.group-heading.state-needs {
+  color: var(--state-needs);
+}
+
+.group-heading:has(.done-toggle) {
+  padding: 0;
+}
+
+.group-empty {
+  padding: var(--space-8) var(--space-16);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.done-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: var(--control-height);
+  padding: 0 var(--space-16);
+  border-radius: var(--radius-row);
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 14px;
+  min-height: var(--row-min-height);
+  padding: 10px var(--space-16);
+  border-radius: var(--radius-row);
+  text-align: left;
+}
+
+.row[aria-current] {
+  background-color: var(--surface-panel);
+}
+
+.row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-title,
+.row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-title {
+  font: var(--type-row-title);
+}
+
+.row-meta {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.row-time {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}

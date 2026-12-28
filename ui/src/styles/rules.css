@@ -1,0 +1,58 @@
+/* rules and skills */
+.rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rules li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-8) 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.rule-about {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-field);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.rule-switch {
+  display: flex;
+  flex: 0 0 auto;
+  border-radius: 12px;
+}
+
+.settings .rules-ready {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.settings .rule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+.rule-editor > .back {
+  align-self: flex-start;
+}
+
+.rule-editor textarea {
+  height: 320px;
+}
+
+.ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12) var(--space-24);
+}
