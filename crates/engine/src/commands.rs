@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::billing::{self, Billing, Pay};
 use crate::github::Comment;
-use crate::pipeline::SETS_UP_TESTS;
+use crate::pipeline::{SETS_UP_TESTS, effective};
 use crate::projects;
 use crate::queue;
 use crate::sandbox::Sandbox;
@@ -233,7 +233,8 @@ pub fn approve(store: &Store, id: u64) -> Result<Task> {
         let Some(plan) = &task.plan else {
             bail!("there is no plan to approve");
         };
-        let tester = store.project(&task.project)?.tester_writes(task.size);
+        let project = effective(&store.project(&task.project)?, task);
+        let tester = project.tester_writes(task.size);
         let write_tests = plan.writes_tests() && tester;
         move_task(store, task, Event::Approved { write_tests })
     })
@@ -251,7 +252,7 @@ pub fn skip_tests(store: &Store, id: u64) -> Result<Task> {
         };
         // A warning keeps the app from merging by itself, so there is one only where a test
         // was missed, not where none is called for.
-        let set_up = store.project(&task.project)?.gate == Gate::SetUp;
+        let set_up = effective(&store.project(&task.project)?, task).gate == Gate::SetUp;
         let warning = if set_up {
             task.warnings.retain(|warning| warning != SETS_UP_TESTS);
             Some("the project still has no tests: nothing proves this works")
@@ -281,7 +282,7 @@ fn tester_goes_first(store: &Store, task: &Task, asked: bool) -> Result<bool> {
     if !asked {
         return Ok(false);
     }
-    let project = store.project(&task.project)?;
+    let project = effective(&store.project(&task.project)?, task);
     // refused, as there is nothing to run tests with
     ensure!(
         project.gate != Gate::Open,

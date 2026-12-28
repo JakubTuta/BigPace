@@ -243,6 +243,7 @@ impl Project {
             servers: Vec::new(),
             instructions: String::new(),
             trusted: false,
+            agreed: None,
         }
     }
 }
@@ -304,6 +305,10 @@ pub struct Project {
     /// the internet. The person's say, for code that may leave this PC that way.
     #[serde(default)]
     pub trusted: bool,
+    /// The commands the person agreed to when the app made the project, for its first task to
+    /// make true. They stand in for the project's own until it has tests.
+    #[serde(default)]
+    pub agreed: Option<Checks>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -502,6 +507,10 @@ pub struct Task {
     /// The tester is done and its command allowed: what is left is to check the tests.
     #[serde(default)]
     pub verify_tests: bool,
+    /// Its start already has the tests of a project that doesn't count as having any: they are
+    /// on an earlier task's branch.
+    #[serde(default)]
+    pub tests_there: bool,
     /// Changes were asked of its kept branch: the folder is made again from that branch before
     /// the next step, with what the person has committed to it since.
     #[serde(default)]
@@ -634,6 +643,7 @@ impl Task {
             test_command: None,
             setup_command: None,
             verify_tests: false,
+            tests_there: false,
             reopen: false,
             own_issue: false,
             self_confirmed: false,

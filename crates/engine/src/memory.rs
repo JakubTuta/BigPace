@@ -129,6 +129,8 @@ pub fn write(
         own: guidelines::own(&store.settings()?, &project),
         // it is given them to change, not to go by
         memory: None,
+        choice: None,
+        schema: None,
     };
     let done: errand::Done<Answer> =
         errand::run(store, sandbox, agent, now, errand, &mut |folder| {

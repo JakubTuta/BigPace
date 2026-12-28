@@ -25,6 +25,7 @@ pub mod marks;
 pub mod mcp;
 pub mod memory;
 pub mod models;
+pub mod newproject;
 pub mod newtask;
 pub mod notes;
 pub mod notices;

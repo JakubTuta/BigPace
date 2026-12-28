@@ -64,7 +64,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-Five agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **chat** agent (the model and effort you choose) talks with you about a project and proposes tasks ([0063](decisions/0063-chats-that-end-in-tasks.md)).
+Six agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **chat** agent (the model and effort you choose) talks with you about a project and proposes tasks ([0063](decisions/0063-chats-that-end-in-tasks.md)), and the **new-project** agent (yours to choose too) turns an idea into a project's rules and first tasks ([0064](decisions/0064-new-projects-from-an-idea.md)).
 
 ## 3. Code layout
 

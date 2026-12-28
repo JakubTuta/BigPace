@@ -24,6 +24,8 @@ pub enum Role {
     Chat,
     /// Rewrites the notes kept about a project, after a task. No step of a task.
     Memory,
+    /// Turns your idea for a new project into its rules and first tasks. No step of a task.
+    Founder,
 }
 
 impl Role {
@@ -39,6 +41,7 @@ impl Role {
             Role::Review => "review",
             Role::Chat => "chat",
             Role::Memory => "memory",
+            Role::Founder => "new-project",
         }
     }
 
@@ -97,7 +100,7 @@ impl Role {
             // not by size: it is what decides the size
             Role::Setup | Role::Memory => return "sonnet",
             // a chat goes by what the person chose; this is what it starts with
-            Role::Review | Role::Chat => return "opus",
+            Role::Review | Role::Chat | Role::Founder => return "opus",
             _ => {}
         }
         let opus = match (self, size) {
@@ -112,7 +115,7 @@ impl Role {
     pub fn effort(self, size: Size) -> Effort {
         match (self, size) {
             (Role::Review, _) => Effort::High,
-            (Role::Chat, _) => Effort::Medium,
+            (Role::Chat | Role::Founder, _) => Effort::Medium,
             (Role::Scout | Role::Setup | Role::Notes | Role::Memory, _) | (_, Size::Small) => {
                 Effort::Medium
             }
@@ -131,9 +134,13 @@ impl<T: Copy> Phases<T> {
             Role::Implementer if last_round => Some(self.last_round),
             Role::Implementer => Some(self.implementer),
             Role::Reviewer => Some(self.reviewer),
-            Role::Setup | Role::Scout | Role::Notes | Role::Review | Role::Chat | Role::Memory => {
-                None
-            }
+            Role::Setup
+            | Role::Scout
+            | Role::Notes
+            | Role::Review
+            | Role::Chat
+            | Role::Memory
+            | Role::Founder => None,
         }
     }
 }

@@ -15,6 +15,7 @@ use crate::chat::{self, Chat};
 use crate::claude::PlanReading;
 use crate::marks::{self, PartId, TabId};
 use crate::memory::Memory;
+use crate::newproject;
 use crate::queue::Queue;
 use crate::reviews::Draft;
 use crate::settings::Settings;
@@ -705,6 +706,32 @@ impl Store {
             "INSERT OR REPLACE INTO settings (name, value) VALUES ('app', ?1)",
             [serde_json::to_string(settings)?],
         )?;
+        Ok(())
+    }
+
+    /// The new project being made, if there is one.
+    pub fn new_project(&self) -> Result<Option<newproject::Draft>> {
+        let data: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'new_project'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+    }
+
+    pub fn save_new_project(&self, draft: Option<&newproject::Draft>) -> Result<()> {
+        match draft {
+            Some(draft) => self.db.execute(
+                "INSERT OR REPLACE INTO settings (name, value) VALUES ('new_project', ?1)",
+                [serde_json::to_string(draft)?],
+            )?,
+            None => self
+                .db
+                .execute("DELETE FROM settings WHERE name = 'new_project'", [])?,
+        };
         Ok(())
     }
 

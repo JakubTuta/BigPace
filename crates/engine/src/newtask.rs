@@ -46,12 +46,12 @@ pub struct FinishOption {
 }
 
 pub(crate) fn choices(project: &Project) -> Vec<FinishOption> {
-    let no_github = || {
-        project
-            .github
-            .is_none()
-            .then(|| "the project isn't on GitHub".to_string())
-    };
+    choices_for(project.github.is_some(), project.dev_branch.is_some())
+}
+
+/// The same for a project that is still to be made.
+pub(crate) fn choices_for(on_github: bool, integration_branch: bool) -> Vec<FinishOption> {
+    let no_github = || (!on_github).then(|| "the project isn't on GitHub".to_string());
     let option = |value, label, unavailable| FinishOption {
         value,
         label,
@@ -64,10 +64,7 @@ pub(crate) fn choices(project: &Project) -> Vec<FinishOption> {
             Finish::DevBranch,
             "Merge into my integration branch",
             no_github().or_else(|| {
-                project
-                    .dev_branch
-                    .is_none()
-                    .then(|| "no integration branch is set".to_string())
+                (!integration_branch).then(|| "no integration branch is set".to_string())
             }),
         ),
         option(Finish::KeepBranch, "Keep the branch, no PR", None),

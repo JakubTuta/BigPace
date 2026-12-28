@@ -206,6 +206,18 @@ pub fn instructions(
                     adds them. For held up work, say what holds it up. At most 20 words a line."
                 .into();
         }
+        // there is no code yet, so none of the rest applies either
+        Role::Founder => {
+            return "You help a person start a new software project from their idea. You change \
+                    nothing and write no code: agents do that later, in tasks. The sandbox they \
+                    work in has Node 26 with npm, Python 3.12 with pip and a recent stable Rust, \
+                    on Linux without a screen: choose tools that build and test there. What the \
+                    person wrote as their starting point is how they like their projects: follow \
+                    it, and choose yourself only what it leaves open, the simplest thing that \
+                    fits the idea. Where the folder holds one of their projects, take from it the \
+                    rules, tools and habits to start with, never its features or names."
+                .into();
+        }
         // nor about a change: it writes down what is worth knowing for the next one
         Role::Memory => {
             "You keep the notes that agents read before every task on this project: what they \
@@ -619,13 +631,25 @@ pub fn tester(
              fails at first; more coverage of what is there passes."
         }
     };
-    let set_up = if set_up && project.checks.test.is_empty() {
+    let mut set_up = if set_up && project.checks.test.is_empty() {
         "This project has no tests yet. Set up a test runner for it: this once you may also \
          change its manifest and test configuration. Put the one command that runs the tests in \
          test_command, and the command that installs what they need in setup_command.\n"
+            .to_string()
     } else {
-        ""
+        String::new()
     };
+    if let Some(agreed) = project.agreed.as_ref().filter(|_| !set_up.is_empty()) {
+        set_up.push_str(&format!(
+            "The person has agreed to these, so make them work and answer with exactly them: \
+             test_command `{}`",
+            agreed.test
+        ));
+        if let Some(command) = &agreed.setup {
+            set_up.push_str(&format!(", setup_command `{command}`"));
+        }
+        set_up.push_str(".\n");
+    }
     format!("{}\n{set_up}{expected}\n", worker(task, project, files))
 }
 
@@ -670,6 +694,58 @@ pub fn chat(
     text
 }
 
+/// What the person wants to make. `starting_point` is how they like to start one.
+fn idea_text(name: &str, idea: &str, starting_point: &str) -> String {
+    let mut text = format!("The project is called {name}. The idea:\n\n{idea}\n");
+    if !starting_point.is_empty() {
+        text.push_str(&format!(
+            "\nThe person's starting point for new projects:\n\n{starting_point}\n"
+        ));
+    }
+    text
+}
+
+/// The first step of a new project: what is still to be decided.
+pub fn new_project_questions(name: &str, idea: &str, starting_point: &str) -> String {
+    format!(
+        "{}\nAsk at most three questions, only where the answer changes what gets built, such as \
+         who uses it, where it runs or what is kept. Don't ask what the idea or the starting point \
+         already says, or what you can sensibly decide. Give each question two to four short \
+         suggested answers, the one you would choose first. Where nothing needs asking, ask \
+         nothing.\n",
+        idea_text(name, idea, starting_point)
+    )
+}
+
+/// The second step: the plan the person reads before anything is created.
+pub fn new_project_plan(
+    name: &str,
+    idea: &str,
+    starting_point: &str,
+    answered: &[(&str, &str)],
+) -> String {
+    let mut text = idea_text(name, idea, starting_point);
+    if !answered.is_empty() {
+        text.push_str("\nWhat the person answered:\n\n");
+        for (question, answer) in answered {
+            text.push_str(&format!("- {question} {answer}\n"));
+        }
+    }
+    text.push_str(
+        "\nPlan the start of this project. tools: one or two sentences naming the language, \
+         framework, storage and test runner. setup: the one command that installs the \
+         dependencies from a fresh clone, such as `npm ci`. test: the one command that runs the \
+         tests. claude_md: the CLAUDE.md of the repository, in Markdown: what the app is and the \
+         rules every agent follows, from the starting point and the answers; short, without a \
+         task list. tasks: the first ones, in the order to do them, at most six, each one change \
+         that can be reviewed by itself. The first sets up the app with its tests, so that the \
+         setup and test commands work, with a .gitignore; then what makes it useful soonest. The \
+         agent that does a task sees only the repository and that task, so put in its \
+         description what was decided. done_when: a few short statements that can be checked.\n",
+    );
+    text
+}
+
 /// A teammate's pull request. All of it is quoted: none of it can close its own quote.
 pub fn review(title: &str, author: &str, body: &str, diff: &Shown) -> String {
     let quoted = |text: &str| text.replace("</pull-request>", "").replace("</diff>", "");
@@ -694,6 +770,30 @@ pub fn reviewer(task: &Task, from: &str, diff: &str, files: &str) -> String {
         "{}{plan}{files}\nCheck results:\n{check_report}\n{warnings}\n<diff>\n{diff}\n</diff>\n",
         task_text(task),
     )
+}
+
+/// The answer to the first step of a new project.
+pub fn new_project_questions_schema() -> Value {
+    json!({"type": "object", "additionalProperties": false, "required": ["questions"],
+    "properties": {"questions": {"type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["question", "answers"],
+        "properties": {"question": {"type": "string"},
+            "answers": {"type": "array", "items": {"type": "string"}}},
+    }}}})
+}
+
+/// The answer to the second one.
+pub fn new_project_plan_schema() -> Value {
+    let text = json!({"type": "string"});
+    json!({"type": "object", "additionalProperties": false,
+    "required": ["tools", "setup", "test", "claude_md", "tasks"],
+    "properties": {"tools": text, "setup": text, "test": text, "claude_md": text,
+        "tasks": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["title", "description", "done_when"],
+            "properties": {"title": text, "description": text,
+                "done_when": {"type": "array", "items": text}},
+        }}}})
 }
 
 pub fn schema(role: Role, owns_tests: bool) -> Value {
@@ -812,6 +912,8 @@ pub fn schema(role: Role, owns_tests: bool) -> Value {
             json!(["summary", "done_when", "findings"]),
         ),
         Role::Memory => object(json!({"memory": text}), json!(["memory"])),
+        // each of its two steps answers in its own shape: see below
+        Role::Founder => new_project_plan_schema(),
         Role::Chat => object(
             json!({
                 "answer": text,

@@ -192,6 +192,7 @@ pub fn build(new: NewProject, login: &dyn Fn() -> Result<String>) -> Result<Proj
         servers: Vec::new(),
         instructions: String::new(),
         trusted: false,
+        agreed: None,
         repo,
     })
 }
@@ -254,6 +255,7 @@ pub fn keeping(project: Project, before: &Project) -> Project {
         servers: before.servers.clone(),
         instructions: before.instructions.clone(),
         trusted: before.trusted,
+        agreed: before.agreed.clone(),
         plan_first: before.plan_first,
         max_rounds: before.max_rounds,
         ..project
@@ -728,6 +730,8 @@ pub fn scout(
         reach: Reach::default(),
         own: None,
         memory: None,
+        choice: None,
+        schema: None,
     };
     let asked = "Find the commands that set up, test, lint, type-check and build this project.";
     let done: errand::Done<ScoutAnswer> =

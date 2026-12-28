@@ -166,6 +166,8 @@ pub fn draft(
         reach,
         own: guidelines::own(&store.settings()?, &project),
         memory: store.notes_of(&project.name)?,
+        choice: None,
+        schema: None,
     };
     let mut read_at = String::new();
     let mut cut = false;

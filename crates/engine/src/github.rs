@@ -139,6 +139,9 @@ pub trait Forge {
     /// Brings a pull request's commits, also one from a fork, and returns the local ref that
     /// now holds them.
     fn fetch_pull(&self, local: &Path, number: u64) -> Result<String>;
+    /// Makes a private repository of this name for the person and sets it as `local`'s origin.
+    /// Gives "owner/name". Nothing is pushed.
+    fn create_repo(&self, local: &Path, name: &str) -> Result<String>;
 }
 
 /// The real thing.
@@ -383,6 +386,16 @@ fn number_in(url: &str) -> Result<u64> {
 }
 
 impl Forge for Gh {
+    fn create_repo(&self, local: &Path, name: &str) -> Result<String> {
+        let source = local
+            .to_str()
+            .context("the folder's path is not valid text")?;
+        let args = ["repo", "create", name, "--private", "--source", source];
+        gh(&[&args[..], &["--remote", "origin"]].concat(), "")?;
+        let url = git(local, &["remote", "get-url", "origin"])?;
+        repo_from_url(url.trim()).context("the new repository's address can't be read")
+    }
+
     fn fetch(&self, local: &Path, branch: &str) -> Result<String> {
         let tracking = format!("refs/remotes/origin/{branch}");
         let refspec = format!("+refs/heads/{branch}:{tracking}");

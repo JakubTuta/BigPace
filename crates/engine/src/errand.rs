@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::agent::{AgentEnd, AgentRequest, AgentRunner, Reach};
 use crate::billing::{self, Pay, Ran};
@@ -16,6 +17,7 @@ use crate::prompts;
 use crate::sandbox::Sandbox;
 use crate::skills;
 use crate::store::Store;
+use crate::task::{Effort, Model};
 
 pub struct Errand<'a> {
     pub role: Role,
@@ -30,6 +32,10 @@ pub struct Errand<'a> {
     pub own: Option<String>,
     /// The notes kept about the project, where they help.
     pub memory: Option<String>,
+    /// The model and effort the person chose, where they could.
+    pub choice: Option<(Model, Effort)>,
+    /// The shape of the answer, where it isn't the role's usual one.
+    pub schema: Option<Value>,
 }
 
 /// What the agent is told, put together once its folder is there.
@@ -113,8 +119,13 @@ fn ask<T: DeserializeOwned>(
         Ok(AgentRequest {
             task: errand.folder.into(),
             role,
-            model: role.model(Default::default(), false),
-            effort: role.effort(Default::default()),
+            model: errand.choice.map_or_else(
+                || role.model(Default::default(), false),
+                |(model, _)| model.name(),
+            ),
+            effort: errand
+                .choice
+                .map_or_else(|| role.effort(Default::default()), |(_, effort)| effort),
             prompt: prompt.clone(),
             instructions: prompts::instructions(
                 role,
@@ -125,7 +136,10 @@ fn ask<T: DeserializeOwned>(
                 &reach,
             ),
             reach: reach.clone(),
-            schema: prompts::schema(role, false),
+            schema: errand
+                .schema
+                .clone()
+                .unwrap_or_else(|| prompts::schema(role, false)),
             log: errand.log.clone(),
             resume: None,
             billing,

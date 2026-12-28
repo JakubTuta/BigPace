@@ -136,7 +136,7 @@ impl Engine<'_> {
     /// requests are acted on between steps; a step they cut short is thrown away.
     pub fn advance(&self, id: u64) -> Result<Task> {
         let mut task = self.store.task(id)?;
-        let project = self.store.project(&task.project)?;
+        let mut project = self.store.project(&task.project)?;
         loop {
             if let Some(request) = self.store.take_request(id)? {
                 if transition(&task.state, request.event(), task.max_rounds).is_ok() {
@@ -149,7 +149,12 @@ impl Engine<'_> {
             if !task.state.is_running() {
                 break;
             }
+            let preparing = task.state == State::Preparing;
             let result = self.step(&mut task, &project);
+            // preparing can find that the project has tests by now
+            if preparing {
+                project = self.store.project(&task.project)?;
+            }
             if self.store.request(id)?.is_some() {
                 task = self.store.task(id)?;
                 continue;
@@ -198,6 +203,7 @@ impl Engine<'_> {
             task.test_command = None;
             task.setup_command = None;
             task.verify_tests = false;
+            task.tests_there = false;
         }
         let project = &effective(project, task);
         // the app was stopped while tests were being tried: what is there is not the work
@@ -284,7 +290,7 @@ impl Engine<'_> {
             .context("the task has no base")?;
         // From the base commit, not the folder: task code can't change what agents are told.
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
-        let project = self.store.project(&task.project)?;
+        let project = effective(&self.store.project(&task.project)?, task);
         let own = guidelines::own(&self.store.settings()?, &project);
         let memory = self.store.notes_of(&project.name)?;
         let mut reach = Reach::of(self.store, &project, role)?;
@@ -294,7 +300,7 @@ impl Engine<'_> {
         let model = models::of_task(task, &self.store.settings()?.models, role, last_round);
         let effort = models::effort_of_task(task, role, last_round);
         // for the one role that adds dependencies, where the project has a way to install them
-        let install = match effective(&project, task).checks.setup {
+        let install = match project.checks.setup.clone() {
             Some(setup) if role == Role::Implementer => {
                 let repo = self.repo(task);
                 let scripts_at = scripts_compared_with(task, &repo.head()?);
@@ -547,6 +553,29 @@ impl Engine<'_> {
         )))
     }
 
+    /// A project the app made has no tests until its first task has written them. Where that
+    /// work is what this one starts from, the commands agreed for them apply.
+    fn found_tests(&self, task: &mut Task, project: &Project, start: &str) -> Result<Project> {
+        let (Gate::SetUp, Some(agreed)) = (project.gate, &project.agreed) else {
+            return Ok(project.clone());
+        };
+        let files = projects::git(&project.repo, &["ls-tree", "-r", "--name-only", start])?;
+        if !files.lines().any(protect::is_test_file) {
+            return Ok(project.clone());
+        }
+        // on the base branch, every task from now on starts with them
+        if task.from_branch.is_none() {
+            let mut stored = self.store.project(&project.name)?;
+            stored.gate = Gate::Tests;
+            stored.checks = agreed.clone();
+            self.store.save_project(&stored)?;
+            self.note(task, "the project now has a test command")?;
+            return Ok(stored);
+        }
+        task.tests_there = true;
+        Ok(effective(project, task))
+    }
+
     fn prepare(&self, task: &mut Task, project: &Project) -> Result<Event> {
         let key = task.key();
         // Why the integration branch may be behind the base branch, to say on the task.
@@ -555,6 +584,7 @@ impl Engine<'_> {
             task.from_branch = work_before(self.store, task, project);
         }
         let local = local_start(task, project)?;
+        let project = &self.found_tests(task, project, &local)?;
         // A pull request starts from what GitHub has, not from how old the local branch is.
         let start = if task.finish.opens_pr() {
             let base = task.pr_base(project);
@@ -847,6 +877,8 @@ impl Engine<'_> {
             }
         }
         task.verify_tests = false;
+        // the tester may just have given the commands that run its tests
+        let project = &effective(project, task);
         let repo = self.repo(task);
         let base = task.base_commit.clone().context("the task has no base")?;
         // Compared with the base, so tests committed by an interrupted attempt count too.
@@ -993,9 +1025,19 @@ impl Engine<'_> {
                 expected: false,
             })));
         };
+        let setup = one_command(answer.setup_command);
+        // commands the person read when the project was made don't need reading again
+        if let Some(agreed) = &project.agreed
+            && agreed.test == command
+            && (setup.is_none() || setup == agreed.setup)
+        {
+            task.test_command = Some(command);
+            task.setup_command.clone_from(&agreed.setup);
+            return Ok(ControlFlow::Continue(said));
+        }
         Ok(ControlFlow::Break(Event::Stuck(Need::ConfirmTests {
             command,
-            setup: one_command(answer.setup_command),
+            setup,
         })))
     }
 
@@ -1580,8 +1622,15 @@ fn suggest(task: &mut Task, answer: SetupAnswer, own: &OwnModels) {
 }
 
 /// The project as this task sees it: where it has no tests of its own, the task's commands.
-fn effective(project: &Project, task: &Task) -> Project {
+pub(crate) fn effective(project: &Project, task: &Task) -> Project {
     let mut project = project.clone();
+    if project.gate == Gate::SetUp
+        && task.tests_there
+        && let Some(agreed) = &project.agreed
+    {
+        project.gate = Gate::Tests;
+        project.checks = agreed.clone();
+    }
     if project.gate != Gate::Tests {
         project.checks.test = task.test_command.clone().unwrap_or_default();
         if task.setup_command.is_some() {

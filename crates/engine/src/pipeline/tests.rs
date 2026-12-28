@@ -164,7 +164,10 @@ impl Sandbox for LocalSandbox {
 }
 
 /// GitHub as the tests want it. "origin" is the user's repository itself.
-struct FakeForge {
+pub(crate) struct FakeForge {
+    /// The repositories asked for, and whether GitHub refuses to make one.
+    repositories: RefCell<Vec<String>>,
+    no_repositories: Cell<bool>,
     /// What the pull request of a teammate says about itself.
     theirs_text: RefCell<PullText>,
     state: Cell<PrState>,
@@ -207,6 +210,8 @@ struct FakeForge {
 impl Default for FakeForge {
     fn default() -> Self {
         Self {
+            repositories: RefCell::default(),
+            no_repositories: Cell::default(),
             state: Cell::new(PrState::Open),
             ci: RefCell::new(Ci::Pending),
             conflicting: Cell::default(),
@@ -232,7 +237,29 @@ impl Default for FakeForge {
     }
 }
 
+impl FakeForge {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn created(&self) -> Vec<String> {
+        self.repositories.borrow().clone()
+    }
+
+    pub(crate) fn refuse_repositories(&self) {
+        self.no_repositories.set(true);
+    }
+}
+
 impl Forge for FakeForge {
+    fn create_repo(&self, local: &Path, name: &str) -> Result<String> {
+        anyhow::ensure!(!self.no_repositories.get(), "GitHub refuses");
+        let url = format!("https://github.com/me/{name}.git");
+        git(local, &["remote", "add", "origin", &url])?;
+        self.repositories.borrow_mut().push(name.into());
+        Ok(format!("me/{name}"))
+    }
+
     fn fetch(&self, local: &Path, branch: &str) -> Result<String> {
         // what others pushed is on GitHub only
         let theirs = format!("refs/theirs/{branch}");
@@ -2805,6 +2832,108 @@ fn tests_that_are_set_up_are_used_once_the_person_allows_the_command() {
     );
     // the project's own command is still the person's to give
     assert_eq!(fixture.store.project("demo").unwrap().checks.test, "");
+}
+
+/// A project the app made: no tests yet, and the commands the person read when it was made.
+fn made_by_the_app(agreed: &str, turns: Vec<Turn>) -> Fixture {
+    let fixture = without_tests(Gate::SetUp, turns);
+    let mut project = fixture.store.project("demo").unwrap();
+    project.agreed = Some(Checks {
+        setup: Some("install".into()),
+        test: agreed.into(),
+        others: vec![],
+    });
+    fixture.store.save_project(&project).unwrap();
+    fixture
+}
+
+#[test]
+fn commands_agreed_when_the_project_was_made_are_not_asked_about_again() {
+    let turns = vec![
+        plan("feature"),
+        setting_up("test"),
+        good_implementer(),
+        reviewer(true),
+    ];
+    let fixture = made_by_the_app("test", turns);
+    let task = fixture.run();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert_eq!(task.test_command.as_deref(), Some("test"));
+    let told = fixture.agent.prompts.borrow()[1].clone();
+    assert!(told.contains("test_command `test`"), "{told}");
+}
+
+#[test]
+fn another_command_than_the_agreed_one_is_asked_about() {
+    let turns = vec![plan("feature"), setting_up("test")];
+    let fixture = made_by_the_app("npm test", turns);
+    assert!(matches!(need(&fixture.run()), Need::ConfirmTests { .. }));
+}
+
+#[test]
+fn a_task_built_on_the_one_that_set_tests_up_runs_them() {
+    let turns = vec![
+        plan("feature"),
+        setting_up("test"),
+        good_implementer(),
+        reviewer(true),
+    ];
+    let fixture = made_by_the_app("test", turns);
+    let first = fixture.run();
+    let second = fixture
+        .store
+        .add_task(|id| {
+            let done = vec!["more.txt is there".into()];
+            let mut task = Task::new(id, "demo".into(), "More".into(), done, Size::Normal);
+            task.plan_first = false;
+            task.after = Some(first.id);
+            task.state = State::Ready;
+            task
+        })
+        .unwrap();
+    // no tester: the tests are there, and the implementer adds to them
+    fixture.more(vec![
+        plan("refactor"),
+        implementer(vec![("more.txt", "more")]),
+        reviewer(true),
+    ]);
+    commands::start(&fixture.store, second.id, None).unwrap();
+    let task = fixture.engine().advance(second.id).unwrap();
+    assert_eq!(task.state, State::Done);
+    assert!(fixture.all_turns_used());
+    assert!(task.tests_there);
+    assert!(task.warnings.is_empty(), "{:?}", task.warnings);
+    // its work is on a branch still: the base has no tests yet
+    assert_eq!(fixture.store.project("demo").unwrap().gate, Gate::SetUp);
+
+    // once you have merged it, the project has them
+    fixture.project(&["merge", "-q", "--ff-only", &task.branch]);
+    let third = fixture
+        .store
+        .add_task(|id| {
+            let done = vec!["third.txt is there".into()];
+            let mut task = Task::new(id, "demo".into(), "Third".into(), done, Size::Normal);
+            task.plan_first = false;
+            task.state = State::Ready;
+            task
+        })
+        .unwrap();
+    fixture.more(vec![
+        plan("refactor"),
+        implementer(vec![("third.txt", "3")]),
+        reviewer(true),
+    ]);
+    commands::start(&fixture.store, third.id, None).unwrap();
+    assert_eq!(
+        fixture.engine().advance(third.id).unwrap().state,
+        State::Done
+    );
+    let project = fixture.store.project("demo").unwrap();
+    assert_eq!(
+        (project.gate, project.checks.test.as_str()),
+        (Gate::Tests, "test")
+    );
 }
 
 #[test]

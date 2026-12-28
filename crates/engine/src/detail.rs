@@ -11,6 +11,7 @@ use crate::commands;
 use crate::marks::{PartId, TabId};
 use crate::newtask;
 use crate::overview;
+use crate::pipeline::effective;
 use crate::publish;
 use crate::queue;
 use crate::state::{Need, State};
@@ -263,7 +264,7 @@ pub fn stamp(task: &Task) -> String {
 pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
     let task = store.task(id)?;
     let working = overview::working_on(store, &task, now)?;
-    let project = store.project(&task.project)?;
+    let project = effective(&store.project(&task.project)?, &task);
     let history = store.history(id)?;
 
     let mut cautions = Vec::new();

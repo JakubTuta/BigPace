@@ -42,6 +42,8 @@ pub struct Settings {
     pub mcp_servers: Vec<McpServer>,
     /// What the person wrote for the agents of every project.
     pub instructions: String,
+    /// What a new project starts from: the person's usual rules, commands and tools.
+    pub starting_point: String,
     /// The models the person always uses, where they don't want the usual one.
     pub models: OwnModels,
     /// The person says usage credits are off in claude.ai. Nothing here can check it.
@@ -241,6 +243,7 @@ impl Default for Settings {
                 .collect(),
             mcp_servers: Vec::new(),
             instructions: String::new(),
+            starting_point: String::new(),
             models: OwnModels::default(),
             credits_off: false,
             billing: Billing::Plan,
@@ -286,6 +289,7 @@ impl Settings {
         self.doc_sites = sites(&self.doc_sites)?;
         self.mcp_servers = servers(&self.mcp_servers)?;
         self.instructions = instructions(&self.instructions)?;
+        self.starting_point = instructions(&self.starting_point)?;
         self.notes = self.notes.cleaned()?;
         Ok(self)
     }

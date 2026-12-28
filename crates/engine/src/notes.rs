@@ -559,6 +559,8 @@ fn ask(
         reach: Reach::default(),
         own: None,
         memory: None,
+        choice: None,
+        schema: None,
     };
     let prompt = prompt(kind, facts);
     let done: errand::Done<Answer> = errand::run(

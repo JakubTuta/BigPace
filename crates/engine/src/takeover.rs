@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::commands;
 use crate::git::Repo;
 use crate::github::{Forge, plain};
-use crate::pipeline::{author, has_markers};
+use crate::pipeline::{author, effective, has_markers};
 use crate::projects;
 use crate::protect;
 use crate::publish;
@@ -28,7 +28,7 @@ pub fn take_over(
         seen.state.can_be_taken_over(),
         "task {id} has no unfinished work that can be taken over now"
     );
-    let project = store.project(&seen.project)?;
+    let project = effective(&store.project(&seen.project)?, &seen);
     if let Some(folder) = publish::checked_out_in(&project.repo, &seen.branch)? {
         bail!(
             "{} is checked out in {folder}, so it can't be written to. Switch that folder to \
