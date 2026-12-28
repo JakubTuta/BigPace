@@ -29,6 +29,20 @@ A project is a git repository on your computer. On **Projects**, **Add project**
 
 A repository that gets a GitHub remote later is noticed when you open this page.
 
+## New project
+
+**New project**, on the Projects page, starts one from an idea.
+
+1. Say what it should be, name it, and choose what to **start from**: your own starting point, written once under Settings, or one of your projects. Choose the model and effort that plan it, and whether to make a private GitHub repository.
+2. The agent asks at most three questions, only where the answer changes the plan. Pick a suggested answer or write your own.
+3. Read the plan: the tools, the setup and test commands, the `CLAUDE.md` and the first tasks. Change what you like, then choose what happens when a task is done.
+
+**Create project** makes the folder, a first commit under your name, the repository and the tasks, in a queue. Nothing exists before that. The first task sets up the app with its tests, using the commands you just read; you are asked again only if the agent proposes others.
+
+**Trust** is ticked to begin with, as the project is new and yours: see [trusted projects](#trusted-projects). Untick it to confirm each task yourself.
+
+With **Open a PR, I merge it**, each task waits for you to merge the one before. With **Keep the branch**, each starts from the one before.
+
 ## Your project's instructions
 
 Agents follow what your repository already tells coding agents. Big Pace reads it by the same rules as Claude Code:
@@ -214,6 +228,7 @@ Today lists open pull requests in your projects that ask for your review, direct
 | Billing | claude.ai plan or API credits, see below |
 | Task defaults | Plan approval, fix rounds, when it's done, tasks at once |
 | Your instructions | What you want of the agents of every project |
+| Starting point | How you like to start a project: rules, tools and commands, read by **New project** |
 | Models | Which model each role gets, by task size. Choose one to always use it for a step; you can still change it on a task |
 | Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
 | Documentation | The sites whose pages agents can read, where a project lets them look things up |

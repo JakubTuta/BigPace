@@ -5,6 +5,7 @@
 
 mod chat_page;
 mod issues;
+mod new_project_page;
 mod notes_page;
 mod notify;
 mod project_page;
@@ -375,6 +376,14 @@ fn main() {
             reviews_page::draft_review,
             reviews_page::open_pull,
             today_page::read_today,
+            new_project_page::read_new_project,
+            new_project_page::start_new_project,
+            new_project_page::answer_new_project,
+            new_project_page::stop_new_project,
+            new_project_page::back_new_project,
+            new_project_page::discard_new_project,
+            new_project_page::create_new_project,
+            new_project_page::choose_parent_folder,
             chat_page::read_chats,
             chat_page::read_chat,
             chat_page::send_message,

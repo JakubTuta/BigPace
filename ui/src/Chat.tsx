@@ -34,7 +34,7 @@ import { Markdown } from './Markdown';
 const WRITING_MS = 1500;
 const IDLE_MS = 5000;
 
-const modelNames: Record<ChatModel, string> = {
+export const modelNames: Record<ChatModel, string> = {
   opus: 'Opus',
   sonnet: 'Sonnet',
   haiku: 'Haiku',

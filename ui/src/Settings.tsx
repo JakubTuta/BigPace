@@ -30,6 +30,7 @@ const sections = [
   'Billing',
   'Task defaults',
   'Your instructions',
+  'Starting point',
   'Models',
   'Risky areas',
   'Documentation',
@@ -700,6 +701,31 @@ export function Settings({ shown, fixing, onShown }: Props) {
               kept={page.settings.instructions}
               onSave={(instructions) =>
                 saveSettings({ ...page.settings, instructions }).then((settings) =>
+                  setPage((now) => now && { ...now, settings }),
+                )
+              }
+            />
+          </>
+        )}
+        {page && section === 'Starting point' && (
+          <>
+            <div className="panel-head">
+              <h1>Starting point</h1>
+              <p className="panel-note">
+                How you like to start a project: your rules, the tools you choose and the commands
+                you use. New project reads it, so you only have to say what the app should be.
+              </p>
+            </div>
+            <Instructions
+              id="starting-point"
+              label="For new projects"
+              placeholder={
+                '- TypeScript with React and Vite\n- npm, and tests with Vitest\n' +
+                '- Keep the README short'
+              }
+              kept={page.settings.starting_point}
+              onSave={(starting_point) =>
+                saveSettings({ ...page.settings, starting_point }).then((settings) =>
                   setPage((now) => now && { ...now, settings }),
                 )
               }

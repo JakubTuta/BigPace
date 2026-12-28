@@ -18,6 +18,7 @@ It also helps with the rest of the day:
 
 - opens on a **Today** page: what needs you, your pull requests, reviews and new issues, across projects;
 - chats about a project's code, and turns what you agree on into tasks;
+- starts a new project from your idea: its rules, repository and first tasks;
 - tells you when your pull request has a conflict, failing CI, new comments or an approval, and brings it up to date with one button;
 - drafts reviews of teammates' pull requests for you to read;
 - writes notes for your daily, weekly and monthly meetings from what was done.
@@ -59,7 +60,7 @@ Run these in the Big Pace folder.
 
 ## Your first task
 
-1. On **Projects**, add the folder of a git repository. Check the test commands it found; **Run once** tries each one.
+1. On **Projects**, add the folder of a git repository, or make a **New project** from an idea. For one you add, check the test commands it found; **Run once** tries each one.
 2. Press **New task** (Ctrl+N). Give it a title, a description and a "Done when" list. Start with something small.
 3. Press **Run setup** on the task, look at the suggestion and confirm it.
 4. Read the plan and press **Approve plan**.

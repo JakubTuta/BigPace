@@ -1026,6 +1026,10 @@ code {
   margin-top: auto;
 }
 
+.add-project + .add-project {
+  margin-top: 0;
+}
+
 .project-list {
   gap: var(--space-4);
 }
@@ -1523,7 +1527,8 @@ code {
 }
 
 /* questions about a project */
-.instructions textarea {
+.instructions textarea,
+.new-project textarea {
   width: 100%;
   padding: var(--space-12) 14px;
   border: 1px solid var(--line-field);
@@ -1534,7 +1539,8 @@ code {
   resize: vertical;
 }
 
-.instructions textarea:focus-visible {
+.instructions textarea:focus-visible,
+.new-project textarea:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
@@ -2670,6 +2676,21 @@ code {
 .task-bar > div > span {
   color: var(--text-secondary);
   font: var(--type-meta);
+}
+
+/* new project */
+.new-project .actions {
+  align-items: center;
+}
+
+.new-project .goes-in {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.new-project .hint code {
+  overflow-wrap: anywhere;
 }
 
 /* chat */

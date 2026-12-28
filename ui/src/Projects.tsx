@@ -35,6 +35,7 @@ import { ErrorLine } from './ErrorLine';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
 import { Instructions } from './Instructions';
+import { NewProject, nothingTyped, useNewProject, type Typed } from './NewProject';
 import { Switch } from './Switch';
 import { moveFocus } from './TaskList';
 
@@ -564,6 +565,11 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [typed, setTyped] = useState<Typed>(nothingTyped);
+  const made = useNewProject(shown, creating, () =>
+    onToast('Your new project is waiting for you, on Projects'),
+  );
   const [drafts, setDrafts] = useState<Record<string, Checks>>({});
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const [scouts, setScouts] = useState<Record<string, Scout>>({});
@@ -635,9 +641,12 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
               key={project.name}
               type="button"
               className="row layered"
-              aria-current={!adding && open?.name === project.name ? 'true' : undefined}
+              aria-current={
+                !adding && !creating && open?.name === project.name ? 'true' : undefined
+              }
               onClick={() => {
                 setAdding(false);
+                setCreating(false);
                 setPicked(project.name);
               }}
             >
@@ -656,13 +665,42 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
         </div>
         <button
           type="button"
+          className="button light add-project"
+          onClick={() => {
+            setAdding(false);
+            setCreating(true);
+          }}
+        >
+          New project
+        </button>
+        <button
+          type="button"
           className="button outline layered add-project"
-          onClick={() => setAdding(true)}
+          onClick={() => {
+            setCreating(false);
+            setAdding(true);
+          }}
         >
           Add project
         </button>
       </div>
-      {adding ? (
+      {creating ? (
+        <NewProject
+          view={made.view}
+          unread={made.error}
+          reload={made.reload}
+          typed={typed}
+          onTyped={setTyped}
+          onClose={() => setCreating(false)}
+          onCreated={async (name) => {
+            await reload();
+            setPicked(name);
+            setCreating(false);
+            onToast(`Created ${name}`);
+            onChanged();
+          }}
+        />
+      ) : adding ? (
         <AddProject
           onCancel={() => setAdding(false)}
           onAdded={async (name) => {
@@ -717,7 +755,7 @@ export function Projects({ shown, overview, onToast, onChanged }: Props) {
               {error}
             </p>
           ) : (
-            projects && <p className="panel-note">No projects yet. Add one to start.</p>
+            projects && <p className="panel-note">No projects yet. Make a new one, or add one you have.</p>
           )}
         </main>
       )}

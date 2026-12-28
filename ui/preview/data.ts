@@ -130,6 +130,7 @@ const settings: SettingsPage = {
       },
     ],
     instructions: '- Keep functions small\n- Ask before adding a dependency',
+    starting_point: '- TypeScript with React and Vite\n- npm, and tests with Vitest',
     models: { planner: null, tester: null, implementer: 'opus', reviewer: null },
     credits_off: true,
     billing: 'plan',
@@ -250,6 +251,67 @@ const chat: ChatView = {
   ],
 };
 
+/** The New project screens: `?step=2` and `?step=3` show the later steps. */
+function newProject() {
+  const step = new URLSearchParams(location.search).get('step');
+  const draft = step && {
+    form: {
+      idea: 'A place to keep our family recipes, searched by ingredient.',
+      name: 'recipes',
+      parent: 'C:\\code',
+      like: null,
+      github: true,
+      model: 'opus',
+      effort: 'medium',
+    },
+    questions: [
+      {
+        question: 'Who uses it?',
+        answers: ['Just our family, with one shared sign-in', 'Each person signs in'],
+      },
+      {
+        question: 'Where should it run?',
+        answers: ['A website that works well on a phone', 'A phone app'],
+      },
+    ],
+    answers: ['', ''],
+    plan:
+      step === '3'
+        ? {
+            tools: 'TypeScript, React and Vite, a small Node server with SQLite, Vitest.',
+            setup: 'npm ci',
+            test: 'npm test',
+            claude_md: '# recipes\n\nA website for our recipes.\n\n- Every change has tests.',
+            tasks: [
+              {
+                title: 'Set up the app with tests',
+                description: 'The frame: server, page, database and one passing test.',
+                done_when: ['npm test passes', 'The page opens and says recipes'],
+              },
+              {
+                title: 'Add and read recipes',
+                description: 'A form that is quick on a phone, and a page per recipe.',
+                done_when: ['A saved recipe is there after a restart'],
+              },
+            ],
+          }
+        : null,
+    failed: null,
+  };
+  return {
+    draft,
+    running: false,
+    doing: null,
+    parent: 'C:\\code',
+    projects: ['shop', 'blog'],
+    finishes: [
+      { value: 'pull_request', label: 'Open a PR, I merge it', unavailable: null },
+      { value: 'keep_branch', label: 'Keep the branch, no PR', unavailable: null },
+    ],
+    finish: 'pull_request',
+  };
+}
+
 export const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   setup_needed: () => false,
   refresh_usage: () => null,
@@ -268,6 +330,7 @@ export const answers: Record<string, (args: Record<string, unknown>) => unknown>
     { name: 'resolve_error', description: 'Marks an error as resolved.', reads: false },
   ],
   read_review: () => null,
+  read_new_project: () => newProject(),
   read_chats: () => chats,
   read_chat: () => chat,
   list_notes: () => [],
