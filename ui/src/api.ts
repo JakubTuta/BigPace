@@ -408,6 +408,9 @@ export interface Project {
   servers: { name: string; tools: number; on: boolean }[];
   /** What you wrote for its agents. */
   instructions: string;
+  /** The notes the app keeps about it, and when they were last written. */
+  memory: string;
+  memory_updated: string | null;
   branches: string[];
   /** The integration branch. */
   dev_branch: string | null;
@@ -483,6 +486,10 @@ export function changeChecks(name: string, checks: Checks): Promise<void> {
 
 export function changeEnvFile(name: string, path: string | null): Promise<void> {
   return invoke('change_env_file', { name, path });
+}
+
+export function changeMemory(name: string, text: string): Promise<void> {
+  return invoke('change_memory', { name, text });
 }
 
 export function changeTrusted(name: string, on: boolean): Promise<void> {

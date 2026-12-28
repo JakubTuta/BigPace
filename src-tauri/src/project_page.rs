@@ -11,7 +11,7 @@ use bigpace_engine::projects::{
     self, Found, NewProject, Overrides, ProjectView, Scouted, Trial, Tried,
 };
 use bigpace_engine::task::Checks;
-use bigpace_engine::{runtime, store};
+use bigpace_engine::{memory, runtime, store, worker};
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -75,6 +75,11 @@ pub fn change_lookup(name: String, on: bool) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn change_trusted(name: String, on: bool) -> Result<(), String> {
     said(open_store().and_then(|store| projects::change_trusted(&store, &name, on)))
+}
+
+#[tauri::command(async)]
+pub fn change_memory(name: String, text: String) -> Result<(), String> {
+    said(open_store().and_then(|store| memory::change(&store, &name, &text, worker::now())))
 }
 
 #[tauri::command(async)]

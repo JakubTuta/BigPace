@@ -58,6 +58,16 @@ What you want of agents, without committing it anywhere:
 
 Agents follow them along with the repository's files. Where they disagree, your project's list goes first, then the repository, then your list for every project. Nothing is remembered unless you tick it. From the command line: `bigpace instructions`, and `--remember` on `task changes`, `task answer` and `task run --note`.
 
+## What agents remember
+
+The app keeps notes about each project: how the code is laid out, its conventions and traps, and what agents got wrong before. Every agent of the project reads them.
+
+- A project gets its first notes from its code. After that, a short run rewrites them whenever a task ends, from what happened: failed checks, review findings, what you told the agents, and what you committed to the pull request yourself.
+- What others wrote, in an issue or a comment, is not read for them. A task from somebody else's issue teaches only from your own words and commits.
+- You never have to touch them. **What agents remember** on a project's page shows them, and you can edit or empty them there, or with `bigpace project notes <project>`.
+
+They are kept by the app, not in your repository, and are at most 6,000 characters. Your own instructions and the repository's count for more.
+
 ## Formatting
 
 Where your project has a formatter and the code already passes it, Big Pace runs it on what agents write, before the checks. It finds `cargo fmt`, Prettier, Biome, Ruff, Black, `format` scripts and your own check named `format`. A task's **Timeline** says which it uses, or why it formats nothing.

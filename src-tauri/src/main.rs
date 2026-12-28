@@ -347,6 +347,7 @@ fn main() {
             project_page::change_env_file,
             project_page::change_lookup,
             project_page::change_trusted,
+            project_page::change_memory,
             project_page::change_server,
             project_page::change_instructions,
             project_page::try_command,

@@ -99,6 +99,10 @@ function project(name: string, lookup: boolean): Project {
     instructions: lookup
       ? '- Use the components in ui/src before adding one\n- Errors are shown under the control that failed'
       : '',
+    memory: lookup
+      ? '## Layout\n- Screens are in ui/src, one file each\n- Money is kept in cents\n\n## Traps\n- Run `npm run build` before the tests: they read the built styles'
+      : '',
+    memory_updated: lookup ? '2026-12-27 18:04' : null,
     branches: ['main'],
     dev_branch: 'dev/me',
   };

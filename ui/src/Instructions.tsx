@@ -8,10 +8,20 @@ interface Props {
   /** What is kept now. */
   kept: string;
   onSave: (text: string) => Promise<void>;
+  /** For other text the app keeps: what an empty box says, and how long it may be. */
+  placeholder?: string;
+  longest?: number;
 }
 
 /** What you tell agents yourself, saved when you say so. */
-export function Instructions({ id, label, kept, onSave }: Props) {
+export function Instructions({
+  id,
+  label,
+  kept,
+  onSave,
+  placeholder = '- Keep functions small\n- Ask before adding a dependency',
+  longest = 10000,
+}: Props) {
   // null until you type: what is remembered from a task meanwhile then shows
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,8 +40,8 @@ export function Instructions({ id, label, kept, onSave }: Props) {
       <textarea
         id={id}
         rows={8}
-        maxLength={10000}
-        placeholder="- Keep functions small&#10;- Ask before adding a dependency"
+        maxLength={longest}
+        placeholder={placeholder}
         value={draft ?? kept}
         onChange={(event) => setDraft(event.target.value)}
       />
