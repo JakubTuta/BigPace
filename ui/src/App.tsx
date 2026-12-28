@@ -37,6 +37,7 @@ import { Setup } from './Setup';
 import { TaskList } from './TaskList';
 import { TaskPanel } from './TaskPanel';
 import { Today } from './Today';
+import { usePoll } from './usePoll';
 import { useWaits } from './waits';
 
 const REFRESH_MS = 2000;
@@ -49,29 +50,22 @@ const USAGE_BACK_MS = 60_000;
 function useOverview() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    let timer: number;
-    let stopped = false;
-    const read = async () => {
-      try {
-        const next = await readOverview();
-        if (stopped) return;
+  const refresh = usePoll(
+    {
+      on: true,
+      read: readOverview,
+      got: (next) => {
         setOverview(next);
         setError(null);
-      } catch (reason) {
-        if (stopped) return;
+        return REFRESH_MS;
+      },
+      failed: (reason) => {
         setError(String(reason));
-      }
-      timer = window.setTimeout(read, REFRESH_MS);
-    };
-    void read();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-  }, [asked]);
-  const refresh = useCallback(() => setAsked((times) => times + 1), []);
+        return REFRESH_MS;
+      },
+    },
+    [],
+  );
   return { overview, error, refresh };
 }
 

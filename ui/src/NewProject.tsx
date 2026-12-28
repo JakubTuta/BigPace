@@ -1,6 +1,6 @@
 // A new project from an idea: the agent asks what it has to and plans the start, you read the
 // plan, and only then does the app make the folder, the repository and the first tasks.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
 import {
   answerNewProject,
@@ -23,6 +23,7 @@ import { modelNames } from './Chat';
 import { effortNames } from './effort';
 import { ErrorLine } from './ErrorLine';
 import { Icon } from './Icon';
+import { usePoll } from './usePoll';
 
 const WORKING_MS = 1500;
 
@@ -39,36 +40,28 @@ export const nothingTyped: Typed = { form: {}, answers: null, choices: null };
 export function useNewProject(shown: boolean, open: boolean, onReady: () => void) {
   const [view, setView] = useState<NewProjectView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   const worked = useRef(false);
   const running = !!view?.running;
 
-  useEffect(() => {
-    if (!(shown && open) && !running) return;
-    let timer: number;
-    let stopped = false;
-    const read = async () => {
-      try {
-        const next = await readNewProject();
-        if (stopped) return;
+  const reload = usePoll(
+    {
+      on: (shown && open) || running,
+      read: readNewProject,
+      got: (next) => {
         if (worked.current && !next.running && !(shown && open)) onReady();
         worked.current = next.running;
         setView(next);
         setError(null);
-        if (next.running) timer = window.setTimeout(read, WORKING_MS);
-      } catch (reason) {
-        if (!stopped) setError(String(reason));
-      }
-    };
-    void read();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-    // onReady is made anew with each render, and reading doesn't depend on it
-  }, [shown, open, running, asked]);
-
-  return { view, error, reload: () => setAsked((times) => times + 1) };
+        return next.running ? WORKING_MS : null;
+      },
+      failed: (reason) => {
+        setError(String(reason));
+        return null;
+      },
+    },
+    [shown, open, running],
+  );
+  return { view, error, reload };
 }
 
 interface Props {

@@ -1,7 +1,6 @@
 // Chats about a project: an agent reads its code, runs commands and looks things up. Nothing is
 // changed. Work goes into the tasks it proposes, which you start.
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -31,6 +30,7 @@ import { ErrorLine } from './ErrorLine';
 import { copyHandoff } from './handoff';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
+import { usePoll } from './usePoll';
 
 /** How often the page reads again: while an answer is being written, and otherwise. */
 const WRITING_MS = 1500;
@@ -74,24 +74,17 @@ function useChats(shown: boolean, open: number | null, onToast: (message: string
   const [rows, setRows] = useState<ChatRow[] | null>(null);
   const [view, setView] = useState<ChatView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   // those that were being answered at the last look, to say when one is
   const waiting = useRef(new Set<number>());
   const writing = !!rows?.some((row) => row.running) || !!view?.running;
   const looking = useRef({ shown, open });
   looking.current = { shown, open };
 
-  useEffect(() => {
-    if (!shown && !writing) return;
-    let timer: number;
-    let stopped = false;
-    const read = async () => {
-      try {
-        const [next, chat] = await Promise.all([
-          readChats(),
-          open === null ? null : readChat(open),
-        ]);
-        if (stopped) return;
+  const reload = usePoll(
+    {
+      on: shown || writing,
+      read: () => Promise.all([readChats(), open === null ? null : readChat(open)]),
+      got: ([next, chat]) => {
         for (const row of next) {
           const away = !looking.current.shown || looking.current.open !== row.id;
           if (!row.running && waiting.current.has(row.id) && away) {
@@ -102,21 +95,15 @@ function useChats(shown: boolean, open: number | null, onToast: (message: string
         setRows(next);
         setView(chat);
         setError(null);
-      } catch (reason) {
-        if (stopped) return;
+        return writing ? WRITING_MS : IDLE_MS;
+      },
+      failed: (reason) => {
         setError(String(reason));
-      }
-      timer = window.setTimeout(read, writing ? WRITING_MS : IDLE_MS);
-    };
-    void read();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-    };
-    // onToast is made anew with each render, and reading doesn't depend on it
-  }, [shown, open, writing, asked]);
-
-  const reload = useCallback(() => setAsked((times) => times + 1), []);
+        return writing ? WRITING_MS : IDLE_MS;
+      },
+    },
+    [shown, open, writing],
+  );
   return { rows, view: view?.id === open ? view : null, error, reload };
 }
 
