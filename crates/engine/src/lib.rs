@@ -1,6 +1,7 @@
 //! Big Pace engine. Code decides what happens to a task; agents only do the work inside a step.
 
 pub mod actions;
+pub mod activity;
 pub mod agent;
 pub mod billing;
 pub mod checks;

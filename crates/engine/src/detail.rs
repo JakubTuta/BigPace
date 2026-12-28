@@ -1,14 +1,12 @@
 //! What the main panel says about one task: what its state means, what can be done, and what has
 //! happened. Like the list, the screens only draw it.
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::Result;
 use serde::Serialize;
-use serde_json::Value;
 
+use crate::activity;
 use crate::commands;
 use crate::marks::{PartId, TabId};
 use crate::newtask;
@@ -22,8 +20,6 @@ use crate::task::{Alert, Project, Task};
 
 /// Things the agent did last, shown while it works.
 const ACTIVITY_SHOWN: usize = 3;
-/// How much of the end of an agent's log is read for them.
-const LOG_TAIL: u64 = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Detail {
@@ -289,7 +285,7 @@ pub fn detail(store: &Store, logs: &Path, id: u64, now: u64) -> Result<Detail> {
 
     let mut card = card(&task, &project);
     if working && let Some(role) = role_of(&task.state) {
-        let lines = activity(&logs.join(task.key()), role, &task.key());
+        let lines = working_lines(&logs.join(task.key()), role, &task.key());
         if !lines.is_empty() {
             card.insert(0, Card::Agent { lines });
         }
@@ -1076,7 +1072,7 @@ fn role_of(state: &State) -> Option<&'static str> {
 }
 
 /// What the latest run of this role did last, from its log.
-fn activity(folder: &Path, role: &str, task: &str) -> Vec<String> {
+fn working_lines(folder: &Path, role: &str, task: &str) -> Vec<String> {
     let ending = format!("-{role}.jsonl");
     let latest = std::fs::read_dir(folder)
         .into_iter()
@@ -1088,60 +1084,8 @@ fn activity(folder: &Path, role: &str, task: &str) -> Vec<String> {
     let Some((_, path)) = latest else {
         return Vec::new();
     };
-    let tail = || -> std::io::Result<Vec<u8>> {
-        let mut file = File::open(&path)?;
-        let length = file.metadata()?.len();
-        file.seek(SeekFrom::Start(length.saturating_sub(LOG_TAIL)))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = tail().unwrap_or_default();
-    let mut done = Vec::new();
-    // a line cut in half, at either end, doesn't parse and is left out
-    for line in String::from_utf8_lossy(&bytes).lines() {
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if event["type"] != "assistant" {
-            continue;
-        }
-        let content = event["message"]["content"].as_array();
-        done.extend(
-            content
-                .into_iter()
-                .flatten()
-                .filter_map(|part| used(part, task)),
-        );
-    }
+    let mut done = activity::lines(&path, task);
     done.split_off(done.len().saturating_sub(ACTIVITY_SHOWN))
-}
-
-/// One use of a tool, in a few words.
-fn used(part: &Value, task: &str) -> Option<String> {
-    if part["type"] != "tool_use" {
-        return None;
-    }
-    let input = &part["input"];
-    let text = |name: &str| input[name].as_str();
-    // paths inside the task's folder read better without it
-    let file = || {
-        let path = text("file_path")?;
-        let inside = path.split_once(&format!("/{task}/")).map(|(_, rest)| rest);
-        Some(inside.unwrap_or(path).to_string())
-    };
-    let what = match part["name"].as_str()? {
-        "Read" => format!("Reading {}", file()?),
-        "Edit" | "Write" => format!("Editing {}", file()?),
-        "Grep" => format!("Searching for {}", text("pattern")?),
-        "Glob" => format!("Looking for {}", text("pattern")?),
-        "Bash" => format!("Running {}", text("command")?.lines().next()?),
-        _ => return None,
-    };
-    Some(match what.char_indices().nth(90) {
-        Some((end, _)) => format!("{}…", &what[..end]),
-        None => what,
-    })
 }
 
 #[cfg(test)]
