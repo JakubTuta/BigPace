@@ -5,6 +5,7 @@
 use anyhow::{Context, Result};
 
 use crate::checks;
+use crate::memory;
 use crate::pipeline::{ALWAYS_EXCLUDED, Engine, author, literal_pattern};
 use crate::protect;
 use crate::sandbox::Profile;
@@ -18,6 +19,15 @@ impl Engine<'_> {
         // what GitHub has now, of the base and of the branch itself
         let base = self.forge.fetch(&project.repo, &into)?;
         let pushed = self.forge.fetch(&project.repo, &task.branch)?;
+        // what the person committed there says what the agents missed
+        let by_hand = task
+            .pr
+            .as_ref()
+            .map(|pr| memory::by_hand(project, &pr.head, &pushed))
+            .unwrap_or_default();
+        if !task.by_hand.contains(&by_hand) {
+            task.by_hand.push_str(&by_hand);
+        }
         self.open_folder(task, project, &pushed)?;
         // what earlier conversations read is about to change under them
         task.conversations.clear();

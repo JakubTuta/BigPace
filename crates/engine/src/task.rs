@@ -344,6 +344,14 @@ pub struct Polish {
     pub warnings: Vec<String>,
 }
 
+fn yes() -> bool {
+    true
+}
+
+/// How much of what went wrong is kept for the notes: each line, and how many.
+const LONGEST_LESSON: usize = 600;
+const MOST_LESSONS: usize = 40;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: u64,
@@ -429,6 +437,16 @@ pub struct Task {
     /// The folder holds older code, while tests are tried on it.
     #[serde(default)]
     pub proving: bool,
+    /// What it had to teach has gone into the project's notes. Tasks from before there were
+    /// notes count as done with.
+    #[serde(default = "yes")]
+    pub remembered: bool,
+    /// What went wrong on the way, for those notes.
+    #[serde(default)]
+    pub lessons: Vec<String>,
+    /// What the person committed to its pull request themself.
+    #[serde(default)]
+    pub by_hand: String,
     /// Things the user should look at before merging.
     pub warnings: Vec<String>,
     /// What the user said after adding the task: answers, retry notes, plan changes. Every
@@ -496,6 +514,16 @@ impl Task {
             (Finish::DevBranch, Some(branch)) => branch,
             _ => &project.base,
         }
+    }
+
+    /// Keeps something that went wrong, for the project's notes.
+    pub fn learn(&mut self, what: &str) {
+        let what: String = what.trim().chars().take(LONGEST_LESSON).collect();
+        if !self.lessons.contains(&what) {
+            self.lessons.push(what);
+        }
+        let over = self.lessons.len().saturating_sub(MOST_LESSONS);
+        self.lessons.drain(..over);
     }
 
     /// Whether a plan is advised: it is on unless the person turns it off, and setup can't.
@@ -572,6 +600,9 @@ impl Task {
             asked_for_proof: false,
             disputed: false,
             proving: false,
+            remembered: false,
+            lessons: Vec::new(),
+            by_hand: String::new(),
             warnings: Vec::new(),
             notes: Vec::new(),
             results: Vec::new(),

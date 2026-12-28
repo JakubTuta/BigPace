@@ -286,6 +286,7 @@ impl Engine<'_> {
         let project_instructions = guidelines::read(&self.repo(task), base, role)?;
         let project = self.store.project(&task.project)?;
         let own = guidelines::own(&self.store.settings()?, &project);
+        let memory = self.store.notes_of(&project.name)?;
         let mut reach = Reach::of(self.store, &project, role)?;
         if role.looks_things_up() {
             reach.skills = skills::read(&self.repo(task), base)?;
@@ -337,6 +338,7 @@ impl Engine<'_> {
                     !project.tester_writes(task.size),
                     project_instructions.as_deref(),
                     own.as_deref(),
+                    memory.as_deref(),
                     &reach,
                 ),
                 reach: reach.clone(),
@@ -1042,6 +1044,10 @@ impl Engine<'_> {
                 "The implementer says the test in {} is wrong: {}. Check it, and fix it if so.",
                 dispute.file, dispute.reason
             ));
+            task.learn(&format!(
+                "the implementer said the test in {} was wrong: {}",
+                dispute.file, dispute.reason
+            ));
             self.record(task, round, "a test is disputed")?;
             // the tester looks first: the person is asked if the two still disagree
             if !task.disputed && round < task.max_rounds {
@@ -1084,6 +1090,7 @@ impl Engine<'_> {
                  fine."
                     .into(),
             );
+            task.learn("package.json scripts were changed, which isn't allowed");
             self.record(task, round, "package.json scripts were changed")?;
             return Ok(Event::ChecksFailed);
         }
@@ -1141,6 +1148,7 @@ impl Engine<'_> {
 
         let outcome = checks::run(self.sandbox, &key, &project.checks)?;
         if !outcome.passed {
+            task.learn(&format!("checks failed:\n{}", end_of(&outcome.report)));
             task.feedback = Some(format!("{problems}{}", outcome.report));
             self.record(
                 task,
@@ -1229,6 +1237,7 @@ impl Engine<'_> {
             let reason = said.reason.trim();
             if reason.is_empty() && may_ask && !task.asked_for_tests {
                 task.asked_for_tests = true;
+                task.learn("the implementer wrote no tests where the change needed them");
                 return Ok(Some(
                     "You wrote no tests. Write them, or say in no_tests why there are none.".into(),
                 ));
@@ -1261,6 +1270,7 @@ impl Engine<'_> {
         {
             if may_ask && !task.asked_for_proof {
                 task.asked_for_proof = true;
+                task.learn("the implementer's new tests also passed without its change");
                 return Ok(Some(
                     "Your new tests also pass with the old code, so they don't test your \
                      change. Make them fail without it, and check that the test command runs \
@@ -1379,6 +1389,23 @@ impl Engine<'_> {
             }
             task.feedback = Some(feedback);
         }
+        let unmet: Vec<String> = task
+            .done_when
+            .iter()
+            .zip(&review.done_when)
+            .filter(|(_, verdict)| !verdict.met)
+            .map(|(item, verdict)| format!("{item}: {}", verdict.evidence))
+            .collect();
+        for unmet in unmet {
+            task.learn(&format!("the review found this not done: {unmet}"));
+        }
+        // a matter of taste is nothing to learn from
+        for finding in review.findings.iter().filter(|f| f.blocking || f.fix) {
+            task.learn(&format!(
+                "the review found: {} {}",
+                finding.file, finding.description
+            ));
+        }
         if let State::Reviewing { round } = task.state {
             let unmet = review.done_when.iter().filter(|v| !v.met).count();
             let open = unmet + review.findings.iter().filter(|f| f.blocking).count();
@@ -1470,6 +1497,12 @@ pub enum Expected {
     Pass,
     /// Either is fine.
     Either,
+}
+
+/// The end of a report, which is where it says what failed.
+fn end_of(report: &str) -> &str {
+    let from = report.char_indices().rev().nth(499);
+    from.map_or(report, |(at, _)| &report[at..])
 }
 
 /// Whether a Rust source file's own test module differs from what it was. Such tests can't be

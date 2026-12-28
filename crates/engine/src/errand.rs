@@ -28,6 +28,8 @@ pub struct Errand<'a> {
     pub reach: Reach,
     /// What the person wrote for the agents, where that has a bearing.
     pub own: Option<String>,
+    /// The notes kept about the project, where they help.
+    pub memory: Option<String>,
 }
 
 /// What the agent is told, put together once its folder is there.
@@ -119,6 +121,7 @@ fn ask<T: DeserializeOwned>(
                 false,
                 project_instructions.as_deref(),
                 errand.own.as_deref(),
+                errand.memory.as_deref(),
                 &reach,
             ),
             reach: reach.clone(),

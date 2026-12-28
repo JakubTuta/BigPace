@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::github::{Ci, Decision, NewPr, PrState, PrStatus, plain, quiet};
+use crate::memory;
 use crate::pipeline::{Engine, about_a_risky_path};
 use crate::projects;
 use crate::state::{Event, Need, State, transition};
@@ -239,7 +240,23 @@ impl Engine<'_> {
                 if task.test_command.is_some() {
                     self.adopt_checks(task)?;
                 }
-                if self.settle(task, Event::Merged, |_| {})?
+                // what the person committed to it before merging says what the agents missed
+                let added = !status.head.is_empty() && status.head != pr.head;
+                let by_hand = match added {
+                    true => self
+                        .forge
+                        .fetch_pull(&project.repo, pr.number)
+                        .map(|theirs| memory::by_hand(&project, &pr.head, &theirs))
+                        .unwrap_or_default(),
+                    false => String::new(),
+                };
+                let merged = |task: &mut Task| {
+                    if !by_hand.is_empty() {
+                        task.by_hand.push_str(&by_hand);
+                        task.remembered = false;
+                    }
+                };
+                if self.settle(task, Event::Merged, merged)?
                     && let Err(error) = self.sandbox.remove(&task.key())
                 {
                     self.note(task, &format!("could not delete its folder: {error:#}"))?;
@@ -305,7 +322,9 @@ impl Engine<'_> {
                     log.replace("</log>", "")
                 );
                 self.note(task, "CI failed on the pull request")?;
+                let failed = format!("CI failed on GitHub: {names}");
                 self.settle(task, Event::ChecksFailed, |task| {
+                    task.learn(&failed);
                     task.feedback = Some(feedback);
                     task.results.push("CI failed on GitHub".into());
                     if let Some(pr) = &mut task.pr {

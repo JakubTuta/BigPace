@@ -22,6 +22,8 @@ pub enum Role {
     Review,
     /// Answers your question about a project. No step of a task.
     Question,
+    /// Rewrites the notes kept about a project, after a task. No step of a task.
+    Memory,
 }
 
 impl Role {
@@ -36,6 +38,7 @@ impl Role {
             Role::Notes => "notes",
             Role::Review => "review",
             Role::Question => "question",
+            Role::Memory => "memory",
         }
     }
 
@@ -82,7 +85,7 @@ impl Role {
     pub fn time_limit(self) -> Duration {
         let minutes = match self {
             Role::Scout | Role::Notes => 5,
-            Role::Setup => 10,
+            Role::Setup | Role::Memory => 10,
             _ if self.runs_commands() => 30,
             _ => 15,
         };
@@ -93,7 +96,7 @@ impl Role {
         match self {
             Role::Scout | Role::Notes => return "haiku",
             // not by size: it is what decides the size
-            Role::Setup => return "sonnet",
+            Role::Setup | Role::Memory => return "sonnet",
             Role::Review | Role::Question => return "opus",
             _ => {}
         }
@@ -109,7 +112,9 @@ impl Role {
     pub fn effort(self, size: Size) -> Effort {
         match (self, size) {
             (Role::Review | Role::Question, _) => Effort::High,
-            (Role::Scout | Role::Setup | Role::Notes, _) | (_, Size::Small) => Effort::Medium,
+            (Role::Scout | Role::Setup | Role::Notes | Role::Memory, _) | (_, Size::Small) => {
+                Effort::Medium
+            }
             (_, Size::Normal) | (Role::Tester, Size::Critical) => Effort::High,
             (_, Size::Critical) => Effort::Xhigh,
         }
@@ -125,7 +130,12 @@ impl<T: Copy> Phases<T> {
             Role::Implementer if last_round => Some(self.last_round),
             Role::Implementer => Some(self.implementer),
             Role::Reviewer => Some(self.reviewer),
-            Role::Setup | Role::Scout | Role::Notes | Role::Review | Role::Question => None,
+            Role::Setup
+            | Role::Scout
+            | Role::Notes
+            | Role::Review
+            | Role::Question
+            | Role::Memory => None,
         }
     }
 }

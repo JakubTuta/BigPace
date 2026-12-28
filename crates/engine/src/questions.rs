@@ -74,6 +74,7 @@ pub fn ask(
         log: logs.join(FOLDER).join(format!("{now}.jsonl")),
         reach,
         own: guidelines::own(&store.settings()?, &project),
+        memory: store.notes_of(&project.name)?,
     };
     let mut commit = String::new();
     let done: errand::Done<Answer> =

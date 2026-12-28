@@ -558,6 +558,7 @@ fn ask(
             .join(format!("{date}-{}.jsonl", kind.name())),
         reach: Reach::default(),
         own: None,
+        memory: None,
     };
     let prompt = prompt(kind, facts);
     let done: errand::Done<Answer> = errand::run(

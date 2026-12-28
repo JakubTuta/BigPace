@@ -12,6 +12,7 @@ use crate::agent::Usage;
 use crate::billing::Billing;
 use crate::claude::PlanReading;
 use crate::marks::{self, PartId, TabId};
+use crate::memory::Memory;
 use crate::questions::Question;
 use crate::queue::Queue;
 use crate::reviews::Draft;
@@ -174,7 +175,8 @@ impl Store {
                  data TEXT NOT NULL, PRIMARY KEY (project, number));
              CREATE TABLE IF NOT EXISTS spend (at INTEGER NOT NULL, usd REAL NOT NULL);
              CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 project TEXT NOT NULL, data TEXT NOT NULL);",
+                 project TEXT NOT NULL, data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS memory (project TEXT PRIMARY KEY, data TEXT NOT NULL);",
         )?;
         let store = Self {
             db,
@@ -373,6 +375,35 @@ impl Store {
             .execute("DELETE FROM reviews WHERE project = ?1", [name])?;
         self.db
             .execute("DELETE FROM questions WHERE project = ?1", [name])?;
+        self.db
+            .execute("DELETE FROM memory WHERE project = ?1", [name])?;
+        Ok(())
+    }
+
+    /// The notes kept about a project; none where none were ever begun.
+    pub fn memory(&self, project: &str) -> Result<Option<Memory>> {
+        let data: Option<String> = self
+            .db
+            .query_row(
+                "SELECT data FROM memory WHERE project = ?1",
+                [project],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+    }
+
+    /// Those notes, for an agent to be given: none where there is nothing in them.
+    pub fn notes_of(&self, project: &str) -> Result<Option<String>> {
+        let memory = self.memory(project)?.unwrap_or_default();
+        Ok((!memory.text.is_empty()).then_some(memory.text))
+    }
+
+    pub fn save_memory(&self, project: &str, memory: &Memory) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO memory (project, data) VALUES (?1, ?2)",
+            params![project, serde_json::to_string(memory)?],
+        )?;
         Ok(())
     }
 

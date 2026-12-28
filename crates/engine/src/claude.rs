@@ -907,7 +907,7 @@ mod tests {
         )
         .unwrap();
         asking.instructions =
-            crate::prompts::instructions(Role::Planner, false, None, None, &asking.reach);
+            crate::prompts::instructions(Role::Planner, false, None, None, None, &asking.reach);
         asking.prompt = "Do all five, in order: find_library for the Rust library ureq; \
                          library_docs about turning redirects off, with the id you found; \
                          read_page https://docs.rs/ureq; resolve-library-id for serde; open \

@@ -1,6 +1,6 @@
 # 0050: Your own instructions, kept in the app
 
-**Date:** 2026-12-24 · **Status:** accepted
+**Date:** 2026-12-24 · **Status:** accepted; the app's own notes are [0062](0062-the-app-keeps-notes-about-a-project.md)
 
 ## Context
 

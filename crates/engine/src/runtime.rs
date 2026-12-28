@@ -9,11 +9,12 @@ use anyhow::Result;
 
 use crate::claude::ClaudeCli;
 use crate::github::Gh;
+use crate::memory;
 use crate::pipeline::Engine;
 use crate::process::{Cancel, end_children_with_this_process};
 use crate::sandbox::WslSandbox;
 use crate::store::{self, Store};
-use crate::worker::Worker;
+use crate::worker::{Worker, now};
 
 /// Shows a line about a task.
 pub type Progress = dyn Fn(u64, &str) + Sync;
@@ -92,6 +93,18 @@ pub fn drive(
         follow: &|all| {
             with_engine(data, Cancel::default(), progress, |engine| {
                 engine.watch(all)
+            })
+        },
+        remember: &|due| {
+            with_engine(data, Cancel::default(), progress, |engine| {
+                let Engine {
+                    store,
+                    sandbox,
+                    agent,
+                    logs,
+                    ..
+                } = engine;
+                memory::write(store, *sandbox, *agent, due, logs, now())
             })
         },
         say,

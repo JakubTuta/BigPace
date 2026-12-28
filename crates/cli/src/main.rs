@@ -14,6 +14,7 @@ use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::commands;
 use bigpace_engine::github::{self, Gh};
 use bigpace_engine::inbox;
+use bigpace_engine::memory;
 use bigpace_engine::newtask::{self, NewTask};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::projects::{self, NewProject};
@@ -138,6 +139,13 @@ enum ProjectCommand {
         /// Stop that again
         #[arg(long)]
         off: bool,
+    },
+    /// Show the notes the app keeps about a project, which its agents read
+    Notes {
+        name: String,
+        /// Empty them
+        #[arg(long)]
+        clear: bool,
     },
     /// Let a project's agents search the web and read documentation; their questions leave
     /// this PC
@@ -727,6 +735,18 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                     "Tasks in {name} run by themselves. Their commands can reach the internet, \
                      each call checked, and agents can look things up."
                 );
+            }
+        }
+        ProjectCommand::Notes { name, clear } => {
+            store.project(&name)?;
+            if clear {
+                memory::change(store, &name, "", worker::now())?;
+                println!("The notes about {name} are empty. The next task that ends adds to them.");
+            } else {
+                match store.notes_of(&name)? {
+                    Some(notes) => println!("{notes}"),
+                    None => println!("Nothing is kept about {name} yet."),
+                }
             }
         }
         ProjectCommand::Lookup { name, off } => {

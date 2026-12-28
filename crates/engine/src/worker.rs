@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 
 use crate::commands;
+use crate::memory::{self, Due};
 use crate::process::Cancel;
 use crate::state::State;
 use crate::store::Store;
@@ -37,6 +38,8 @@ pub struct Worker<'a> {
     /// Follows the open pull requests; all of them when the flag is set. Runs on its own
     /// thread, one at a time.
     pub follow: &'a (dyn Fn(bool) -> Result<()> + Sync),
+    /// Writes what is due of a project's notes. Runs on its own thread, one at a time.
+    pub remember: &'a (dyn Fn(&Due) -> Result<()> + Sync),
     /// Says what the worker is waiting for.
     pub say: &'a dyn Fn(&str),
     /// Says what went wrong.
@@ -72,6 +75,9 @@ impl Worker<'_> {
         let (mut looked, mut looked_at_all) = (None::<Instant>, None::<Instant>);
         let (mut said_ci, mut follow_error) = (false, String::new());
         let mut following: Option<ScopedJoinHandle<'scope, Result<()>>> = None;
+        let mut writing: Option<ScopedJoinHandle<'scope, Result<()>>> = None;
+        // what was last written from, so that one that stays due is not started over and over
+        let mut written = None;
         let mut heard = None::<Instant>;
         let mut busy = Vec::new();
         self.store.set_busy(&busy)?;
@@ -135,6 +141,25 @@ impl Worker<'_> {
                 if all {
                     looked_at_all = looked;
                 }
+            }
+
+            if let Some(handle) = writing.take_if(|handle| handle.is_finished()) {
+                match handle.join() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => (self.failed)(&format!(
+                        "the notes about a project could not be written: {error:#}"
+                    )),
+                    Err(_) => (self.failed)("writing the notes about a project crashed"),
+                }
+            }
+            if writing.is_none()
+                && let Some(due) = memory::due(self.store, now())?
+                && written.as_ref() != Some(&due)
+            {
+                written = Some(due.clone());
+                (self.say)("Writing the notes about a project.");
+                let remember = self.remember;
+                writing = Some(scope.spawn(move || remember(&due)));
             }
 
             let limit = match self.parallel {
@@ -201,6 +226,7 @@ impl Worker<'_> {
                     }
                     None if !self.watch
                         && following.is_none()
+                        && writing.is_none()
                         && crate::queue::due(self.store, now())?.is_empty() =>
                     {
                         return Ok(());
@@ -255,6 +281,7 @@ mod tests {
             watch: false,
             advance,
             follow: &|_| Ok(()),
+            remember: &|_| Ok(()),
             say: &|_| {},
             failed: &|_| {},
         }
@@ -405,6 +432,7 @@ mod tests {
                 looked.store(true, Ordering::SeqCst);
                 finish(path, 2)
             },
+            remember: &|_| Ok(()),
             say: &|_| {},
             failed: &|_| {},
         }

@@ -21,6 +21,7 @@ pub mod install;
 pub mod lookup;
 pub mod marks;
 pub mod mcp;
+pub mod memory;
 pub mod models;
 pub mod newtask;
 pub mod notes;

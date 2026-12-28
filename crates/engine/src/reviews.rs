@@ -165,6 +165,7 @@ pub fn draft(
         log: logs.join(FOLDER).join(format!("{number}.jsonl")),
         reach,
         own: guidelines::own(&store.settings()?, &project),
+        memory: store.notes_of(&project.name)?,
     };
     let mut read_at = String::new();
     let mut cut = false;

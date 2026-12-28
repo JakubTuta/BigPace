@@ -64,7 +64,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-Four agents are no step of a task, each run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **question** agent (Opus, high effort) answers what you ask about a project's code ([0047](decisions/0047-questions-about-a-project.md)).
+Five agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **question** agent (Opus, high effort) answers what you ask about a project's code ([0047](decisions/0047-questions-about-a-project.md)).
 
 ## 3. Code layout
 
@@ -86,6 +86,7 @@ crates/engine/      all logic, no UI
   projects.rs       adding, changing and removing projects; the scout
   reviews.rs        drafts of reviews of teammates' pull requests
   questions.rs      questions about a project
+  memory.rs         the notes kept about each project, from one task to the next
   today.rs          what waits for you, across projects
   notes.rs          meeting notes: the facts, the files and when they are due
   errand.rs         one agent run outside any task (scout, notes, review)
@@ -143,7 +144,7 @@ claude -p --output-format stream-json --verbose
 
 | Role | Tools |
 |---|---|
-| Setup, scout, review, question | `Read,Grep,Glob` |
+| Setup, scout, review, question, memory | `Read,Grep,Glob` |
 | Planner, reviewer | `Read,Grep,Glob,Bash` ([0056](decisions/0056-the-planner-and-the-reviewer-run-commands.md)) |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
@@ -155,6 +156,8 @@ claude -p --output-format stream-json --verbose
 **Skills.** The project's `.claude/skills` and `.claude/commands` are listed in the instructions, and the app serves a tool that opens one, from the same commit ([0051](decisions/0051-the-app-serves-the-projects-skills.md)).
 
 **The person's own instructions**, for all projects and for one, are kept by the app and passed the same way. Only the person adds to them ([0050](decisions/0050-your-own-instructions.md)).
+
+**Notes about a project** are the app's: a Sonnet run with read-only tools rewrites them after a task ends, never from text others wrote, and every agent is given them ([0062](decisions/0062-the-app-keeps-notes-about-a-project.md)).
 
 **Trusted projects.** Their agents' commands may reach the sites they name, checked by auto mode. No flag above changes: `bigpace-task` mounts a second managed settings file for those runs ([0059](decisions/0059-trusted-projects.md)).
 

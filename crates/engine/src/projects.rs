@@ -311,6 +311,9 @@ pub struct ProjectView {
     pub servers: Vec<ServerChoice>,
     /// What the person wrote for its agents.
     pub instructions: String,
+    /// The notes the app keeps about it, and when they were last written.
+    pub memory: String,
+    pub memory_updated: Option<String>,
     /// Branches of the folder, and the one "Merge into my integration branch" uses.
     pub branches: Vec<String>,
     pub dev_branch: Option<String>,
@@ -351,10 +354,11 @@ pub struct ServerChoice {
 
 pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
     let settings = store.settings()?;
-    Ok(store
+    store
         .projects()?
         .into_iter()
         .map(|project| {
+            let kept = store.memory(&project.name)?;
             let following = Project {
                 finish: None,
                 plan_first: None,
@@ -362,7 +366,13 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 ..project.clone()
             };
             let (detected, sources) = checks::detect(&project.repo);
-            ProjectView {
+            Ok(ProjectView {
+                memory_updated: kept
+                    .as_ref()
+                    .filter(|kept| !kept.text.is_empty())
+                    .map(|kept| store.when(kept.updated))
+                    .transpose()?,
+                memory: kept.map(|kept| kept.text).unwrap_or_default(),
                 detected,
                 sources,
                 finishes: newtask::choices(&project),
@@ -395,9 +405,9 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                 github: project.github,
                 checks: project.checks,
                 env_file: project.env_file,
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Replaces the commands. Tasks in this project use them from their next step on.
@@ -711,6 +721,7 @@ pub fn scout(
         log: logs.join(SCOUT).join("scout.jsonl"),
         reach: Reach::default(),
         own: None,
+        memory: None,
     };
     let asked = "Find the commands that set up, test, lint, type-check and build this project.";
     let done: errand::Done<ScoutAnswer> =
