@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { act, handOff, type Action, type Detail, type TaskIcon } from '../api';
-import { ErrorLine } from '../shared/ErrorLine';
-import { copyHandoff } from '../shared/handoff';
-import { RememberTick } from './RememberTick';
-import { TestsTick } from './TestsTick';
+import { act, handOff, type Action, type Detail, type TaskIcon } from '../../api';
+import { ErrorLine } from '../../shared/ErrorLine';
+import { copyHandoff } from '../../shared/handoff';
+import { AnswerBox } from './AnswerBox';
+import { AskForm } from './AskForm';
 
 /** What is typed with these can be kept for the project's later tasks. */
 const lessons: Action['kind'][] = ['request_changes', 'answer', 'retry'];
@@ -145,10 +145,6 @@ export function Actions(props: Props) {
     if (action) press(action);
   }, [wanted]);
 
-  const escape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') cancel();
-  };
-
   const ask = asked?.action.ask;
   const main = icon === 'needs' ? 'attention' : 'neutral';
   const others = detail.actions.filter((action) => action.kind !== 'answer');
@@ -192,68 +188,40 @@ export function Actions(props: Props) {
   return (
     <>
       {asked && ask && (
-        <div className="question" onKeyDown={escape}>
-          <label htmlFor="ask">{ask.question}</label>
-          {ask.input !== 'none' && (
-            <textarea
-              id="ask"
-              rows={3}
-              autoFocus
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
-          )}
-          {asked.action.kind === 'request_changes' && detail.asks_tests && (
-            <TestsTick on={tests} onChange={setTests} />
-          )}
-          {ask.input !== 'none' && lessons.includes(asked.action.kind) && (
-            <RememberTick on={remember} onChange={setRemember} />
-          )}
-          <div className="actions">
-            <button
-              type="button"
-              className="button light"
-              data-main
-              disabled={busy || (ask.input === 'required' && !text.trim())}
-              onClick={() => void send(asked, text, remember)}
-            >
-              {ask.confirm}
-            </button>
-            <button
-              type="button"
-              className="button quiet layered"
-              autoFocus={ask.input === 'none'}
-              onClick={cancel}
-            >
-              {ask.cancel}
-            </button>
-          </div>
-          <ErrorLine error={error} />
-        </div>
+        <AskForm
+          ask={ask}
+          text={text}
+          onText={setText}
+          tests={
+            asked.action.kind === 'request_changes' && detail.asks_tests
+              ? { on: tests, onChange: setTests }
+              : null
+          }
+          remember={
+            lessons.includes(asked.action.kind) ? { on: remember, onChange: setRemember } : null
+          }
+          busy={busy}
+          onConfirm={() => void send(asked, text, remember)}
+          onCancel={cancel}
+          error={error}
+        />
       )}
       {/* kept while a question takes its place, so that nothing chosen in it is lost */}
       <div className="card-body" hidden={!!(asked && ask)}>
         {content}
         {answering && (
-          <div className="answer">
-            <label htmlFor="answer">{answering.action.ask?.question}</label>
-            <textarea
-              id="answer"
-              ref={answerBox}
-              value={answer?.text ?? ''}
-              aria-invalid={unanswered}
-              onChange={(event) => {
-                setUnanswered(false);
-                setAnswer({ ...answering, text: event.target.value });
-              }}
-            />
-            {unanswered && (
-              <p role="alert" className="field-error">
-                Write an answer first
-              </p>
-            )}
-            <RememberTick on={rememberAnswer} onChange={setRememberAnswer} />
-          </div>
+          <AnswerBox
+            question={answering.action.ask?.question}
+            box={answerBox}
+            text={answer?.text ?? ''}
+            unanswered={unanswered}
+            onText={(written) => {
+              setUnanswered(false);
+              setAnswer({ ...answering, text: written });
+            }}
+            remember={rememberAnswer}
+            onRemember={setRememberAnswer}
+          />
         )}
         {row ? (
           row(buttons)

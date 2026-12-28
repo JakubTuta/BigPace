@@ -2,8 +2,8 @@
 // and sent.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { readComments, sendComments, type Comment } from '../api';
-import { ErrorLine } from '../shared/ErrorLine';
+import { readComments, sendComments, type Comment } from '../../api';
+import { ErrorLine } from '../../shared/ErrorLine';
 import { TestsTick } from './TestsTick';
 
 /** GitHub is asked this often, and when the window comes back after a while. */

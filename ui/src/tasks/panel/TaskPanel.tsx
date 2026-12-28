@@ -1,154 +1,15 @@
 // The task page: what needs doing in a card on top, and everything else in six tabs.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
+import { openIssue } from '../../api';
+import type { ActionKind, Detail, Link, PartId, Row } from '../../api';
+import { Icon } from '../../shared/Icon';
+import { TaskSetup } from '../setup/TaskSetup';
 import { Actions } from './Actions';
-import { openIssue, seeTab } from '../api';
-import type { ActionKind, Card, Detail, Link, Part, PartId, Row, Tab, TabId } from '../api';
-import { Icon } from '../shared/Icon';
-import { TaskSetup } from './setup/TaskSetup';
+import { CardPiece } from './CardPiece';
+import { Stages } from './Stages';
 import { TaskTabs } from './TaskTabs';
-import { Words } from './Words';
-
-const stages = ['Setup', 'Plan', 'Tests', 'Implement', 'Review', 'Merge'];
-
-/** New content in the open tab counts as seen after this long with the window in front. */
-const SEEN_AFTER = 5000;
-
-function Stages({ stage, icon }: { stage: Detail['stage']; icon: Row['icon'] }) {
-  const { finished, current } = stage;
-  const said =
-    current !== null
-      ? `Stage ${current + 1} of ${stages.length}: ${stages[current]}`
-      : `${finished} of ${stages.length} stages finished`;
-  return (
-    <ol className="stages" aria-label={said}>
-      {stages.map((name, index) => {
-        const now = index === current;
-        const kind = now ? `current state-${icon}` : index < finished ? 'finished' : '';
-        return (
-          <li key={name} className={kind} aria-current={now ? 'step' : undefined}>
-            <span className="stage-bar" />
-            {name}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** What the card shows for the state. The answer box is with the buttons. */
-function Piece({ piece, onLink }: { piece: Card; onLink: (link: Link) => void }) {
-  switch (piece.kind) {
-    case 'agent':
-      return (
-        <ul className="agent-lines">
-          {piece.lines.slice(-3).map((line, index) => (
-            <li key={index}>{line.replaceAll('`', '')}</li>
-          ))}
-        </ul>
-      );
-    case 'text':
-      return (
-        <div className="card-part">
-          <h3>{piece.heading}</h3>
-          <p>
-            <Words text={piece.text} />
-          </p>
-        </div>
-      );
-    case 'question':
-      return (
-        <p className="card-question">
-          <Words text={piece.text} />
-        </p>
-      );
-    case 'files':
-      return (
-        <div className="card-part">
-          <h3>{piece.heading}</h3>
-          <pre className="code-box" tabIndex={0}>
-            {piece.files.join('\n')}
-          </pre>
-        </div>
-      );
-    case 'command':
-      return (
-        <div className="card-part">
-          <h3>{piece.heading}</h3>
-          <pre className="code-box command" tabIndex={0}>
-            {piece.command}
-          </pre>
-        </div>
-      );
-    case 'links':
-      return (
-        <div className="card-links">
-          {piece.links.map((link) => (
-            <button key={link.title} type="button" onClick={() => onLink(link)}>
-              <span>
-                <strong>{link.title}</strong> <span>{link.note.replaceAll('`', '')}</span>
-              </span>
-              <Icon name="chevron-down" />
-            </button>
-          ))}
-        </div>
-      );
-  }
-}
-
-/** When the newest thing in a tab that hasn't been seen came in; 0 when there is nothing. */
-const newest = (tab: Tab) =>
-  Math.max(0, ...tab.parts.filter((part) => part.new).map((part) => part.changed));
-
-/** Which tab is open, and what in the tabs the person has yet to see. */
-function useTabs(id: number, detail: Detail | undefined, current: boolean) {
-  const [selected, setSelected] = useState<TabId | null>(null);
-  // what has been looked at here, ahead of the next reading of the task
-  const [seen, setSeen] = useState<Partial<Record<TabId, number>>>({});
-  const found = detail?.tabs.find((tab) => tab.id === selected);
-  const latest = found ? newest(found) : 0;
-  const unseen = !!selected && latest > (seen[selected] ?? 0);
-
-  const look = (tab: TabId) => {
-    const there = detail?.tabs.find((other) => other.id === tab);
-    if (there) setSeen((now) => ({ ...now, [tab]: newest(there) }));
-    // if this can't be saved, the tab says "New" again next time, which is no harm
-    void seeTab(id, tab).catch(() => {});
-  };
-  const select = (tab: TabId) => {
-    setSelected(tab);
-    look(tab);
-  };
-
-  // opening a task opens one tab, which counts as looking at it; after that only the person
-  // changes the tab
-  const opensOn = detail?.opens_on;
-  useEffect(() => {
-    // a remembered reading may open on a tab the task has since moved past
-    if (current && opensOn && selected === null) select(opensOn);
-  }, [current, opensOn]);
-
-  useEffect(() => {
-    if (!unseen || !selected) return;
-    let timer: number | undefined;
-    const stop = () => window.clearTimeout(timer);
-    const start = () => {
-      stop();
-      timer = window.setTimeout(() => look(selected), SEEN_AFTER);
-    };
-    if (document.hasFocus()) start();
-    window.addEventListener('focus', start);
-    window.addEventListener('blur', stop);
-    return () => {
-      stop();
-      window.removeEventListener('focus', start);
-      window.removeEventListener('blur', stop);
-    };
-  }, [selected, latest, unseen]);
-
-  const isFresh = (tab: TabId, part: Part) => part.new && part.changed > (seen[tab] ?? 0);
-  return { selected: selected ?? opensOn ?? 'task', select, isFresh };
-}
+import { useTabs } from './useTabs';
 
 interface Props {
   task: Row;
@@ -271,7 +132,7 @@ export function TaskPanel(props: Props) {
               detail={detail}
               icon={task.icon}
               content={detail.card.map((piece, index) => (
-                <Piece key={index} piece={piece} onLink={follow} />
+                <CardPiece key={index} piece={piece} onLink={follow} />
               ))}
               row={
                 detail.confirm_setup

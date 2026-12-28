@@ -6,7 +6,7 @@ import { Filter } from './Filter';
 import { RowMenu } from './RowMenu';
 import type { TaskSelection } from './selection';
 import { TaskList } from './TaskList';
-import { TaskPanel } from './TaskPanel';
+import { TaskPanel } from './panel/TaskPanel';
 
 interface Props {
   overview: Overview | null;
