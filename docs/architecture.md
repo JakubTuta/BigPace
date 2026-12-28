@@ -110,7 +110,11 @@ crates/engine/      all logic, no UI
 crates/cli/         `bigpace`: drives the engine without screens, a file for each command group
 scripts/sandbox/    builds and checks the WSL2 distribution
 src-tauri/          thin shell: commands, tray, notifications; package.json is at the root
-ui/                 React + TypeScript; src/api/ and src/styles/ have a file for each page
+ui/                 React + TypeScript
+  src/app/          the frame around every page, and what connects them
+  src/<page>/       today, tasks, chat, projects, notes, settings, newTask, firstRun
+  src/shared/       parts and hooks that more than one page uses
+  src/api/ styles/  what is sent to Rust, and the look: a file for each page
 ```
 
 | Choice | Why |
