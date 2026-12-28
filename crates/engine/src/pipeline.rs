@@ -18,6 +18,7 @@ use crate::git::{Change, Repo};
 use crate::github::{BranchUpdate, Forge, plain};
 use crate::guidelines;
 use crate::install::Install;
+use crate::lookup::{self, Web};
 use crate::mcp::Tools;
 use crate::models::{self, OwnModels, Role};
 use crate::newtask;
@@ -33,8 +34,8 @@ use crate::skills;
 use crate::state::{Event, Need, State, transition};
 use crate::store::Store;
 use crate::task::{
-    Answered, Conversation, Gate, Model, Models, Plan, Polish, Project, Review, SetupNotes, Size,
-    Task, TaskType,
+    Answered, Conversation, Gate, Library, Model, Models, Plan, Polish, Project, Review,
+    SetupNotes, Size, Task, TaskType,
 };
 use crate::tools;
 use crate::worker::now;
@@ -56,6 +57,8 @@ pub struct Engine<'a> {
     pub sandbox: &'a dyn Sandbox,
     pub agent: &'a dyn AgentRunner,
     pub forge: &'a dyn Forge,
+    /// Where documentation is looked up.
+    pub web: &'a dyn Web,
     pub logs: PathBuf,
     /// Shows a line about a task.
     pub progress: &'a dyn Fn(u64, &str),
@@ -125,6 +128,8 @@ pub(crate) fn about_a_risky_path(warning: &str) -> bool {
 
 /// The most "Done when" items a suggestion adds.
 const MOST_SUGGESTED: usize = 5;
+/// Libraries looked up for one plan.
+const MOST_LIBRARIES: usize = 3;
 
 /// An agent's answer, or the event that ends the step because there is none.
 enum Answer<T> {
@@ -706,6 +711,7 @@ impl Engine<'_> {
             add_tests: false,
             no_tests: false,
             reading: Vec::new(),
+            libraries: Vec::new(),
             notes: String::new(),
         };
         allow_for_gate(&mut plan, project);
@@ -811,6 +817,10 @@ impl Engine<'_> {
             || !plan.questions.is_empty()
             || (task.self_confirmed && !plan.risky_areas.is_empty());
         allow_for_gate(&mut plan, project);
+        task.documentation = match project.lookup {
+            true => self.documentation(task, &plan.libraries)?,
+            false => None,
+        };
         let write_tests = plan.writes_tests() && project.tester_writes(task.size);
         task.plan = Some(plan);
         task.feedback = None;
@@ -818,6 +828,27 @@ impl Engine<'_> {
             needs_approval,
             write_tests,
         })
+    }
+
+    /// Looks up what the planner named, so that the writer has it whether or not it would have
+    /// asked. One that can't be had is noted, and the task goes on without it.
+    fn documentation(&self, task: &Task, libraries: &[Library]) -> Result<Option<String>> {
+        let context7 = lookup::Server::new(&[], self.web);
+        let mut text = String::new();
+        for library in libraries.iter().take(MOST_LIBRARIES) {
+            match context7.documentation(&library.name, &library.version, &library.question) {
+                Ok((id, found)) => {
+                    let question = &library.question;
+                    self.note(task, &format!("looked up {id} for the writer: {question}"))?;
+                    text.push_str(&format!("\n## {} ({id})\n\n{found}\n", library.name));
+                }
+                Err(error) => {
+                    let name = &library.name;
+                    self.note(task, &format!("no documentation for {name}: {error:#}"))?;
+                }
+            }
+        }
+        Ok((!text.is_empty()).then_some(text))
     }
 
     /// How a round ended: kept for the panel, and put in the timeline.

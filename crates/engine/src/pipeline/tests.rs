@@ -22,6 +22,7 @@ use crate::detail;
 use crate::github::{
     BranchUpdate, Ci, Comment, Decision, Forge, NewPr, PrState, PrStatus, PullText, Requested,
 };
+use crate::lookup;
 use crate::marks;
 use crate::memory;
 use crate::newtask;
@@ -531,12 +532,39 @@ fn ending(role: Role, end: AgentEnd) -> Turn {
     }
 }
 
+/// Context7 as the tests want it: it knows React.
+#[derive(Default)]
+struct FakeContext7 {
+    asked: RefCell<Vec<String>>,
+}
+
+impl lookup::Web for FakeContext7 {
+    fn get(&self, address: &str, _key: Option<&str>) -> Result<lookup::Answer> {
+        self.asked.borrow_mut().push(address.into());
+        let body = if address.contains("libraryName=react") {
+            r#"{"results": [{"id": "/facebook/react",
+                "versions": ["v19.0.0", "v18.3.1", "v18.2.0"]}]}"#
+        } else if address.contains("/libs/search") {
+            r#"{"results": []}"#
+        } else {
+            "Effects run twice while developing."
+        };
+        Ok(lookup::Answer {
+            status: 200,
+            kind: "text/plain".into(),
+            location: None,
+            body: body.into(),
+        })
+    }
+}
+
 struct Fixture {
     folder: TempDir,
     store: Store,
     sandbox: LocalSandbox,
     agent: FakeAgent,
     forge: FakeForge,
+    web: FakeContext7,
     task: u64,
 }
 
@@ -608,6 +636,7 @@ impl Fixture {
             },
             agent,
             forge,
+            web: FakeContext7::default(),
             task: task.id,
         }
     }
@@ -618,6 +647,7 @@ impl Fixture {
             sandbox: &self.sandbox,
             agent: &self.agent,
             forge: &self.forge,
+            web: &self.web,
             logs: self.folder.path().join("logs"),
             progress: &|_, _| {},
         }
@@ -4793,4 +4823,51 @@ fn rules_kept_in_the_app_reach_the_steps_they_are_for() {
     let text = crate::handoff::of_new(&fixture.store, &new).unwrap().text;
     assert!(text.contains("do as by-hand says"), "{text}");
     assert!(!text.contains("write-it"), "{text}");
+}
+
+/// A plan that names a library Context7 knows and one it doesn't.
+fn plan_with_libraries() -> Turn {
+    Turn {
+        role: Role::Planner,
+        files: vec![],
+        end: AgentEnd::Ok(json!({"summary": "add it", "task_type": "docs",
+        "steps": ["write feature.txt"], "risky_areas": [], "questions": [], "libraries": [
+            {"name": "react", "version": "^18.2", "question": "how do effects run"},
+            {"name": "nothing", "question": "anything"},
+        ]})),
+    }
+}
+
+#[test]
+fn the_documentation_a_plan_needs_is_looked_up_for_the_writer_and_the_reviewer() {
+    let turns = || vec![plan_with_libraries(), good_implementer(), reviewer(true)];
+    let fixture = Fixture::new(false, turns());
+    let mut project = fixture.store.project("demo").unwrap();
+    project.lookup = true;
+    fixture.store.save_project(&project).unwrap();
+    assert_eq!(fixture.run().state, State::Done);
+
+    assert!(fixture.agent.instructed.borrow()[0].contains("In libraries, name"));
+    let prompts = fixture.agent.prompts.borrow();
+    for prompt in &prompts[1..] {
+        assert!(
+            prompt.contains("## react (/facebook/react/v18.2.0)"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("Effects run twice"), "{prompt}");
+    }
+    let history = fixture.store.history(fixture.task).unwrap();
+    let said: Vec<&str> = history.iter().map(|entry| entry.text.as_str()).collect();
+    assert!(
+        said.iter()
+            .any(|line| line.starts_with("no documentation for nothing")),
+        "{said:?}"
+    );
+    drop(prompts);
+
+    // where the project doesn't let agents look things up, nothing leaves
+    let closed = Fixture::new(false, turns());
+    assert_eq!(closed.run().state, State::Done);
+    assert!(closed.web.asked.borrow().is_empty());
+    assert!(!closed.agent.prompts.borrow()[1].contains("<documentation>"));
 }

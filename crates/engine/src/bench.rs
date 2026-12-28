@@ -178,6 +178,7 @@ impl Bench<'_> {
             sandbox: self.sandbox,
             agent: self.agent,
             forge: self.forge,
+            web: &crate::lookup::Http,
             logs: self.folder.join("logs"),
             progress: &|_, line| (self.say)(&format!("  {line}")),
         };

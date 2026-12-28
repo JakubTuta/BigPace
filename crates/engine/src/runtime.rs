@@ -9,6 +9,7 @@ use anyhow::Result;
 
 use crate::claude::ClaudeCli;
 use crate::github::Gh;
+use crate::lookup;
 use crate::memory;
 use crate::pipeline::Engine;
 use crate::process::{Cancel, end_children_with_this_process};
@@ -37,6 +38,7 @@ fn with_engine<T>(
         sandbox: &sandbox,
         agent: &agent,
         forge: &Gh,
+        web: &lookup::Http,
         logs: data.join("logs"),
         progress: &|id, text| progress(id, text),
     })

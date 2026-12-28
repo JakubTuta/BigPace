@@ -206,6 +206,7 @@ fn every_piece_of_work_is_told_once_in_its_own_section() {
             add_tests: false,
             no_tests: false,
             reading: Vec::new(),
+            libraries: Vec::new(),
             notes: String::new(),
         });
     });

@@ -117,6 +117,8 @@ Turn on **Let agents look things up** on a project's page, or run `bigpace proje
 - get a library's current documentation from [Context7](https://context7.com),
 - read pages of the sites listed under **Settings > Documentation**.
 
+On such a project Big Pace also looks documentation up by itself: the planner names the libraries a change leans on, and what Context7 says about the versions you use is given to the agents that write and review it. That way it isn't left to an agent to decide whether to check.
+
 It is off until you turn it on, because **what agents ask leaves your PC**: searches go to Anthropic, documentation questions to Context7, page addresses to the site. Think before using it on company code. A task's **Timeline** lists every search, question and page, and an answer in a chat ends with what was looked up. Commands in the sandbox stay offline unless the project is [trusted](#trusted-projects).
 
 Context7 answers a limited number of questions a month without a key. With a free key from their site in the `CONTEXT7_API_KEY` environment variable, it answers more. Restart the app after setting it.

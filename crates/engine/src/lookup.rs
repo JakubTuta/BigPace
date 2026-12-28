@@ -66,6 +66,10 @@ const MOST_REDIRECTS: usize = 5;
 const LONGEST_ADDRESS: usize = 500;
 /// A question, likewise.
 const LONGEST_QUESTION: usize = 500;
+/// A library's name, likewise.
+const LONGEST_NAME: usize = 100;
+/// Characters of documentation put in a prompt for one library.
+const MOST_PER_LIBRARY: usize = 8_000;
 
 /// One answer from the web.
 pub struct Answer {
@@ -261,19 +265,8 @@ impl<'a> Server<'a> {
             }
             DOCS => {
                 let (library, question) = (given("library")?, given("question")?);
-                ensure!(
-                    library.starts_with('/')
-                        && library
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || "/._-@".contains(c)),
-                    "{library} is not a library id: ask {FIND} for one"
-                );
                 *looked_up = Some(format!("Context7 {library}: {question}"));
-                let url = Url::parse_with_params(
-                    &format!("{CONTEXT7}/context"),
-                    [("libraryId", library), ("query", question)],
-                )?;
-                Ok(shown(&self.context7(url.as_str())?, 0))
+                Ok(shown(&self.docs(library, question)?, 0))
             }
             PAGE => {
                 let address = arguments["url"].as_str().unwrap_or_default().trim();
@@ -301,15 +294,63 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn find(&self, library: &str, question: &str) -> Result<String> {
+    /// The documentation of a library for the app to hand to an agent: the id it was found
+    /// under, and what it says. The version is taken where the index lists it.
+    pub fn documentation(
+        &self,
+        library: &str,
+        version: &str,
+        question: &str,
+    ) -> Result<(String, String)> {
+        let library = cut(library.trim(), LONGEST_NAME);
+        let question = cut(question.trim(), LONGEST_QUESTION);
+        ensure!(
+            !library.is_empty() && !question.is_empty(),
+            "nothing to ask"
+        );
+        let found = self.search(&library, &question)?;
+        let best = found
+            .iter()
+            .find(|result| result["id"].is_string())
+            .with_context(|| format!("Context7 knows no library called {library}"))?;
+        let mut id = best["id"].as_str().unwrap_or_default().to_string();
+        if let Some(listed) = listed_version(&best["versions"], version) {
+            id = format!("{id}/{listed}");
+        }
+        let text = self.docs(&id, &question)?;
+        Ok((id, cut(&text, MOST_PER_LIBRARY)))
+    }
+
+    /// What Context7 says about the library of this id.
+    fn docs(&self, library: &str, question: &str) -> Result<String> {
+        ensure!(
+            library.starts_with('/')
+                && library
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/._-@".contains(c)),
+            "{library} is not a library id: ask {FIND} for one"
+        );
+        let url = Url::parse_with_params(
+            &format!("{CONTEXT7}/context"),
+            [("libraryId", library), ("query", question)],
+        )?;
+        self.context7(url.as_str())
+    }
+
+    fn search(&self, library: &str, question: &str) -> Result<Vec<Value>> {
         let url = Url::parse_with_params(
             &format!("{CONTEXT7}/libs/search"),
             [("libraryName", library), ("query", question)],
         )?;
-        let found: Value = serde_json::from_str(&self.context7(url.as_str())?)
+        let mut found: Value = serde_json::from_str(&self.context7(url.as_str())?)
             .context("Context7's answer was not what was expected")?;
+        let results = found["results"].take();
+        Ok(results.as_array().cloned().unwrap_or_default())
+    }
+
+    fn find(&self, library: &str, question: &str) -> Result<String> {
         let mut list = String::new();
-        for result in found["results"].as_array().into_iter().flatten().take(8) {
+        for result in self.search(library, question)?.iter().take(8) {
             let Some(id) = result["id"].as_str() else {
                 continue;
             };
@@ -364,6 +405,46 @@ impl<'a> Server<'a> {
         }
         bail!("{address} redirects too often")
     }
+}
+
+/// The version in `listed` that is the one asked for: the same, or a release of it.
+fn listed_version<'a>(listed: &'a Value, asked: &str) -> Option<&'a str> {
+    let plain = |version: &str| {
+        let version = version
+            .trim()
+            .trim_start_matches(['^', '~', '=', '>', '<', ' ', 'v']);
+        version.replace('_', ".")
+    };
+    let asked = plain(asked);
+    let mut parts = asked.split('.');
+    let major = parts.next().filter(|part| !part.is_empty())?;
+    let minor = parts.next().map(|minor| format!("{major}.{minor}"));
+    let listed: Vec<&str> = listed
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    // the exact one, or else the latest release of the closest that is listed: the index gives
+    // them in no order
+    let number = |version: &&str| -> Vec<u64> {
+        plain(version)
+            .split(['.', '-'])
+            .map_while(|part| part.parse().ok())
+            .collect()
+    };
+    [Some(asked.as_str()), minor.as_deref(), Some(major)]
+        .into_iter()
+        .flatten()
+        .find_map(|wanted| {
+            let release = format!("{wanted}.");
+            let exact = listed.iter().copied().find(|one| plain(one) == wanted);
+            exact.or_else(|| {
+                let releases = listed.iter().copied();
+                releases
+                    .filter(|one| plain(one).starts_with(&release))
+                    .max_by_key(number)
+            })
+        })
 }
 
 /// The first `most` characters.
@@ -582,5 +663,23 @@ mod tests {
                 .unwrap()
                 .contains("docs.rs")
         );
+    }
+
+    #[test]
+    fn the_listed_version_closest_to_the_project_s_is_taken() {
+        let listed = json!(["v14.2.1", "v15.1.8", "v14.3.0", "v1_2"]);
+        for (asked, taken) in [
+            ("14.2.1", Some("v14.2.1")),
+            ("^14.3", Some("v14.3.0")),
+            ("14.9.0", Some("v14.3.0")),
+            ("~15", Some("v15.1.8")),
+            ("14", Some("v14.3.0")),
+            ("1.2", Some("v1_2")),
+            ("13.0", None),
+            ("", None),
+            ("latest", None),
+        ] {
+            assert_eq!(listed_version(&listed, asked), taken, "{asked}");
+        }
     }
 }

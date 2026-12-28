@@ -427,6 +427,9 @@ pub struct Task {
     /// What the last agent that changed something reported, for the next one.
     #[serde(default)]
     pub handover: Option<String>,
+    /// Documentation the app looked up for the libraries the plan names.
+    #[serde(default)]
+    pub documentation: Option<String>,
     #[serde(default)]
     pub answered: Option<Answered>,
     /// The implementer's and the reviewer's last conversations, by the role's name.
@@ -615,6 +618,7 @@ impl Task {
             check_report: None,
             formatters: Vec::new(),
             handover: None,
+            documentation: None,
             answered: None,
             conversations: BTreeMap::new(),
             polish: None,
@@ -707,6 +711,17 @@ pub struct Answered {
     pub value: serde_json::Value,
 }
 
+/// A library the change depends on, as the planner names it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Library {
+    pub name: String,
+    /// The version the project uses.
+    #[serde(default)]
+    pub version: String,
+    /// What the writer needs to know about it.
+    pub question: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Plan {
     pub summary: String,
@@ -729,6 +744,9 @@ pub struct Plan {
     /// What the agents after the planner should have in front of them.
     #[serde(default)]
     pub reading: Vec<Reading>,
+    /// The libraries whose documentation the app is to look up for them.
+    #[serde(default)]
+    pub libraries: Vec<Library>,
     /// What the planner learned that they would otherwise have to work out again.
     #[serde(default)]
     pub notes: String,
