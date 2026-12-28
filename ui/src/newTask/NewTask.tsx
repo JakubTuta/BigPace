@@ -1,79 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  changeTask,
-  createTask,
-  handOffNew,
-  openIssue,
-  readTaskOptions,
-  type IssueDraft,
-  type TaskForm,
-  type TaskOptions,
-} from '../api';
-import type { Proposed } from '../chat/Chat';
+import { changeTask, createTask, handOffNew, readTaskOptions, type TaskOptions } from '../api';
 import { Criteria } from '../shared/Criteria';
 import { Dialog } from '../shared/Dialog';
 import { copyHandoff } from '../shared/handoff';
 import { Icon } from '../shared/Icon';
-
-interface Draft {
-  project: string;
-  /** The branch to start from; empty for the project's base branch. */
-  from: string;
-  title: string;
-  description: string;
-  criteria: string[];
-  /** Your own words about an issue. */
-  note: string;
-}
-
-const empty: Draft = {
-  project: '',
-  from: '',
-  title: '',
-  description: '',
-  criteria: [''],
-  note: '',
-};
-
-/** What the form starts from, when not from what was last typed. */
-export type Seed =
-  | { mode: 'issue'; issue: IssueDraft }
-  | ({ mode: 'chat' } & Proposed)
-  | { mode: 'edit' | 'copy'; id: number; form: TaskForm };
-
-/** The form as a task fills it in. */
-function filledFromTask(form: TaskForm): Draft {
-  return {
-    project: form.project,
-    from: form.from_branch ?? '',
-    title: form.title,
-    description: form.description,
-    criteria: form.done_when.length ? form.done_when : [''],
-    note: form.note,
-  };
-}
-
-/** What a seed puts into the form. */
-function filled(seed: Seed): Draft {
-  if (seed.mode === 'issue') return filledFrom(seed.issue);
-  if (seed.mode === 'chat') {
-    const { project, title, description, done_when } = seed;
-    return { ...empty, project, title, description, criteria: done_when };
-  }
-  return filledFromTask(seed.form);
-}
-
-/** The form as an issue fills it in. */
-function filledFrom(issue: IssueDraft): Draft {
-  return {
-    ...empty,
-    project: issue.project,
-    title: issue.title,
-    description: issue.body,
-    criteria: issue.done_when.length ? issue.done_when : [''],
-  };
-}
+import { empty, filled, issueOf, missingFrom, toTask, type Draft, type Seed } from './draft';
+import { IssueFields } from './IssueFields';
 
 interface Props {
   open: boolean;
@@ -93,14 +26,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   const draft = seed ? quoted : own;
   const setDraft = seed ? setQuoted : setOwn;
   const editing = seed?.mode === 'edit' ? seed : null;
-  // the issue the task comes from, and its text, which stays as GitHub had it
-  const issue = !seed || seed.mode === 'chat'
-    ? null
-    : seed.mode === 'issue'
-      ? { number: seed.issue.number, body: seed.issue.body, listed: seed.issue.done_when.length }
-      : seed.form.issue === null
-        ? null
-        : { number: seed.form.issue, body: seed.form.description, listed: 1 };
+  const issue = issueOf(seed);
   const [projects, setProjects] = useState<TaskOptions['projects']>([]);
   const [tried, setTried] = useState(false);
   const [sending, setSending] = useState(false);
@@ -139,15 +65,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
   const [base, ...branches] = chosen?.branches ?? [];
   // a task may have a branch that isn't offered, such as one deleted since: still show it
   if (draft.from && !branches.includes(draft.from)) branches.push(draft.from);
-  const criteria = draft.criteria.map((item) => item.trim()).filter(Boolean);
-  const missing = {
-    project: chosen ? null : 'Choose a project',
-    title: draft.title.trim() ? null : 'Add a title',
-    description: issue || draft.description.trim() ? null : 'Describe the task',
-    // an issue may come without a list: setup suggests one
-    criteria:
-      issue || criteria.length ? null : 'Add at least one. Tests and the review go by these.',
-  };
+  const missing = missingFrom(draft, !!chosen, issue);
   const shown = (name: keyof typeof missing) => (tried ? missing[name] : null);
   const invalid = (name: keyof typeof missing) =>
     shown(name) ? { 'aria-invalid': true, 'aria-describedby': `${name}-error` } : {};
@@ -158,16 +76,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
       </p>
     );
 
-  const fields = (name: string) => ({
-    project: name,
-    from_branch: draft.from,
-    title: draft.title,
-    description: draft.description,
-    done_when: criteria,
-    issue: issue?.number ?? null,
-    note: draft.note,
-    copy_of: seed?.mode === 'copy' ? seed.id : null,
-  });
+  const fields = (name: string) => toTask(draft, name, issue, seed);
 
   // what is in the form, for Claude Code: nothing is saved
   const copy = async () => {
@@ -283,41 +192,7 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
               {problem('title')}
             </div>
             {issue ? (
-              <>
-                <div className="field">
-                  <span className="field-label" id="from-issue">
-                    From the issue
-                  </span>
-                  <div
-                    className="issue-text"
-                    role="region"
-                    aria-labelledby="from-issue"
-                    tabIndex={0}
-                  >
-                    {issue.body.trim() || 'The issue has no description.'}
-                  </div>
-                  <button
-                    type="button"
-                    className="button quiet layered open-issue"
-                    onClick={() =>
-                      void openIssue(draft.project, issue.number).catch((reason) =>
-                        setError(String(reason)),
-                      )
-                    }
-                  >
-                    Open on GitHub
-                  </button>
-                </div>
-                <div className="field">
-                  <label htmlFor="note">Anything to add (optional)</label>
-                  <textarea
-                    id="note"
-                    className="note"
-                    value={draft.note}
-                    onChange={(event) => change({ note: event.target.value })}
-                  />
-                </div>
-              </>
+              <IssueFields draft={draft} issue={issue} change={change} onError={setError} />
             ) : (
               <div className="field">
                 <label htmlFor="description">Description</label>

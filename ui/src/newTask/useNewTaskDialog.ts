@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { readIssue, readTaskForm, type NewIssue } from '../api';
-import type { Seed } from './NewTask';
+import type { Seed } from './draft';
 
 /** Whether the New task form is open, and what it was opened on. */
 export function useNewTaskDialog(onToast: (message: string) => void) {

@@ -25,6 +25,7 @@ import {
   type Proposal,
   type Turn,
 } from '../api';
+import type { Proposed } from '../newTask/draft';
 import { effortNames } from '../shared/effort';
 import { ErrorLine } from '../shared/ErrorLine';
 import { copyHandoff } from '../shared/handoff';
@@ -42,17 +43,6 @@ export const modelNames: Record<ChatModel, string> = {
   haiku: 'Haiku',
   fable: 'Fable',
 };
-
-/** A proposed task, to be changed in New task before it is made. */
-export interface Proposed {
-  chat: number;
-  turn: number;
-  index: number;
-  project: string;
-  title: string;
-  description: string;
-  done_when: string[];
-}
 
 interface Props {
   shown: boolean;
