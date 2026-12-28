@@ -917,15 +917,6 @@ impl Store {
         )?)
     }
 
-    /// A moment as `YYYY-MM-DD HH:MM`, local time.
-    pub fn date_and_time(&self, unix: u64) -> Result<String> {
-        Ok(self.db.query_row(
-            "SELECT strftime('%Y-%m-%d %H:%M', ?1, 'unixepoch', 'localtime')",
-            [unix as i64],
-            |row| row.get(0),
-        )?)
-    }
-
     /// A Unix time as local hours and minutes.
     pub fn clock(&self, unix: u64) -> Result<String> {
         Ok(self.db.query_row(

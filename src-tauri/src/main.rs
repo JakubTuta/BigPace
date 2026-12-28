@@ -119,7 +119,7 @@ fn new_task_options() -> Result<Options, String> {
     said(open_store().and_then(|store| newtask::options(&store)))
 }
 
-/// Why GitHub won't merge by itself in a project, if it won't.
+/// The task that was made or changed, for the screens to say and to open.
 #[derive(Serialize)]
 struct Created {
     id: u64,
