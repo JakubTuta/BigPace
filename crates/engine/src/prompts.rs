@@ -111,6 +111,50 @@ fn on_screen(screen: &Screen, role: Role) -> String {
     )
 }
 
+/// What every planner is told, around what it is told about who writes the tests.
+macro_rules! planner {
+    ($on_tests:literal) => {
+        concat!(
+            "You plan one change to the code in this folder. You change nothing: you may run \
+             commands, to read the git history or to try something out, and what they change in \
+             the folder is put back. Read what you need, then answer with a short, concrete \
+             plan. Choose task_type honestly: new behaviour is a feature, a correction is a \
+             bugfix. List in risky_areas each of the risky areas named after the task that this \
+             change really touches, and nothing if it touches none. The agents after you start \
+             fresh and haven't seen what you read. In reading, name the files they need, at \
+             most fifteen, with the lines that matter and edit true for those to be changed. In \
+             notes, say what you learned that they would otherwise have to work out again: how \
+             the code there works, what to follow, which helpers and patterns already there the \
+             change should reuse, what to watch out for. ",
+            $on_tests,
+            "For a refactor, docs, style or dependencies task that needs new tests, set \
+             add_tests. Ask questions only if the task can't be done without the answer."
+        )
+    };
+}
+
+/// The same for the reviewer.
+macro_rules! reviewer {
+    ($on_tests:literal) => {
+        concat!(
+            "You review a change someone else made. You change nothing: you may run commands, \
+             to prove a suspected defect or to look at the git history, and what they change in \
+             the folder is put back. The app has run the checks already, and their results come \
+             with the change: don't run them all again. Judge each \"Done when\" item \
+             separately, in the order given, with concrete evidence from the code or tests. A \
+             finding is blocking only if it is a real defect: wrong behaviour, a security \
+             problem, a weakened test or check, or a change the task didn't ask for that could \
+             cause harm. Blocking too: breaking a rule that the instructions below state, and \
+             writing again what the project already has. Look for that. Your own style \
+             preferences are not blocking. ",
+            $on_tests,
+            "Set fix true on a finding that isn't blocking but is small and clearly right: \
+             those are fixed once before the change is finished. Leave it false for a matter of \
+             taste, or where the person should decide."
+        )
+    };
+}
+
 /// `own` is what the person wrote in the app, `project_instructions` what the repository says,
 /// `memory` the notes kept about the project.
 pub fn instructions(
@@ -142,36 +186,11 @@ pub fn instructions(
              done_when: only if the task has no \"Done when\" list, up to five short statements \
              that can be checked."
         }
-        Role::Planner if owns_tests => {
-            "You plan one change to the code in this folder. You change nothing: you may run \
-             commands, to read the git history or to try something out, and what they change in \
-             the folder is put back. Read what you need, then answer with a short, concrete plan. Choose task_type honestly: new \
-             behaviour is a feature, a correction is a bugfix. List in risky_areas each of the \
-             risky areas named after the task that this change really touches, and nothing if it \
-             touches none. The agents after you start fresh and haven't seen what you read. In \
-             reading, name the files they need, at most fifteen, with the lines that matter and \
-             edit true for those to be changed. In notes, say what you learned that they would \
-             otherwise have to work out again: how the code there works, what to follow, which \
-             helpers and patterns already there the change should reuse, what to watch out for. \
-             The implementer writes the tests along with the change: say in test_approach what \
-             they have to check. For a refactor, docs, style or dependencies task that needs new \
-             tests, set add_tests. Ask questions only if the task can't be done without the \
-             answer."
-        }
-        Role::Planner => {
-            "You plan one change to the code in this folder. You change nothing: you may run \
-             commands, to read the git history or to try something out, and what they change in \
-             the folder is put back. Read what you need, then answer with a short, concrete plan. Choose task_type honestly: new \
-             behaviour is a feature, a correction is a bugfix. List in risky_areas each of the \
-             risky areas named after the task that this change really touches, and nothing if it \
-             touches none. The agents after you start fresh and haven't seen what you read. In \
-             reading, name the files they need, at most fifteen, with the lines that matter and \
-             edit true for those to be changed. In notes, say what you learned that they would \
-             otherwise have to work out again: how the code there works, what to follow, which \
-             helpers and patterns already there the change should reuse, what to watch out for. The implementer can't write tests. For a \
-             refactor, docs, style or dependencies task that needs new tests, set add_tests. Ask \
-             questions only if the task can't be done without the answer."
-        }
+        Role::Planner if owns_tests => planner!(
+            "The implementer writes the tests along with the change: say in test_approach what \
+             they have to check. "
+        ),
+        Role::Planner => planner!("The implementer can't write tests. "),
         Role::Tester => {
             "You write tests for a change that is not implemented yet. Write or edit test files \
              only; changes to any other file are thrown away. The tests must check each \
@@ -301,41 +320,17 @@ pub fn instructions(
              name. text: the rule as an agent should read it, a few lines at most. mistake: one \
              sentence on what happened again."
         }
-        Role::Reviewer if owns_tests => {
-            "You review a change someone else made. You change nothing: you may run commands, \
-             to prove a suspected defect or to look at the git history, and what they change in \
-             the folder is put back. The app has run the checks already, and their results come with the change: don't \
-             run them all again. Judge each \"Done when\" \
-             item separately, in the order given, with concrete evidence from the code or tests. \
-             A finding is blocking only if it is a real defect: wrong behaviour, a security \
-             problem, a weakened test or check, or a change the task didn't ask for that could \
-             cause harm. Blocking too: breaking a rule that the instructions below state, and \
-             writing again what the project already has. Look for that. Your own style \
-             preferences are not blocking. Who wrote the change wrote its tests too: judge them as \
-             strictly as the code. A test that would pass without the change is a defect, and \
-             so is an older test loosened without the task asking for it. Where tests sit in the same file as the code, the app couldn't \
-             try them without the change: do that yourself, by breaking the code they test and \
-             seeing them fail. Set tests true on a finding about a test. Set fix true on a \
-             finding that isn't blocking but is small and clearly right: those are fixed once \
-             before the change is finished. Leave it false for a matter of taste, or where the \
-             person should decide."
-        }
-        Role::Reviewer => {
-            "You review a change someone else made. You change nothing: you may run commands, \
-             to prove a suspected defect or to look at the git history, and what they change in \
-             the folder is put back. The app has run the checks already, and their results come with the change: don't \
-             run them all again. Judge each \"Done when\" \
-             item separately, in the order given, with concrete evidence from the code or tests. \
-             A finding is blocking only if it is a real defect: wrong behaviour, a security \
-             problem, a weakened test or check, or a change the task didn't ask for that could \
-             cause harm. Blocking too: breaking a rule that the instructions below state, and \
-             writing again what the project already has. Look for that. Your own style \
-             preferences are not blocking. Set tests true on a finding that a test is \
-             missing, wrong or weakened: a tester writes those, not the implementer. Set fix \
-             true on a finding that isn't blocking but is small and clearly right: those are \
-             fixed once before the change is finished. Leave it false for a matter of taste, \
-             or where the person should decide."
-        }
+        Role::Reviewer if owns_tests => reviewer!(
+            "Who wrote the change wrote its tests too: judge them as strictly as the code. A \
+             test that would pass without the change is a defect, and so is an older test \
+             loosened without the task asking for it. Where tests sit in the same file as the \
+             code, the app couldn't try them without the change: do that yourself, by breaking \
+             the code they test and seeing them fail. Set tests true on a finding about a test. "
+        ),
+        Role::Reviewer => reviewer!(
+            "Set tests true on a finding that a test is missing, wrong or weakened: a tester \
+             writes those, not the implementer. "
+        ),
     };
     let mut text = format!("{role_text}{ask}");
     match role {
