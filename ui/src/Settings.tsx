@@ -19,6 +19,7 @@ import {
 } from './api';
 import { ErrorLine } from './ErrorLine';
 import { ApiKey } from './ApiKey';
+import { BillingChoice } from './BillingChoice';
 import { effortNames } from './effort';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
@@ -73,25 +74,11 @@ function Billing({ values, change, spent, replace }: BillingProps) {
         <h1>Billing</h1>
         <p className="panel-note">Money is spent only the way you set it here.</p>
       </div>
-      <div className="choices" role="group" aria-label="What agents are paid with">
-        {(
-          [
-            { billing: 'plan', label: 'claude.ai plan' },
-            { billing: 'credits', label: 'API credits' },
-          ] as const
-        ).map((choice) => (
-          <button
-            key={choice.billing}
-            type="button"
-            className="chip layered"
-            aria-pressed={values.billing === choice.billing}
-            disabled={choice.billing === 'credits' && !keySaved && plan}
-            onClick={() => change({ billing: choice.billing })}
-          >
-            {choice.label}
-          </button>
-        ))}
-      </div>
+      <BillingChoice
+        value={values.billing}
+        disabled={(billing) => billing === 'credits' && !keySaved && plan}
+        onChange={(billing) => change({ billing })}
+      />
       <p className="hint">
         {plan
           ? 'Agents use your plan. At its limit, tasks wait for the reset.'

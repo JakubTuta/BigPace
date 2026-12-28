@@ -16,6 +16,7 @@ import {
 } from './api';
 import { ErrorLine } from './ErrorLine';
 import { ApiKey } from './ApiKey';
+import { BillingChoice } from './BillingChoice';
 import { Icon } from './Icon';
 import { AddProjectForm } from './AddProject';
 import { Switch } from './Switch';
@@ -242,25 +243,11 @@ function SignIn({ step, onBack, onNext }: StepProps) {
       onNext={onNext}
     >
       <div className="setup-group">
-        <div className="choices" role="group" aria-label="What agents are paid with">
-          {(
-            [
-              { billing: 'plan', label: 'claude.ai plan' },
-              { billing: 'credits', label: 'API credits' },
-            ] as const
-          ).map((choice) => (
-            <button
-              key={choice.billing}
-              type="button"
-              className="chip layered"
-              aria-pressed={settings?.billing === choice.billing}
-              disabled={!settings}
-              onClick={() => change({ billing: choice.billing })}
-            >
-              {choice.label}
-            </button>
-          ))}
-        </div>
+        <BillingChoice
+          value={settings?.billing}
+          disabled={() => !settings}
+          onChange={(billing) => change({ billing })}
+        />
         {plan ? (
           <>
             <dl className="setup-facts">
