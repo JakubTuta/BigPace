@@ -12,9 +12,8 @@ use bigpace_engine::newproject::{self, Chosen, Form, Pending, View};
 use bigpace_engine::process::Cancel;
 use bigpace_engine::{runtime, store, worker};
 use tauri::{AppHandle, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
-use crate::{open_store, said};
+use crate::{attempt, logs_folder, open_store, pick_folder, said};
 
 /// How to stop the run that is going.
 static STOP: LazyLock<Mutex<Option<Cancel>>> = LazyLock::new(Mutex::default);
@@ -25,11 +24,11 @@ fn stop() -> MutexGuard<'static, Option<Cancel>> {
 
 #[tauri::command(async)]
 pub fn read_new_project() -> Result<View, String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         let home = env::home_dir().context("there is no home folder")?;
         newproject::view(&open_store()?, &logs, &home)
-    })())
+    })
 }
 
 /// Takes the draft's next step in the background: the page watches for what comes of it.
@@ -66,20 +65,20 @@ fn run(pending: Pending) {
 
 #[tauri::command(async)]
 pub fn start_new_project(form: Form) -> Result<(), String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         run(newproject::begin(&open_store()?, &logs, form)?);
         Ok(())
-    })())
+    })
 }
 
 #[tauri::command(async)]
 pub fn answer_new_project(answers: Vec<String>) -> Result<(), String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         run(newproject::reply(&open_store()?, &logs, answers)?);
         Ok(())
-    })())
+    })
 }
 
 #[tauri::command(async)]
@@ -91,27 +90,27 @@ pub fn stop_new_project() {
 
 #[tauri::command(async)]
 pub fn back_new_project() -> Result<(), String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         newproject::back(&open_store()?, &logs)
-    })())
+    })
 }
 
 #[tauri::command(async)]
 pub fn discard_new_project() -> Result<(), String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         newproject::discard(&open_store()?, &logs)
-    })())
+    })
 }
 
 /// Returns the new project's name.
 #[tauri::command(async)]
 pub fn create_new_project(chosen: Chosen) -> Result<String, String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         newproject::create(&open_store()?, &Gh, &github::login, &logs, chosen)
-    })())
+    })
 }
 
 /// Asks for the folder new projects go in. Nothing if the person changed their mind.
@@ -120,11 +119,9 @@ pub fn choose_parent_folder(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Option<PathBuf>, String> {
-    let chosen = app
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("Choose the folder new projects go in")
-        .blocking_pick_folder();
-    said(chosen.map(|folder| Ok(folder.into_path()?)).transpose())
+    said(pick_folder(
+        &app,
+        &window,
+        "Choose the folder new projects go in",
+    ))
 }

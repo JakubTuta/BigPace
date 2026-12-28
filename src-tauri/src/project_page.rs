@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::github;
 use bigpace_engine::process::Cancel;
@@ -14,17 +14,16 @@ use bigpace_engine::screen::{self, TriedScreen};
 use bigpace_engine::task::Checks;
 use bigpace_engine::{memory, runtime, store, worker};
 use tauri::{AppHandle, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
-use crate::{open_store, said};
+use crate::{attempt, only_one, open_store, pick_folder, said};
 
 #[tauri::command(async)]
 pub fn project_views() -> Result<Vec<ProjectView>, String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         projects::refresh_remotes(&store, &github::login)?;
         projects::views(&store)
-    })())
+    })
 }
 
 /// Asks for a folder and looks at it. Nothing if the person changed their mind.
@@ -33,24 +32,20 @@ pub fn choose_project_folder(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Option<Found>, String> {
-    let chosen = app
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("Choose the project's folder")
-        .blocking_pick_folder();
-    let found = chosen.map(|folder| projects::inspect(&folder.into_path()?));
-    said(found.transpose())
+    attempt(|| {
+        let folder = pick_folder(&app, &window, "Choose the project's folder")?;
+        folder.map(|folder| projects::inspect(&folder)).transpose()
+    })
 }
 
 /// Returns the name it was added under.
 #[tauri::command(async)]
 pub fn add_project(new: NewProject) -> Result<String, String> {
-    said((|| {
+    attempt(|| {
         let project = projects::build(new, &github::login)?;
         projects::add(&open_store()?, &project)?;
         Ok(project.name)
-    })())
+    })
 }
 
 #[tauri::command(async)]
@@ -115,20 +110,18 @@ pub fn change_branches(
 
 #[tauri::command(async)]
 pub fn remove_project(name: String) -> Result<(), String> {
-    said((|| {
+    attempt(|| {
         let sandbox = runtime::sandbox(&store::data_folder()?);
         projects::remove(&open_store()?, &sandbox, &name)
-    })())
+    })
 }
 
 /// "Ask scout". One at a time: they share a folder in the sandbox.
 #[tauri::command(async)]
 pub fn scout_project(repo: PathBuf, base: String) -> Result<Scouted, String> {
     static RUNNING: Mutex<()> = Mutex::new(());
-    said((|| {
-        let _turn = RUNNING
-            .try_lock()
-            .map_err(|_| anyhow!("the scout is still reading another project"))?;
+    attempt(|| {
+        let _turn = only_one(&RUNNING, "the scout is still reading another project")?;
         let data = store::data_folder()?;
         let agent = ClaudeCli {
             cancel: Cancel::default(),
@@ -139,9 +132,9 @@ pub fn scout_project(repo: PathBuf, base: String) -> Result<Scouted, String> {
             &agent,
             &repo,
             &base,
-            &data.join("logs"),
+            &store::logs(&data),
         )
-    })())
+    })
 }
 
 #[tauri::command(async)]
@@ -153,27 +146,23 @@ pub fn change_screen(name: String, start: String, address: String) -> Result<(),
 #[tauri::command(async)]
 pub fn try_screen(name: String, start: String, address: String) -> Result<TriedScreen, String> {
     static RUNNING: Mutex<()> = Mutex::new(());
-    said((|| {
-        let _turn = RUNNING
-            .try_lock()
-            .map_err(|_| anyhow!("an app is still being tried"))?;
+    attempt(|| {
+        let _turn = only_one(&RUNNING, "an app is still being tried")?;
         let project = open_store()?.project(&name)?;
         let typed = screen::cleaned(&start, &address)?.context("Fill in both fields first.")?;
         let sandbox = runtime::sandbox(&store::data_folder()?);
         screen::try_out(&sandbox, &project, &typed)
-    })())
+    })
 }
 
 /// "Run once". One at a time: they share a folder in the sandbox.
 #[tauri::command(async)]
 pub fn try_command(name: String, trial: Trial) -> Result<Tried, String> {
     static RUNNING: Mutex<()> = Mutex::new(());
-    said((|| {
-        let _turn = RUNNING
-            .try_lock()
-            .map_err(|_| anyhow!("another command is still running"))?;
+    attempt(|| {
+        let _turn = only_one(&RUNNING, "another command is still running")?;
         let project = open_store()?.project(&name)?;
         let sandbox = runtime::sandbox(&store::data_folder()?);
         projects::try_command(&sandbox, &project, &trial)
-    })())
+    })
 }

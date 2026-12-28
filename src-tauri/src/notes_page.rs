@@ -1,11 +1,11 @@
 //! What the Notes page asks for, and writing notes at their times.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::github;
 use bigpace_engine::notes::{self, Automatic, Entry, Kind, Outside, Told, Written};
@@ -14,9 +14,8 @@ use bigpace_engine::settings::Settings;
 use bigpace_engine::worker::now;
 use bigpace_engine::{runtime, store};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
-use crate::{notify, open_in_explorer, open_store, said};
+use crate::{attempt, notify, only_one, open_in_explorer, open_store, pick_folder, said};
 
 /// How often it is looked whether a note is due.
 const EVERY: Duration = Duration::from_secs(30);
@@ -81,25 +80,19 @@ pub fn save_note(
 /// The buttons of the Notes page. One that is there already is replaced only with `replace`.
 #[tauri::command(async)]
 pub fn write_note(app: AppHandle, kind: Kind, replace: bool) -> Result<Written, String> {
-    said((|| {
-        let _turn = match WRITING.try_lock() {
-            Ok(turn) => turn,
-            Err(TryLockError::Poisoned(broken)) => broken.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err(anyhow!("another note is still being written"));
-            }
-        };
+    attempt(|| {
+        let _turn = only_one(&WRITING, "another note is still being written")?;
         write(&app, kind, replace)
-    })())
+    })
 }
 
 #[tauri::command(async)]
 pub fn open_notes_folder(app: AppHandle) -> Result<(), String> {
-    said((|| {
+    attempt(|| {
         let folder = current_folder(&app)?;
         std::fs::create_dir_all(&folder).context("could not make the notes folder")?;
         open_in_explorer(&folder.to_string_lossy())
-    })())
+    })
 }
 
 /// Asks for a folder. Nothing if the person changed their mind.
@@ -108,13 +101,7 @@ pub fn choose_notes_folder(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Option<PathBuf>, String> {
-    let chosen = app
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("Choose the folder for notes")
-        .blocking_pick_folder();
-    said(chosen.map(|folder| Ok(folder.into_path()?)).transpose())
+    said(pick_folder(&app, &window, "Choose the folder for notes"))
 }
 
 fn tick(app: &AppHandle, schedule: &mut Automatic) -> Result<()> {

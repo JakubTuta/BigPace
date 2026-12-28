@@ -1,9 +1,8 @@
 //! Reviews you owe: drafting a review of a pull request, and opening one. Nothing here writes
 //! to GitHub.
 
-use std::sync::{Mutex, TryLockError};
+use std::sync::Mutex;
 
-use anyhow::anyhow;
 use bigpace_engine::claude::ClaudeCli;
 use bigpace_engine::github::Gh;
 use bigpace_engine::inbox;
@@ -13,7 +12,7 @@ use bigpace_engine::store::{self, Store};
 use bigpace_engine::{runtime, worker};
 use serde::Serialize;
 
-use crate::{open_in_explorer, open_store, said};
+use crate::{attempt, only_one, open_in_explorer, open_store, said};
 
 /// Held while a review is being drafted: they share a folder in the sandbox.
 static DRAFTING: Mutex<()> = Mutex::new(());
@@ -45,14 +44,8 @@ pub fn read_review(project: String, number: u64) -> Result<Option<Shown>, String
 
 #[tauri::command(async)]
 pub fn draft_review(project: String, number: u64) -> Result<Shown, String> {
-    said((|| {
-        let _turn = match DRAFTING.try_lock() {
-            Ok(turn) => turn,
-            Err(TryLockError::Poisoned(broken)) => broken.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err(anyhow!("another review is still being drafted"));
-            }
-        };
+    attempt(|| {
+        let _turn = only_one(&DRAFTING, "another review is still being drafted")?;
         let data = store::data_folder()?;
         let store = open_store()?;
         let sandbox = runtime::sandbox(&data);
@@ -64,10 +57,10 @@ pub fn draft_review(project: String, number: u64) -> Result<Shown, String> {
             agent: &agent,
             forge: &Gh,
         };
-        let logs = data.join("logs");
+        let logs = store::logs(&data);
         let draft = reviews::draft(&store, &outside, &project, number, &logs, worker::now())?;
         shown(&store, draft)
-    })())
+    })
 }
 
 #[tauri::command(async)]

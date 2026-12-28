@@ -15,11 +15,13 @@ mod startup;
 mod today_page;
 mod tray;
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use bigpace_engine::actions;
 use bigpace_engine::billing::Billing;
 use bigpace_engine::chat;
@@ -40,7 +42,8 @@ use bigpace_engine::screen;
 use bigpace_engine::store::{self, Store};
 use bigpace_engine::worker::now;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
 /// How long before looking again whether the app should be the one working on tasks.
 const WORKER_RETRY: Duration = Duration::from_secs(5);
@@ -49,8 +52,38 @@ fn open_store() -> Result<Store> {
     Store::open(&store::database(&store::data_folder()?))
 }
 
+fn logs_folder() -> Result<PathBuf> {
+    Ok(store::logs(&store::data_folder()?))
+}
+
+/// What a command answers with: the screens show an error as its text.
 fn said<T>(result: Result<T>) -> Result<T, String> {
     result.map_err(|error| format!("{error:#}"))
+}
+
+/// The same for a command of more than one step.
+fn attempt<T>(work: impl FnOnce() -> Result<T>) -> Result<T, String> {
+    said(work())
+}
+
+/// The one of a kind of job that may run at a time, or `busy` if it is running.
+fn only_one<'a>(running: &'a Mutex<()>, busy: &str) -> Result<MutexGuard<'a, ()>> {
+    match running.try_lock() {
+        Ok(turn) => Ok(turn),
+        Err(TryLockError::Poisoned(broken)) => Ok(broken.into_inner()),
+        Err(TryLockError::WouldBlock) => Err(anyhow!("{busy}")),
+    }
+}
+
+/// Asks for a folder. Nothing if the person changed their mind.
+fn pick_folder(app: &AppHandle, window: &WebviewWindow, title: &str) -> Result<Option<PathBuf>> {
+    let chosen = app
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title(title)
+        .blocking_pick_folder();
+    Ok(chosen.map(|folder| folder.into_path()).transpose()?)
 }
 
 fn read_overview() -> Result<Overview> {
@@ -75,7 +108,7 @@ fn new_task(app: &AppHandle) {
 /// Quits, asking first if work would be left standing.
 fn ask_to_quit(app: &AppHandle) {
     let question = open_store().and_then(|store| {
-        let logs = store::data_folder()?.join("logs");
+        let logs = logs_folder()?;
         let answering = chat::answering(&store, &logs)?;
         notices::quit_question(&store, answering, newproject::drafting(&logs))
     });
@@ -93,7 +126,7 @@ fn ask_to_quit(app: &AppHandle) {
 /// limits are the account's, so they move without the app doing anything.
 #[tauri::command(async)]
 fn refresh_usage(window: tauri::Window) -> Result<(), String> {
-    said((|| {
+    attempt(|| {
         let visible = window.is_visible().unwrap_or(false);
         if !visible || window.is_minimized().unwrap_or(false) {
             return Ok(());
@@ -105,7 +138,7 @@ fn refresh_usage(window: tauri::Window) -> Result<(), String> {
         }
         let reading = claude::read_plan_usage()?;
         store.save_plan_reading(&reading, now())
-    })())
+    })
 }
 
 /// What the task list shows. Off the main thread, so a busy database never freezes the screens.
@@ -165,14 +198,14 @@ fn setup_form(id: u64) -> Result<SetupForm, String> {
 /// The person's answer to the suggestion. `seen` is the state they were looking at.
 #[tauri::command(async)]
 fn confirm_setup(id: u64, chosen: Confirm, seen: String) -> Result<(), String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         ensure!(
             detail::stamp(&store.task(id)?) == seen,
             "The task changed while you were looking at it. Check it and try again."
         );
         newtask::confirm(&store, id, chosen).map(drop)
-    })())
+    })
 }
 
 /// Puts the tasks waiting in a queue in the order they were dragged into.
@@ -196,18 +229,16 @@ fn quit(app: AppHandle) {
 /// What the main panel shows for one task.
 #[tauri::command(async)]
 fn detail(id: u64) -> Result<Detail, String> {
-    said((|| {
-        let logs = store::data_folder()?.join("logs");
+    attempt(|| {
+        let logs = logs_folder()?;
         detail::detail(&open_store()?, &logs, id, now())
-    })())
+    })
 }
 
 /// A picture the reviewer took of a task's change, as the page shows it.
 #[tauri::command(async)]
 fn read_picture(id: u64, name: String) -> Result<String, String> {
-    said((|| {
-        screen::read(&store::data_folder()?, &format!("t-{id}"), &name)
-    })())
+    attempt(|| screen::read(&store::data_folder()?, &format!("t-{id}"), &name))
 }
 
 /// The person has looked at a tab: what is in it is no longer new.
@@ -226,7 +257,7 @@ fn act(
     remember: bool,
     seen: String,
 ) -> Result<String, String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         if kind == Kind::OpenPr {
             open_pr(&store, id)?;
@@ -255,14 +286,14 @@ fn act(
             seen: &seen,
         };
         actions::perform(&store, &outside, id, &press)
-    })())
+    })
 }
 
 /// Writes a task out for the person to paste into Claude Code, taking its unfinished work over
 /// first. `seen` is the state they were looking at.
 #[tauri::command(async)]
 fn hand_off(id: u64, seen: String) -> Result<Handoff, String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         ensure!(
             detail::stamp(&store.task(id)?) == seen,
@@ -270,7 +301,7 @@ fn hand_off(id: u64, seen: String) -> Result<Handoff, String> {
         );
         let sandbox = runtime::sandbox(&store::data_folder()?);
         store.by_you(|| handoff::of_task(&store, &sandbox, &Gh, id))
-    })())
+    })
 }
 
 /// The same for a task that isn't saved: the form's, or a chat's card.

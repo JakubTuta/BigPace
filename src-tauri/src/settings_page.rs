@@ -16,7 +16,7 @@ use bigpace_engine::worker::now;
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::{notes_page, open_store, said, startup};
+use crate::{attempt, notes_page, open_store, said, startup};
 
 #[derive(Serialize)]
 pub struct Page {
@@ -31,7 +31,7 @@ pub struct Page {
 
 #[tauri::command(async)]
 pub fn read_settings(app: AppHandle) -> Result<Page, String> {
-    said((|| {
+    attempt(|| {
         let documents = notes_page::documents(&app)?;
         let store = open_store()?;
         Ok(Page {
@@ -41,7 +41,7 @@ pub fn read_settings(app: AppHandle) -> Result<Page, String> {
             start_at_login: startup::enabled(),
             documents_notes: notes::folder(&Default::default(), &documents),
         })
-    })())
+    })
 }
 
 #[tauri::command(async)]
@@ -52,20 +52,20 @@ pub fn read_rules() -> Result<rules::Page, String> {
 /// Returns the page as it then is, as removing one does.
 #[tauri::command(async)]
 pub fn save_rule(rule: Rule) -> Result<rules::Page, String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         rules::save(&store, rule)?;
         rules::page(&store)
-    })())
+    })
 }
 
 #[tauri::command(async)]
 pub fn remove_rule(id: u64) -> Result<rules::Page, String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         store.delete_rule(id)?;
         rules::page(&store)
-    })())
+    })
 }
 
 /// A skill from a folder or a link, to be read before it is saved.
@@ -83,7 +83,7 @@ pub fn server_tools(server: McpServer) -> Result<Vec<RemoteTool>, String> {
 /// Returns the settings as they were saved.
 #[tauri::command(async)]
 pub fn save_settings(settings: Settings) -> Result<Settings, String> {
-    said((|| {
+    attempt(|| {
         let settings = settings.cleaned()?;
         let store = open_store()?;
         notes::rescheduled(&store, &store.settings()?.notes, &settings.notes, now())?;
@@ -91,7 +91,7 @@ pub fn save_settings(settings: Settings) -> Result<Settings, String> {
         // whatever was wrong with the credits, the person has looked since
         store.set_credits_refused_until(0)?;
         Ok(settings)
-    })())
+    })
 }
 
 #[tauri::command(async)]
@@ -123,17 +123,17 @@ pub fn api_key_saved() -> Result<bool, String> {
 /// Keeps the key in the sandbox. `false` if Anthropic could not be reached to check it.
 #[tauri::command(async)]
 pub fn save_api_key(key: String) -> Result<bool, String> {
-    said((|| {
+    attempt(|| {
         let checked = claude::save_api_key(&key)?;
         open_store()?.set_credits_refused_until(0)?;
         Ok(checked)
-    })())
+    })
 }
 
 /// Forgets the key, and so goes back to the plan alone. Returns the settings as they then are.
 #[tauri::command(async)]
 pub fn remove_api_key() -> Result<Settings, String> {
-    said((|| {
+    attempt(|| {
         claude::remove_api_key()?;
         let store = open_store()?;
         let settings = Settings {
@@ -143,7 +143,7 @@ pub fn remove_api_key() -> Result<Settings, String> {
         };
         store.save_settings(&settings)?;
         Ok(settings)
-    })())
+    })
 }
 
 #[derive(Serialize)]
@@ -154,12 +154,12 @@ pub struct Checked {
 
 #[tauri::command(async)]
 pub fn system_check() -> Result<Checked, String> {
-    said((|| {
+    attempt(|| {
         let store = open_store()?;
         let tools = system::check(store.settings()?.billing);
         Ok(Checked {
             at: store.clock(now())?,
             tools,
         })
-    })())
+    })
 }
