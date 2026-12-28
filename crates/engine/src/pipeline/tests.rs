@@ -4227,3 +4227,62 @@ fn what_the_person_commits_to_a_pull_request_is_learned_from() {
     // what a teammate pushed is not the person's
     assert!(!task.by_hand.contains("from sam"), "{}", task.by_hand);
 }
+
+#[test]
+fn a_task_made_to_come_after_another_builds_on_its_kept_branch() {
+    let turns = |file| {
+        vec![
+            plan("docs"),
+            implementer(vec![(file, "added")]),
+            reviewer(true),
+        ]
+    };
+    let mut fixture = Fixture::new(false, turns("first.txt"));
+    let first = fixture.run();
+    assert_eq!(first.state, State::Done);
+
+    let next = |fixture: &Fixture, after: u64| {
+        let task = fixture.store.add_task(|id| {
+            let done_when = vec!["it is there".into()];
+            let mut task = Task::new(id, "demo".into(), "More".into(), done_when, Size::Critical);
+            task.plan_first = false;
+            task.state = State::Ready;
+            task.after = Some(after);
+            task
+        });
+        task.unwrap()
+    };
+    let second = next(&fixture, first.id);
+    let project = fixture.store.project("demo").unwrap();
+    assert_eq!(
+        work_before(&fixture.store, &second, &project),
+        Some(first.branch.clone())
+    );
+    fixture.task = second.id;
+    fixture.more(turns("second.txt"));
+    let second = fixture.run();
+    assert_eq!(second.state, State::Done);
+    assert_eq!(second.from_branch.as_ref(), Some(&first.branch));
+    fixture.project(&["show", &format!("{}:first.txt", second.branch)]);
+    let prompts = fixture.agent.prompts.borrow().clone();
+    let implemented = &prompts[prompts.len() - 2];
+    assert!(
+        implemented.contains("the task before this one"),
+        "{implemented}"
+    );
+    assert!(!implemented.contains("they started"), "{implemented}");
+    // the reviewer sees what this task changed, not what the one before did
+    let reviewed = prompts.last().unwrap();
+    assert!(reviewed.contains("second.txt") && !reviewed.contains("+++ b/first.txt"));
+
+    // one that never got anywhere is passed over for the one before it
+    let stopped = next(&fixture, second.id);
+    let last = next(&fixture, stopped.id);
+    assert_eq!(
+        work_before(&fixture.store, &last, &project),
+        Some(second.branch.clone())
+    );
+    // once the base branch has the work, there is nothing to start from but the base branch
+    fixture.project(&["merge", "-q", "--ff-only", &second.branch]);
+    assert_eq!(work_before(&fixture.store, &last, &project), None);
+}

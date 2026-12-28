@@ -551,6 +551,9 @@ impl Engine<'_> {
         let key = task.key();
         // Why the integration branch may be behind the base branch, to say on the task.
         let mut behind = None;
+        if task.after.is_some() {
+            task.from_branch = work_before(self.store, task, project);
+        }
         let local = local_start(task, project)?;
         // A pull request starts from what GitHub has, not from how old the local branch is.
         let start = if task.finish.opens_pr() {
@@ -1261,7 +1264,7 @@ impl Engine<'_> {
             .filter(|change| !protect::is_test_setup(&change.path))
             .collect();
         // Only where the old code is the agents' own starting point, and it is meant to differ.
-        let fresh = task.pr.is_none() && task.from_branch.is_none();
+        let fresh = task.pr.is_none() && !task.starts_unfinished();
         if fails_first
             && fresh
             && added
@@ -1472,6 +1475,28 @@ fn spoils_polish(task: &Task, event: &Event) -> Option<String> {
         Event::Stuck(need) => Some(need.in_a_line(task.max_rounds)),
         _ => None,
     }
+}
+
+/// The kept branch holding the work a task was made to build on, where the project's base branch
+/// doesn't have it. One that was stopped or removed is passed over for the one before it.
+pub(crate) fn work_before(store: &Store, task: &Task, project: &Project) -> Option<String> {
+    let mut next = task.after;
+    while let Some(id) = next {
+        let before = store.task(id).ok()?;
+        match before.state {
+            State::Merged => return None,
+            State::Done => {
+                let branch = format!("refs/heads/{}", before.branch);
+                let base = format!("refs/heads/{}", project.base);
+                let merged = ["merge-base", "--is-ancestor", &branch, &base];
+                let kept = projects::ensure_branch(&project.repo, &before.branch).is_ok()
+                    && projects::git(&project.repo, &merged).is_err();
+                return kept.then_some(before.branch);
+            }
+            _ => next = before.after,
+        }
+    }
+    None
 }
 
 /// The ref of the user's repository a task starts from: the branch the person named, or the

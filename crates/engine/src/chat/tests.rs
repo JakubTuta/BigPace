@@ -293,6 +293,7 @@ fn proposed_tasks_are_made_once_and_take_their_turn_in_order() {
     let tasks = fixture.store.tasks().unwrap();
     assert!(tasks.iter().all(|t| t.queue.as_deref() == Some("Build it")));
     assert_eq!(tasks[0].description, "As said");
+    assert_eq!((tasks[0].after, tasks[1].after), (None, Some(tasks[0].id)));
 
     // the second is set up and confirmed first: it still comes second
     let (first, second) = (tasks[0].id, tasks[1].id);

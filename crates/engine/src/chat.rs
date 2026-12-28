@@ -17,7 +17,7 @@ use crate::commands;
 use crate::git::Repo;
 use crate::guidelines;
 use crate::models::Role;
-use crate::newtask::{self, NewTask};
+use crate::newtask::{self, InTurn, NewTask};
 use crate::overview;
 use crate::process::Cancel;
 use crate::prompts;
@@ -607,13 +607,13 @@ pub fn link(store: &Store, id: u64, turn: usize, index: usize, task: u64) -> Res
     })
 }
 
-/// Makes the task of one proposal, in a queue where one is named.
+/// Makes the task of one proposal, in its turn among others where it has one.
 fn make(
     store: &Store,
     id: u64,
     turn: usize,
     index: usize,
-    queue: Option<&str>,
+    in_turn: Option<InTurn>,
 ) -> Result<Option<Task>> {
     let mut chat = store.chat(id)?;
     let found = proposal(&mut chat, turn, index)?.clone();
@@ -632,7 +632,7 @@ fn make(
         from_branch: None,
         finish: None,
     };
-    let mut task = newtask::create_queued(store, new, queue)?;
+    let mut task = newtask::create_queued(store, new, in_turn)?;
     link(store, id, turn, index, task.id)?;
     // "Start": a trusted project's is on its way already, another's is set up for you to check
     if task.state == State::New {
@@ -646,8 +646,8 @@ pub fn start(store: &Store, id: u64, turn: usize, index: usize) -> Result<Task> 
     make(store, id, turn, index, None)?.context("that task was already made")
 }
 
-/// Makes the tasks of an answer's proposals, to be worked on one after the other. Gives how
-/// many it made.
+/// Makes the tasks of an answer's proposals, to be worked on one after the other, each on the
+/// work of the one before. Gives how many it made.
 pub fn start_all(store: &Store, id: u64, turn: usize) -> Result<usize> {
     let chat = store.chat(id)?;
     let Some(Turn::Agent { tasks, .. }) = chat.turns.get(turn) else {
@@ -655,8 +655,19 @@ pub fn start_all(store: &Store, id: u64, turn: usize) -> Result<usize> {
     };
     let queue: String = chat.title.chars().take(LONGEST_NAME).collect();
     let mut made = 0;
-    for index in 0..tasks.len() {
-        made += usize::from(make(store, id, turn, index, Some(&queue))?.is_some());
+    let mut after = None;
+    for (index, proposal) in tasks.iter().enumerate() {
+        let in_turn = InTurn {
+            queue: &queue,
+            after,
+        };
+        after = match make(store, id, turn, index, Some(in_turn))? {
+            Some(task) => {
+                made += 1;
+                Some(task.id)
+            }
+            None => proposal.task,
+        };
     }
     ensure!(made > 0, "those tasks were already made");
     Ok(made)

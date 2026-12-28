@@ -354,10 +354,16 @@ fn task_text(task: &Task) -> String {
     text.push_str(&notes_text(task));
     text.push_str("</task>\n");
     if let Some(branch) = &task.from_branch {
-        text.push_str(&format!(
-            "\nThe folder starts from the person's branch `{branch}`. It holds work they started \
-             and want finished, not thrown away.\n"
-        ));
+        text.push_str(&match task.starts_unfinished() {
+            true => format!(
+                "\nThe folder starts from the person's branch `{branch}`. It holds work they \
+                 started and want finished, not thrown away.\n"
+            ),
+            false => format!(
+                "\nThe folder starts from the branch `{branch}`, which holds the work of the \
+                 task before this one, already checked and reviewed. Build on it.\n"
+            ),
+        });
     }
     text
 }
@@ -571,7 +577,7 @@ fn tests_text(task: &Task, project: &Project) -> &'static str {
     let wanted = task.plan.as_ref().filter(|plan| plan.writes_tests());
     match wanted {
         Some(plan) if project.gate == Gate::Tests && !project.tester_writes(task.size) => {
-            let fresh = task.pr.is_none() && task.from_branch.is_none();
+            let fresh = task.pr.is_none() && !task.starts_unfinished();
             if fresh && plan.task_type.writes_tests_first() {
                 "\nThis change needs new tests. The app puts the old code back under them: they \
                  have to fail there.\n"

@@ -394,6 +394,10 @@ pub struct Task {
     /// request up to date doesn't move it.
     #[serde(default)]
     pub from_commit: Option<String>,
+    /// The task this one was made to come after, and builds on. Where that one's work is on a
+    /// kept branch that isn't merged, this one starts from it.
+    #[serde(default)]
+    pub after: Option<u64>,
     /// What the checks printed where they failed on that branch before any change, until they
     /// pass. Not in `feedback`, which each step clears.
     #[serde(default)]
@@ -519,6 +523,12 @@ impl Task {
         }
     }
 
+    /// Whether it starts from work the person left unfinished on a branch of theirs, rather
+    /// than from finished code.
+    pub fn starts_unfinished(&self) -> bool {
+        self.from_branch.is_some() && self.after.is_none()
+    }
+
     /// Keeps something that went wrong, for the project's notes.
     pub fn learn(&mut self, what: &str) {
         let what: String = what.trim().chars().take(LONGEST_LESSON).collect();
@@ -584,6 +594,7 @@ impl Task {
             since: 0,
             from_branch: None,
             from_commit: None,
+            after: None,
             start_report: None,
             base_commit: None,
             tests_commit: None,

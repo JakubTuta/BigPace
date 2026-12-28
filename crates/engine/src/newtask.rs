@@ -280,11 +280,16 @@ fn checked(store: &Store, new: &NewTask, kept: Option<&Task>) -> Result<Checked>
 
 /// Puts what the form says on a task that hasn't started.
 fn fill(task: &mut Task, new: &NewTask, checked: Checked) {
-    task.project = checked.project.name;
+    let project = std::mem::replace(&mut task.project, checked.project.name);
     task.branch = Task::branch_name(task.id, &checked.title);
     task.title = checked.title;
     task.description = checked.description;
     task.done_when = checked.done_when;
+    // a branch the person names is where it starts, whatever it was made to come after
+    let named = new.from_branch.as_deref().map(str::trim);
+    if named.is_some_and(|branch| !branch.is_empty()) || task.project != project {
+        task.after = None;
+    }
     task.from_branch = checked.from_branch;
     task.issue = new.issue;
     task.notes.clear();
@@ -319,14 +324,21 @@ pub fn create(store: &Store, new: NewTask) -> Result<Task> {
     create_queued(store, new, None)
 }
 
+/// Where a task stands among others that are made together.
+pub(crate) struct InTurn<'a> {
+    pub queue: &'a str,
+    /// The task it builds on.
+    pub after: Option<u64>,
+}
+
 /// Adds a task that is to take its turn in a queue. Its place there is the one it is made in,
 /// however long each one's setup takes.
-pub(crate) fn create_queued(store: &Store, new: NewTask, queue: Option<&str>) -> Result<Task> {
-    if let Some(name) = queue
-        && store.queue(name)?.is_none()
+pub(crate) fn create_queued(store: &Store, new: NewTask, turn: Option<InTurn>) -> Result<Task> {
+    if let Some(turn) = &turn
+        && store.queue(turn.queue)?.is_none()
     {
         store.save_queue(&Queue {
-            name: name.into(),
+            name: turn.queue.into(),
             advance: Advance::default(),
         })?;
     }
@@ -341,7 +353,8 @@ pub(crate) fn create_queued(store: &Store, new: NewTask, queue: Option<&str>) ->
         start_from(&mut task, &project, &settings);
         task.finish = new.finish.unwrap_or(task.finish);
         task.place = id;
-        task.queue = queue.map(Into::into);
+        task.queue = turn.as_ref().map(|turn| turn.queue.into());
+        task.after = turn.as_ref().and_then(|turn| turn.after);
         task
     })?;
     // a trusted project's tasks don't wait to be told
