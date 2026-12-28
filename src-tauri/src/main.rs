@@ -27,6 +27,8 @@ use bigpace_engine::claude;
 use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
+use bigpace_engine::handoff::{self, Handoff};
+use bigpace_engine::lookover;
 use bigpace_engine::marks::TabId;
 use bigpace_engine::newproject;
 use bigpace_engine::newtask::{self, Confirm, Form, NewTask, Options, SetupForm};
@@ -221,6 +223,9 @@ fn act(
             open_pr(&store, id)?;
             return Ok(String::new());
         }
+        if kind == Kind::OpenInEditor {
+            return open_in_editor(&store, id);
+        }
         // Stop and pause need to know whether a worker is on tasks, and to keep one from
         // starting on this one while it is changed.
         let lock = match kind {
@@ -242,6 +247,39 @@ fn act(
         };
         actions::perform(&store, &outside, id, &press)
     })())
+}
+
+/// Writes a task out for the person to paste into Claude Code, taking its unfinished work over
+/// first. `seen` is the state they were looking at.
+#[tauri::command(async)]
+fn hand_off(id: u64, seen: String) -> Result<Handoff, String> {
+    said((|| {
+        let store = open_store()?;
+        ensure!(
+            detail::stamp(&store.task(id)?) == seen,
+            "The task changed while you were looking at it. Check it and try again."
+        );
+        let sandbox = runtime::sandbox(&store::data_folder()?);
+        store.by_you(|| handoff::of_task(&store, &sandbox, &Gh, id))
+    })())
+}
+
+/// The same for a task that isn't saved: the form's, or a chat's card.
+#[tauri::command(async)]
+fn hand_off_new(new: NewTask) -> Result<Handoff, String> {
+    said(open_store().and_then(|store| handoff::of_new(&store, &new)))
+}
+
+/// Opens a copy of the task's change in VS Code.
+fn open_in_editor(store: &Store, id: u64) -> Result<String> {
+    let folder = lookover::open(&store::data_folder()?, store, id)?;
+    process::leave_open("code.cmd", &["-n".as_ref(), folder.as_os_str()]).with_context(|| {
+        format!(
+            "VS Code could not be started. The copy is in {}",
+            folder.display()
+        )
+    })?;
+    Ok("Opening it in VS Code.".into())
 }
 
 /// Opens the task's pull request in the browser. The screens name a task, never an address.
@@ -274,6 +312,12 @@ fn log_error(what: &str) {
 /// Works on queued tasks while the app is open. If `bigpace work` already does, waits its turn.
 fn work() {
     thread::spawn(|| {
+        // copies of changes whose tasks are over since the app was last open
+        if let Err(error) =
+            store::data_folder().and_then(|data| lookover::tidy(&data, &open_store()?))
+        {
+            log_error(&format!("{error:#}"));
+        }
         let mut said = String::new();
         loop {
             let worked = store::data_folder().and_then(|data| {
@@ -335,6 +379,8 @@ fn main() {
             detail,
             see_tab,
             act,
+            hand_off,
+            hand_off_new,
             new_task_options,
             create_task,
             continue_queue,

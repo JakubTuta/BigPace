@@ -166,8 +166,20 @@ When a task is stuck, paused, stopped or waiting for your usage limit, and has w
 - If the agent had edited tests it may not change, those edits are a second commit. Read it before you keep it.
 - A merge with conflicts left is not in the branch: merge the base branch yourself. If the branch changes `.github/`, the app says so, because those files run with your repository's secrets once you push.
 - The branch must not be checked out while you take it over, and a branch of that name holding commits of your own is never written over.
-- To hand it back, rename the branch (`git branch -m my-work`), commit, and make a new task that **starts from** it.
+- To hand it back, commit your work on the branch and press **Check and review**. The checks and the review run on it, and it is finished as the task says, pull request included. What they find goes to the agents, who work on top of your commits, so switch your folder to another branch for that.
 - A pull request the task had stays open. Push to it yourself; once it is merged the task says **Merged**.
+
+### Working on a task yourself, with Claude Code
+
+**Copy for Claude Code** puts one message on your clipboard: the task and its **Done when** items, where the work stands, what the agents found, your instructions, the project's notes and the checks. Paste it into Claude Code in VS Code or a terminal. It is on a task that needs you, is paused, stopped, waiting or taken over, on a chat's task cards, and in the New task form.
+
+On a task with unfinished work it takes the task over first, and asks before it does. What Claude Code does then runs with your own settings, outside the sandbox. **Check and review** brings the result back.
+
+### Reading a change in VS Code
+
+**Open in VS Code**, on a task whose branch is kept or whose pull request is ready, opens a copy of the branch with everything the task changed left uncommitted, so VS Code's comparison view lists it. Your own folder and branches aren't touched. VS Code asks whether you trust the folder: agents wrote what is in it.
+
+Change a line there, or write a comment where something is wrong, then press **Send my edits**. The agents make those changes, with the checks and review that follow any change. Opening the copy again shows the new state.
 
 ### A task's page
 

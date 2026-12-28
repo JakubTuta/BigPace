@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
-import { act, type Action, type Detail, type TaskIcon } from './api';
+import { act, handOff, type Action, type Detail, type TaskIcon } from './api';
 import { ErrorLine } from './ErrorLine';
+import { copyHandoff } from './handoff';
 import { RememberTick } from './RememberTick';
 import { TestsTick } from './TestsTick';
 
@@ -80,15 +81,25 @@ export function Actions(props: Props) {
     setSending(true);
     setError(null);
     try {
-      const message = await act(id, {
-        kind: action.kind,
-        text: words,
-        tests: action.kind === 'request_changes' && tests,
-        remember: keep && lessons.includes(action.kind),
-        seen,
-      });
-      // these leave the task in the state it is in, so its buttons must work again
-      const stays = ['open_pr', 'move_up', 'move_down', 'continue_queue'];
+      const message =
+        action.kind === 'hand_off'
+          ? await copyHandoff(await handOff(id, seen))
+          : await act(id, {
+              kind: action.kind,
+              text: words,
+              tests: action.kind === 'request_changes' && tests,
+              remember: keep && lessons.includes(action.kind),
+              seen,
+            });
+      // these may leave the task in the state it is in, so its buttons must work again
+      const stays = [
+        'open_pr',
+        'move_up',
+        'move_down',
+        'continue_queue',
+        'open_in_editor',
+        'hand_off',
+      ];
       if (!stays.includes(action.kind)) setActedOn(seen);
       if (action.kind === 'answer') {
         setAnswer(null);
@@ -142,7 +153,8 @@ export function Actions(props: Props) {
   const main = icon === 'needs' ? 'attention' : 'neutral';
   const others = detail.actions.filter((action) => action.kind !== 'answer');
   // one button stands out: never a second one, and never one that only ends the task
-  const ends = (kind: Action['kind']) => kind === 'stop' || kind === 'take_over';
+  const ends = (kind: Action['kind']) =>
+    kind === 'stop' || kind === 'take_over' || kind === 'hand_off';
   const loud = (action: Action, index: number) =>
     index === 0 && !row && !answering && !detail.confirm_setup && !ends(action.kind);
   const buttons = (

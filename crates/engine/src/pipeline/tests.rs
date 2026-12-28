@@ -4661,13 +4661,61 @@ fn a_finished_task_opens_as_uncommitted_changes_and_edits_go_back_to_the_agents(
         copy
     );
     lookover::send(&data, &fixture.store, task.id, "And keep it short.").unwrap();
-    assert!(!copy.exists());
+    assert!(!lookover::has_copy(&data, task.id));
     fixture.more(vec![implementer(vec![("bye.txt", "bye")]), reviewer(true)]);
     assert_eq!(fixture.advance().state, State::Done);
     let prompts = fixture.agent.prompts.borrow();
     let asked = &prompts[3];
     assert!(asked.contains("+// say goodbye too"), "{asked}");
     assert!(asked.contains("And keep it short."), "{asked}");
+    drop(prompts);
+    // the same folder, brought up to date
+    assert_eq!(
+        lookover::open(&data, &fixture.store, task.id).unwrap(),
+        copy
+    );
+    let status = git(&copy, &["status", "--porcelain"]).unwrap();
+    assert_eq!(status, "?? bye.txt\n?? feature.txt\n");
+    assert_eq!(lookover::edits(&data, task.id).unwrap(), "");
+}
+
+#[test]
+fn the_buttons_for_a_copy_and_for_work_taken_over_do_what_they_say() {
+    use crate::detail::Kind;
+    let fixture = Fixture::new(
+        false,
+        vec![plan("docs"), good_implementer(), reviewer(true)],
+    );
+    let task = fixture.run();
+    let data = fixture.store.folder().unwrap().to_path_buf();
+    let kinds = || {
+        let task = fixture.store.task(fixture.task).unwrap();
+        let offered = crate::detail::offered(&fixture.store, &task).unwrap();
+        offered.iter().map(|a| a.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        kinds(),
+        [Kind::OpenInEditor, Kind::RequestChanges, Kind::Duplicate]
+    );
+    let copy = crate::lookover::open(&data, &fixture.store, task.id).unwrap();
+    assert_eq!(kinds()[1], Kind::SendEdits);
+    fs::write(copy.join("feature.txt"), "hello, you").unwrap();
+
+    let sandbox = &fixture.sandbox;
+    let outside = actions::Outside {
+        forge: &fixture.forge,
+        sandbox,
+        worker_running: false,
+    };
+    let press = actions::Press {
+        kind: Kind::SendEdits,
+        text: "",
+        tests: false,
+        remember: false,
+        seen: &crate::detail::stamp(&fixture.store.task(task.id).unwrap()),
+    };
+    actions::perform(&fixture.store, &outside, task.id, &press).unwrap();
+    assert_eq!(fixture.state(), State::Implementing { round: 1 });
 }
 
 #[test]

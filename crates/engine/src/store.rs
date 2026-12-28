@@ -26,6 +26,8 @@ use crate::worker::now;
 
 pub struct Store {
     db: Connection,
+    /// The data folder the database is in; none for one that is in memory.
+    folder: Option<PathBuf>,
     /// What is being changed now is the person's own doing.
     by_you: Cell<bool>,
 }
@@ -152,7 +154,13 @@ impl Store {
         // The worker and the commands write to the same file.
         db.busy_timeout(Duration::from_secs(10))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
-        Self::with(db)
+        let mut store = Self::with(db)?;
+        store.folder = path.parent().map(Path::to_path_buf);
+        Ok(store)
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
 
     fn with(db: Connection) -> Result<Self> {
@@ -182,6 +190,7 @@ impl Store {
         )?;
         let store = Self {
             db,
+            folder: None,
             by_you: Cell::new(false),
         };
         store.keep_marks()?;

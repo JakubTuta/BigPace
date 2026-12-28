@@ -23,5 +23,7 @@ writing the remark next to it, is quicker and clearer than describing where it i
 - No hook runs in making the copy, and it has no remote to push to. Agents wrote what is in
   it, so VS Code asks whether you trust the folder.
 - The agents make your edits themselves, with the checks and review that follow any change.
+- VS Code stays open when the app is closed. For that, a process the app starts can ask to be
+  left out of what ends with it; only the editor does.
 - A copy is removed once its task is merged or deleted, at the next time one is opened or the
   app starts. One you edited stays.

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::commands;
 use crate::detail::{self, Kind};
 use crate::github::Forge;
+use crate::lookover;
 use crate::projects;
 use crate::publish;
 use crate::sandbox::Sandbox;
@@ -200,9 +201,22 @@ fn carry_out(store: &Store, outside: &Outside, id: u64, press: &Press) -> Result
             commands::delete(store, sandbox, id)?;
             "Deleted.".into()
         }
-        Kind::OpenPr | Kind::Edit | Kind::Duplicate | Kind::HowToFix => {
-            bail!("that is the app's to do")
+        Kind::CheckBack => {
+            commands::check_back(store, id)?;
+            "Checking your work.".into()
         }
+        Kind::SendEdits => {
+            let data = store.folder().context("there is no data folder")?;
+            lookover::send(data, store, id, text)?;
+            publish::disarm(store, forge, id)?;
+            "Sent your edits.".into()
+        }
+        Kind::OpenPr
+        | Kind::Edit
+        | Kind::Duplicate
+        | Kind::HowToFix
+        | Kind::HandOff
+        | Kind::OpenInEditor => bail!("that is the app's to do"),
     })
 }
 

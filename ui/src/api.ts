@@ -65,7 +65,11 @@ export type ActionKind =
   | 'delete'
   | 'update'
   | 'how_to_fix'
-  | 'take_over';
+  | 'take_over'
+  | 'hand_off'
+  | 'check_back'
+  | 'open_in_editor'
+  | 'send_edits';
 
 export interface Action {
   kind: ActionKind;
@@ -229,6 +233,21 @@ export interface Press {
 
 export function act(id: number, press: Press): Promise<string> {
   return invoke<string>('act', { id, ...press });
+}
+
+/** A task written out to paste into Claude Code, matching crates/engine/src/handoff.rs. */
+export interface Handoff {
+  text: string;
+  /** Where the work is, and what to watch for. */
+  said: string;
+}
+
+export function handOff(id: number, seen: string): Promise<Handoff> {
+  return invoke('hand_off', { id, seen });
+}
+
+export function handOffNew(task: NewTask): Promise<Handoff> {
+  return invoke('hand_off_new', { new: task });
 }
 
 // The New task form, matching crates/engine/src/newtask.rs.

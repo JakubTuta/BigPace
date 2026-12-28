@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   changeTask,
   createTask,
+  handOffNew,
   openIssue,
   readTaskOptions,
   type IssueDraft,
@@ -12,6 +13,7 @@ import {
 import type { Proposed } from './Chat';
 import { Criteria } from './Criteria';
 import { Dialog } from './Dialog';
+import { copyHandoff } from './handoff';
 import { Icon } from './Icon';
 
 interface Draft {
@@ -156,6 +158,29 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
       </p>
     );
 
+  const fields = (name: string) => ({
+    project: name,
+    from_branch: draft.from,
+    title: draft.title,
+    description: draft.description,
+    done_when: criteria,
+    issue: issue?.number ?? null,
+    note: draft.note,
+    copy_of: seed?.mode === 'copy' ? seed.id : null,
+  });
+
+  // what is in the form, for Claude Code: nothing is saved
+  const copy = async () => {
+    setError(null);
+    setAdded(null);
+    if (!chosen) return setTried(true);
+    try {
+      setAdded(await copyHandoff(await handOffNew(fields(chosen.name))));
+    } catch (reason) {
+      setError(String(reason));
+    }
+  };
+
   const send = async (another: boolean) => {
     setTried(true);
     setError(null);
@@ -163,17 +188,9 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
     if (!chosen || Object.values(missing).some(Boolean)) return;
     setSending(true);
     try {
-      const fields = {
-        project: chosen.name,
-        from_branch: draft.from,
-        title: draft.title,
-        description: draft.description,
-        done_when: criteria,
-        issue: issue?.number ?? null,
-        note: draft.note,
-        copy_of: seed?.mode === 'copy' ? seed.id : null,
-      };
-      const task = await (editing ? changeTask(editing.id, fields) : createTask(fields));
+      const task = await (editing
+        ? changeTask(editing.id, fields(chosen.name))
+        : createTask(fields(chosen.name)));
       setTried(false);
       if (!seed) change({ from: '', title: '', description: '', criteria: [''] });
       if (another) {
@@ -349,6 +366,16 @@ export function NewTask({ open, project, seed, onClose, onCreated }: Props) {
               </p>
             )}
           </div>
+          {!editing && (
+            <button
+              type="button"
+              className="button quiet layered copy-out"
+              disabled={sending}
+              onClick={() => void copy()}
+            >
+              Copy for Claude Code
+            </button>
+          )}
           {!seed && (
             <button
               type="button"

@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::activity;
 use crate::commands;
+use crate::lookover;
 use crate::marks::{PartId, TabId};
 use crate::newtask;
 use crate::overview;
@@ -124,6 +125,14 @@ pub enum Kind {
     HowToFix,
     /// Puts the unfinished work on a branch of the person's repository, and ends the task.
     TakeOver,
+    /// The app copies the task as one message, taking its unfinished work over first.
+    HandOff,
+    /// Checks and reviews what the person finished on a task they took over.
+    CheckBack,
+    /// The app opens a copy of the change in VS Code.
+    OpenInEditor,
+    /// Gives the agents what the person edited in that copy.
+    SendEdits,
 }
 
 #[derive(Debug, Serialize)]
@@ -606,6 +615,15 @@ fn asking(kind: Kind, label: &str, question: &str, confirm: &str, input: Input) 
 /// What a person can do with the task as it stands, with what its queue allows.
 pub fn offered(store: &Store, task: &Task) -> Result<Vec<Action>> {
     let mut list = actions(task);
+    // there is something to send only once a copy has been made
+    let copied = store
+        .folder()
+        .is_some_and(|data| lookover::has_copy(data, task.id));
+    if let Some(at) = list.iter().position(|a| a.kind == Kind::OpenInEditor)
+        && copied
+    {
+        list.insert(at + 1, action(Kind::SendEdits, "Send my edits"));
+    }
     if task.state != State::Ready {
         return Ok(list);
     }
@@ -676,6 +694,22 @@ fn actions(task: &Task) -> Vec<Action> {
             )
         })
     };
+    let hand_off = || {
+        let mut hand_off = action(Kind::HandOff, "Copy for Claude Code");
+        // copying ends the agents' work on it, which is asked about
+        if task.state.can_be_taken_over() {
+            hand_off.ask = Some(Ask {
+                question: "The work so far goes on a branch in your repository, and the agents \
+                           stop working on this task. Then the message is copied."
+                    .into(),
+                confirm: "Copy".into(),
+                cancel: "Keep it".into(),
+                input: Input::None,
+            });
+        }
+        hand_off
+    };
+    let open_in_editor = || action(Kind::OpenInEditor, "Open in VS Code");
     let mut list = Vec::new();
     match &task.state {
         State::New => {
@@ -707,6 +741,7 @@ fn actions(task: &Task) -> Vec<Action> {
         }
         State::PrOpen => {
             list.extend(open_pr());
+            list.push(open_in_editor());
             list.push(changes("pull request", "Send"));
             // the main button where only an update will help
             let update = action(Kind::Update, "Update");
@@ -716,16 +751,19 @@ fn actions(task: &Task) -> Vec<Action> {
             }
         }
         State::Waiting { .. } => {
+            list.push(hand_off());
             list.extend(take_over());
             list.push(stop());
         }
         State::Paused { .. } => {
             list.push(action(Kind::Retry, "Resume"));
+            list.push(hand_off());
             list.extend(take_over());
             list.push(stop());
         }
         State::Stopped { .. } => {
             list.push(action(Kind::Retry, "Retry"));
+            list.push(hand_off());
             list.extend(take_over());
             list.extend(open_pr());
             list.push(action(Kind::Duplicate, "Duplicate"));
@@ -743,6 +781,7 @@ fn actions(task: &Task) -> Vec<Action> {
             list.push(delete);
         }
         State::Done => {
+            list.push(open_in_editor());
             list.push(asking(
                 Kind::RequestChanges,
                 "Request changes",
@@ -752,7 +791,13 @@ fn actions(task: &Task) -> Vec<Action> {
             ));
             list.push(action(Kind::Duplicate, "Duplicate"));
         }
-        State::Merged | State::TakenOver { .. } => {
+        State::Merged => {
+            list.extend(open_pr());
+            list.push(action(Kind::Duplicate, "Duplicate"));
+        }
+        State::TakenOver { .. } => {
+            list.push(action(Kind::CheckBack, "Check and review"));
+            list.push(hand_off());
             list.extend(open_pr());
             list.push(action(Kind::Duplicate, "Duplicate"));
         }
@@ -837,6 +882,7 @@ fn actions(task: &Task) -> Vec<Action> {
                     list.push(action(Kind::Update, "Update"));
                 }
             }
+            list.push(hand_off());
             list.extend(take_over());
             list.push(stop());
         }
@@ -1139,8 +1185,8 @@ mod tests {
     #[test]
     fn each_state_offers_what_can_be_done_in_it() {
         use Kind::{
-            Approve, ChangeSetup, Duplicate, Edit, Pause, Remove, RequestChanges, Retry, SetUp,
-            Start, Stop, TakeOver,
+            Approve, ChangeSetup, CheckBack, Duplicate, Edit, HandOff, OpenInEditor, Pause, Remove,
+            RequestChanges, Retry, SetUp, Start, Stop, TakeOver,
         };
 
         assert_eq!(offered(State::New), [SetUp, Edit, Remove]);
@@ -1150,12 +1196,15 @@ mod tests {
         assert_eq!(offered(State::PlanReady), [Approve, RequestChanges, Stop]);
         assert_eq!(offered(State::Planning), [Pause, Stop]);
         let failing = stuck(Need::TestsFailing, State::Implementing { round: 3 });
-        assert_eq!(offered(failing.clone()), [Retry, TakeOver, Stop]);
-        assert_eq!(offered(State::Done), [RequestChanges, Duplicate]);
+        assert_eq!(offered(failing.clone()), [Retry, HandOff, TakeOver, Stop]);
+        assert_eq!(
+            offered(State::Done),
+            [OpenInEditor, RequestChanges, Duplicate]
+        );
         let taken = State::TakenOver {
             at: Box::new(State::Implementing { round: 3 }),
         };
-        assert_eq!(offered(taken), [Duplicate]);
+        assert_eq!(offered(taken), [CheckBack, HandOff, Duplicate]);
         // nothing has been written while the plan is being made
         let asked = Need::Question { text: "?".into() };
         let planning = stuck(asked, State::Planning);
@@ -1171,9 +1220,9 @@ mod tests {
             };
             offered(stuck(need, State::WritingTests { round: 1 }))
         };
-        use Kind::{Retry, SkipTests, Stop, TakeOver};
-        assert_eq!(none(true), [SkipTests, Retry, TakeOver, Stop]);
-        assert_eq!(none(false), [Retry, SkipTests, TakeOver, Stop]);
+        use Kind::{HandOff, Retry, SkipTests, Stop, TakeOver};
+        assert_eq!(none(true), [SkipTests, Retry, HandOff, TakeOver, Stop]);
+        assert_eq!(none(false), [Retry, SkipTests, HandOff, TakeOver, Stop]);
     }
 
     #[test]

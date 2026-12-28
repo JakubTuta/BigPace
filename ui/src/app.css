@@ -731,6 +731,7 @@ code {
 }
 
 .toast {
+  max-width: min(640px, calc(100vw - 48px));
   padding: 14px 22px;
   border-radius: var(--radius-field);
   background: var(--text-primary);
@@ -1008,6 +1009,15 @@ code {
 
 .added {
   color: var(--state-done);
+}
+
+/* the other way out sits apart, under what the form says */
+.summary:has(+ .copy-out) {
+  flex-basis: 100%;
+}
+
+.copy-out {
+  margin-right: auto;
 }
 
 /* projects */

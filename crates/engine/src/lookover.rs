@@ -38,6 +38,16 @@ impl Place {
         }
     }
 
+    /// Moves a copy that holds nothing of the person's to another commit, without removing it:
+    /// the editor may have it open.
+    fn update(&self, head: &str, base: &str) -> Result<()> {
+        let folder = &self.folder;
+        git(folder, None, &["checkout", "-q", "-f", "--detach", head])?;
+        git(folder, None, &["clean", "-q", "-f", "-d"])?;
+        git(folder, None, &["reset", "-q", base])?;
+        Ok(())
+    }
+
     /// The commit the copy was made from; nothing if there is no whole copy.
     fn head(&self) -> Option<String> {
         let head = fs::read_to_string(&self.shown).ok()?;
@@ -92,8 +102,12 @@ pub fn open(data: &Path, store: &Store, id: u64) -> Result<PathBuf> {
         ),
         None => {}
     }
-    place.remove()?;
     let base = shown_from(repo, &task, &project.base, &head)?;
+    if place.folder.join(".git").is_dir() && place.update(&head, &base).is_ok() {
+        fs::write(&place.shown, &head)?;
+        return Ok(place.folder);
+    }
+    place.remove()?;
 
     let looks = place.folder.parent().context("the copy has no folder")?;
     fs::create_dir_all(looks)?;
@@ -131,6 +145,11 @@ fn shown_from(repo: &Path, task: &Task, onto: &str, head: &str) -> Result<String
     }
 }
 
+/// Whether a copy of task `id` has been made, and what was edited in it not yet sent.
+pub fn has_copy(data: &Path, id: u64) -> bool {
+    Place::of(data, id).head().is_some()
+}
+
 /// What the person has changed in the copy, as a diff; empty if nothing, or if there is none.
 pub fn edits(data: &Path, id: u64) -> Result<String> {
     let place = Place::of(data, id);
@@ -157,7 +176,7 @@ pub fn send(data: &Path, store: &Store, id: u64, comment: &str) -> Result<Task> 
     let diff = edits(data, id)?;
     ensure!(
         !diff.is_empty(),
-        "you haven't changed anything in the copy of task {id}"
+        "You haven't changed anything in the copy yet."
     );
     if diff.len() > LONGEST {
         bail!("that is too much to send at once: send fewer edits");
@@ -172,8 +191,8 @@ pub fn send(data: &Path, store: &Store, id: u64, comment: &str) -> Result<Task> 
     }
     text.push_str(&format!("\n```diff\n{}\n```", diff.trim_end()));
     let task = commands::send_edits(store, id, &text)?;
-    // the branch is about to change, and a later look needs a new copy
-    Place::of(data, id).remove()?;
+    // What is in the copy has been sent. It stays as it is until it is next opened.
+    fs::remove_file(Place::of(data, id).shown)?;
     Ok(task)
 }
 
@@ -193,7 +212,8 @@ pub fn tidy(data: &Path, store: &Store) -> Result<()> {
             Err(_) => true,
         };
         if over && edits(data, id)?.is_empty() {
-            Place::of(data, id).remove()?;
+            // one that the editor has open goes next time
+            let _ = Place::of(data, id).remove();
         }
     }
     Ok(())

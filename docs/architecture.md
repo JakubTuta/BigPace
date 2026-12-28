@@ -76,6 +76,8 @@ crates/engine/      all logic, no UI
   bench.rs          measures the reviewer on changes whose mistakes are known
   publish.rs        keeps the branch, or opens the pull request and follows it
   takeover.rs       brings the unfinished work of a task to your repository
+  handoff.rs        writes a task out as one message to paste into Claude Code
+  lookover.rs       the copy of a change that is read in VS Code, and the edits sent back
   worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
   commands.rs       what a person can do to a task; changes the database only
   actions.rs        the app's buttons, turned into commands

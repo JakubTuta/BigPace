@@ -204,14 +204,34 @@ pub fn capture(
     Ok((finished, stdout))
 }
 
+/// Starts a program that is to stay open after this one has closed, such as the person's
+/// editor. It is left out of what [`end_children_with_this_process`] ends.
+pub fn leave_open(program: &str, args: &[&std::ffi::OsStr]) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
+
+        let mut apart = Command::new(program);
+        apart
+            .args(args)
+            .creation_flags(CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW);
+        if apart.spawn().is_ok() {
+            return Ok(());
+        }
+        // something above this process allows nothing to leave it: then it closes with us
+    }
+    command(program).args(args).spawn().map(drop)
+}
+
 /// Makes Windows end every child process when this one ends, however it ends. Without this, a
 /// crashed or closed app would leave agents running in the sandbox.
 #[cfg(windows)]
 pub fn end_children_with_this_process() -> Result<()> {
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -222,7 +242,9 @@ pub fn end_children_with_this_process() -> Result<()> {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         anyhow::ensure!(!job.is_null(), "could not create a job object");
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // only what asks for it leaves, which is `leave_open` and nothing else
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         let set = SetInformationJobObject(
             job,
             JobObjectExtendedLimitInformation,

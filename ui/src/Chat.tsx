@@ -11,6 +11,7 @@ import {
 
 import {
   deleteChat,
+  handOffNew,
   readChat,
   readChats,
   sendMessage,
@@ -27,6 +28,7 @@ import {
 } from './api';
 import { effortNames } from './effort';
 import { ErrorLine } from './ErrorLine';
+import { copyHandoff } from './handoff';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 
@@ -125,10 +127,11 @@ interface CardProps {
   busy: boolean;
   onStart: () => void;
   onEdit: () => void;
+  onCopy: () => void;
   onOpen: (id: number) => void;
 }
 
-function Card({ proposal, number, made, busy, onStart, onEdit, onOpen }: CardProps) {
+function Card({ proposal, number, made, busy, onStart, onEdit, onCopy, onOpen }: CardProps) {
   return (
     <article className="proposal">
       <div className="proposal-head">
@@ -164,6 +167,9 @@ function Card({ proposal, number, made, busy, onStart, onEdit, onOpen }: CardPro
           <button type="button" className="button quiet layered" disabled={busy} onClick={onEdit}>
             Edit
           </button>
+          <button type="button" className="button quiet layered" onClick={onCopy}>
+            Copy for Claude Code
+          </button>
         </div>
       )}
     </article>
@@ -181,6 +187,20 @@ interface ReplyProps extends Omit<Props, 'shown' | 'overview' | 'onStarted'> {
 function Reply({ view, turn, reply, busy, onMake, onToast, onOpenTask, onEdit }: ReplyProps) {
   const made = (proposal: Proposal) => view.made.find((task) => task.id === proposal.task);
   const left = reply.tasks.filter((proposal) => !made(proposal)).length;
+  // a proposed task, for Claude Code: nothing is saved
+  const handOver = ({ title, description, done_when }: Proposal) =>
+    handOffNew({
+      project: view.project,
+      title,
+      description,
+      done_when,
+      issue: null,
+      note: '',
+      copy_of: null,
+      from_branch: '',
+    })
+      .then(copyHandoff)
+      .then(onToast, (reason) => onToast(String(reason)));
   const copy = () =>
     navigator.clipboard.writeText(reply.answer).then(
       () => onToast('Answer copied'),
@@ -209,6 +229,7 @@ function Reply({ view, turn, reply, busy, onMake, onToast, onOpenTask, onEdit }:
           onStart={() =>
             onMake(startProposal(view.id, turn, index).then((task) => `Started "${task.title}"`))
           }
+          onCopy={() => void handOver(proposal)}
           onEdit={() =>
             onEdit({
               chat: view.id,
