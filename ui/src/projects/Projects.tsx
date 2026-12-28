@@ -9,7 +9,8 @@ import {
   type Project,
 } from '../api';
 import { AddProject } from './AddProject';
-import { NewProject, nothingTyped, useNewProject, type Typed } from './new/NewProject';
+import { NewProject } from './new/NewProject';
+import { nothingTyped, useNewProject, type Typed } from './new/useNewProject';
 import { ProjectPanel } from './panel/ProjectPanel';
 import { ProjectList } from './ProjectList';
 import { useProjectTries } from './useProjectTries';
