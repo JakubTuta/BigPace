@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 
 import type { Group, QueueRow, Row } from '../api';
 import { Icon } from '../shared/Icon';
+import { moveFocus } from '../shared/moveFocus';
 
 /** A group without words for being empty is only shown when it has tasks. */
 const groups: { group: Group; heading: string; empty: string | null }[] = [
@@ -11,18 +12,6 @@ const groups: { group: Group; heading: string; empty: string | null }[] = [
   { group: 'waiting', heading: 'Waiting', empty: 'Nothing is waiting.' },
   { group: 'queued', heading: 'Queued and scheduled', empty: 'The queue is empty.' },
 ];
-
-/** Up and Down move between the rows. Enter opens one, as for any button. */
-export function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
-  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-  if (!step) return;
-  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.row')];
-  const next = rows[rows.indexOf(document.activeElement as HTMLButtonElement) + step];
-  if (next) {
-    event.preventDefault();
-    next.focus();
-  }
-}
 
 interface Props {
   tasks: Row[];

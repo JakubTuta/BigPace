@@ -12,7 +12,7 @@ import {
 } from '../api';
 import { ErrorLine } from '../shared/ErrorLine';
 import { Markdown } from '../shared/Markdown';
-import { moveFocus } from '../tasks/TaskList';
+import { moveFocus } from '../shared/moveFocus';
 
 const kinds: { value: NoteKind; label: string }[] = [
   { value: 'daily', label: 'Daily' },

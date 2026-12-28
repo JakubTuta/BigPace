@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 
 import type { MyPull, NewIssue, Row, Waiting, Waits } from '../api';
 import { Icon, type IconName } from '../shared/Icon';
+import { moveFocus } from '../shared/moveFocus';
 import { reviewKey } from './reviews';
-import { moveFocus } from '../tasks/TaskList';
 
 interface LineProps {
   icon: IconName;
