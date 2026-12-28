@@ -28,6 +28,7 @@ use bigpace_engine::commands;
 use bigpace_engine::detail::{self, Detail, Kind};
 use bigpace_engine::github::Gh;
 use bigpace_engine::marks::TabId;
+use bigpace_engine::newproject;
 use bigpace_engine::newtask::{self, Confirm, Form, NewTask, Options, SetupForm};
 use bigpace_engine::notices;
 use bigpace_engine::overview::{self, Overview};
@@ -72,7 +73,8 @@ fn new_task(app: &AppHandle) {
 fn ask_to_quit(app: &AppHandle) {
     let question = open_store().and_then(|store| {
         let logs = store::data_folder()?.join("logs");
-        notices::quit_question(&store, chat::answering(&store, &logs)?)
+        let answering = chat::answering(&store, &logs)?;
+        notices::quit_question(&store, answering, newproject::drafting(&logs))
     });
     match question {
         Ok(Some(question)) => {

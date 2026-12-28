@@ -288,7 +288,7 @@ fn quitting_while_a_chat_is_answered_is_asked_about() {
     let logs = fixture.logs();
     let pending = fixture.begin(None, "Where?", 1).unwrap();
     assert_eq!(answering(&fixture.store, &logs).unwrap(), 1);
-    let question = crate::notices::quit_question(&fixture.store, 1).unwrap();
+    let question = crate::notices::quit_question(&fixture.store, 1, false).unwrap();
     assert!(question.unwrap().contains("chat"));
     fixture.answer(pending, answers("There."), &Cancel::default());
     assert_eq!(answering(&fixture.store, &logs).unwrap(), 0);

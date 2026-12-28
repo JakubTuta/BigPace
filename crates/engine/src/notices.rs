@@ -147,7 +147,7 @@ pub fn notices(before: &Overview, after: &Overview) -> Vec<Notice> {
 
 /// What to ask before quitting, if that would leave work standing. `answering` is how many
 /// chats are being answered now.
-pub fn quit_question(store: &Store, answering: usize) -> Result<Option<String>> {
+pub fn quit_question(store: &Store, answering: usize, planning: bool) -> Result<Option<String>> {
     let unfinished = store
         .tasks()?
         .iter()
@@ -168,11 +168,13 @@ pub fn quit_question(store: &Store, answering: usize) -> Result<Option<String>> 
     };
     let chats =
         (answering > 0).then_some("A chat is still being answered: quitting loses that answer.");
-    Ok(match (tasks, chats) {
-        (tasks, None) => tasks,
-        (None, Some(chats)) => Some(chats.into()),
-        (Some(tasks), Some(chats)) => Some(format!("{tasks} {chats}")),
-    })
+    let project = planning
+        .then_some("A new project is still being planned: quitting means asking for it again.");
+    let said: Vec<String> = [tasks, chats.map(String::from), project.map(String::from)]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(Some(said.join(" ")).filter(|said| !said.is_empty()))
 }
 
 #[cfg(test)]

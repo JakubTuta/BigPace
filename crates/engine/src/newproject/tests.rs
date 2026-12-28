@@ -159,6 +159,8 @@ fn it_asks_what_it_has_to_then_plans_with_the_answers() {
     ]}));
     let pending = begin(&setting.store, &setting.logs(), setting.form("recipes")).unwrap();
     assert!(drafting(&setting.logs()));
+    let asked = crate::notices::quit_question(&setting.store, 0, drafting(&setting.logs()));
+    assert!(asked.unwrap().unwrap().contains("new project"));
     let draft = setting.run(pending);
     assert_eq!(draft.questions.as_ref().unwrap().len(), 2);
     assert_eq!(draft.plan, None);
