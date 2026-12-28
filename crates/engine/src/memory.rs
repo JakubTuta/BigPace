@@ -10,12 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentRunner, Reach};
 use crate::billing::{self, Pay};
-use crate::commands::COMMENT;
+use crate::commands::{self, COMMENT};
 use crate::errand::{self, Brief, Errand};
 use crate::models::Role;
+use crate::newtask::{self, NewTask};
 use crate::projects;
 use crate::prompts;
-use crate::rules;
+use crate::rules::{self, Rule, Step, When};
 use crate::sandbox::Sandbox;
 use crate::state::State;
 use crate::store::Store;
@@ -49,7 +50,53 @@ pub enum Due {
 #[derive(Deserialize)]
 struct Answer {
     memory: String,
+    #[serde(default)]
+    suggestions: Vec<Offered>,
 }
+
+/// A suggestion as the agent words it.
+#[derive(Deserialize)]
+struct Offered {
+    kind: String,
+    mistake: String,
+    title: String,
+    text: String,
+}
+
+/// How to stop a mistake that happened again although the notes warned of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A tool can catch it: a task adds the check.
+    Check,
+    /// None can: a rule the project's agents are always told.
+    Rule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// 0 until it is saved.
+    #[serde(default)]
+    pub id: u64,
+    pub kind: Kind,
+    /// What happened again.
+    pub mistake: String,
+    /// The task's title, or the rule's name.
+    pub title: String,
+    /// The task's description, or what the rule says.
+    pub text: String,
+    /// Added or dismissed. It is kept so that it isn't suggested again.
+    #[serde(default)]
+    pub answered: bool,
+}
+
+/// The most that wait for an answer at once, and the most that are remembered.
+const MOST_OPEN: usize = 5;
+const MOST_KEPT: usize = 30;
+const LONGEST_MISTAKE: usize = 300;
+/// What a rule's name may have.
+const LONGEST_TITLE: usize = 60;
+const LONGEST_SUGGESTED: usize = 2000;
 
 /// Whether a task is over, as far as there is something to learn from it.
 fn ended(state: &State) -> bool {
@@ -132,13 +179,14 @@ pub fn write(
         choice: None,
         schema: None,
     };
+    let suggested = store.suggestions(&name)?;
     let done: errand::Done<Answer> =
         errand::run(store, sandbox, agent, now, errand, &mut |folder| {
             let commit = folder
                 .head()
                 .with_context(|| format!("could not read {}", project.base))?;
             Ok(Brief {
-                prompt: prompts::memory(&before.text, happened.as_deref()),
+                prompt: prompts::memory(&before.text, happened.as_deref(), &suggested),
                 trusted: commit,
             })
         })?;
@@ -147,7 +195,129 @@ pub fn write(
         let text = shortened(&done.answer.memory);
         store.save_memory(&name, &Memory { text, updated: now })?;
     }
+    // a mistake can only have happened again after a task, where notes had warned of it
+    if happened.is_some() && !before.text.is_empty() {
+        suggest(store, &name, done.answer.suggestions)?;
+    }
     Ok(())
+}
+
+/// Keeps what the agent suggests for the person to answer.
+fn suggest(store: &Store, project: &str, offered: Vec<Offered>) -> Result<()> {
+    let kept = store.suggestions(project)?;
+    let open = kept.iter().filter(|one| !one.answered).count();
+    for offered in offered.into_iter().take(1) {
+        let kind = match offered.kind.as_str() {
+            "check" => Kind::Check,
+            "rule" => Kind::Rule,
+            _ => continue,
+        };
+        let one_line = |text: &str, most| {
+            let words: Vec<&str> = text.split_whitespace().collect();
+            first(&words.join(" "), most).to_string()
+        };
+        let mut suggestion = Suggestion {
+            id: 0,
+            kind,
+            mistake: one_line(&offered.mistake, LONGEST_MISTAKE),
+            title: one_line(&offered.title, LONGEST_TITLE),
+            text: first(offered.text.trim(), LONGEST_SUGGESTED).into(),
+            answered: false,
+        };
+        let known = kept
+            .iter()
+            .any(|one| one.title.eq_ignore_ascii_case(&suggestion.title));
+        let unsaid = [&suggestion.mistake, &suggestion.title, &suggestion.text]
+            .iter()
+            .any(|said| said.is_empty());
+        if unsaid || known || open >= MOST_OPEN {
+            continue;
+        }
+        store.save_suggestion(project, &mut suggestion)?;
+    }
+    // the oldest answered ones make room
+    let kept = store.suggestions(project)?;
+    let over = kept.len().saturating_sub(MOST_KEPT);
+    for one in kept.iter().filter(|one| one.answered).take(over) {
+        store.delete_suggestion(one.id)?;
+    }
+    Ok(())
+}
+
+/// The suggestions that wait for the person.
+pub fn suggestions(store: &Store, project: &str) -> Result<Vec<Suggestion>> {
+    let mut all = store.suggestions(project)?;
+    all.retain(|one| !one.answered);
+    Ok(all)
+}
+
+fn open_one(store: &Store, project: &str, id: u64) -> Result<Suggestion> {
+    suggestions(store, project)?
+        .into_iter()
+        .find(|one| one.id == id)
+        .context("that suggestion was answered already")
+}
+
+pub fn dismiss(store: &Store, project: &str, id: u64) -> Result<()> {
+    let mut suggestion = open_one(store, project, id)?;
+    suggestion.answered = true;
+    store.save_suggestion(project, &mut suggestion)
+}
+
+/// Does what was suggested: saves the rule, or adds the task that makes the check. Returns what
+/// to tell the person.
+pub fn accept(store: &Store, project: &str, id: u64) -> Result<String> {
+    let mut suggestion = open_one(store, project, id)?;
+    let said = match suggestion.kind {
+        Kind::Rule => {
+            let rule = Rule {
+                name: suggestion.title.clone(),
+                description: suggestion.mistake.clone(),
+                text: suggestion.text.clone(),
+                on: true,
+                when: When::Always,
+                steps: vec![
+                    Step::Planning,
+                    Step::Writing,
+                    Step::Review,
+                    Step::ClaudeCode,
+                ],
+                projects: vec![project.into()],
+                ..Rule::default()
+            };
+            rules::save(store, rule)?;
+            "Added to Rules and skills".to_string()
+        }
+        Kind::Check => {
+            let new = NewTask {
+                project: project.into(),
+                title: suggestion.title.clone(),
+                description: suggestion.text.clone(),
+                done_when: vec![
+                    format!("A check fails on this mistake: {}", suggestion.mistake),
+                    "Its message says what to do instead".into(),
+                    "The project's code passes it".into(),
+                ],
+                issue: None,
+                note: String::new(),
+                copy_of: None,
+                from_branch: None,
+                finish: None,
+            };
+            let task = newtask::create(store, new)?;
+            // answered as soon as the task is there, so that Add can't make a second one
+            suggestion.answered = true;
+            store.save_suggestion(project, &mut suggestion)?;
+            // as with a task a chat proposes: it is set up for the person to check
+            if task.state == State::New {
+                commands::set_up(store, task.id)?;
+            }
+            format!("Added the task \"{}\"", task.title)
+        }
+    };
+    suggestion.answered = true;
+    store.save_suggestion(project, &mut suggestion)?;
+    Ok(said)
 }
 
 /// The person's own change to them.

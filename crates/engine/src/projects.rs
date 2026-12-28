@@ -13,6 +13,7 @@ use crate::envfile;
 use crate::errand::{self, Brief, Errand};
 use crate::git::Repo;
 use crate::github;
+use crate::memory::{self, Suggestion};
 use crate::models::Role;
 use crate::newtask::{self, FinishOption};
 use crate::pipeline::one_command;
@@ -322,6 +323,8 @@ pub struct ProjectView {
     /// The notes the app keeps about it, and when they were last written.
     pub memory: String,
     pub memory_updated: Option<String>,
+    /// Ways to stop a mistake that happened again, waiting for the person.
+    pub suggestions: Vec<Suggestion>,
     /// Branches of the folder, and the one "Merge into my integration branch" uses.
     pub branches: Vec<String>,
     pub dev_branch: Option<String>,
@@ -381,6 +384,7 @@ pub fn views(store: &Store) -> Result<Vec<ProjectView>> {
                     .map(|kept| store.when(kept.updated))
                     .transpose()?,
                 memory: kept.map(|kept| kept.text).unwrap_or_default(),
+                suggestions: memory::suggestions(store, &project.name)?,
                 detected,
                 sources,
                 finishes: newtask::choices(&project),

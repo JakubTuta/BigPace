@@ -4328,6 +4328,108 @@ fn what_a_task_taught_is_kept_and_told_to_the_next_agents() {
     assert!(told.contains("- Say things loudly"), "{told}");
 }
 
+/// What the notes writer answers where a mistake happened again.
+fn notes_suggesting(kind: &str, title: &str, text: &str) -> Turn {
+    let mut turn = notes("- Say things loudly");
+    turn.end = AgentEnd::Ok(json!({"memory": "- Say things loudly", "suggestions": [
+        {"kind": kind, "mistake": "It was said quietly again.", "title": title, "text": text}]}));
+    turn
+}
+
+/// A finished task with a lesson, on a project that has notes: the writer runs on it.
+fn learn_again(fixture: &Fixture, turn: Turn) {
+    fixture.change(|task| {
+        task.state = State::Done;
+        task.remembered = false;
+        task.lessons = vec!["the review found: say it louder".into()];
+    });
+    fixture.more(vec![turn]);
+    write_notes(fixture);
+}
+
+fn suggested(fixture: &Fixture) -> Vec<memory::Suggestion> {
+    memory::suggestions(&fixture.store, "demo").unwrap()
+}
+
+#[test]
+fn a_mistake_that_happens_again_is_suggested_as_a_check_to_add_as_a_task() {
+    let fixture = Fixture::new(false, vec![]);
+    // no notes had warned of it, so it can't have happened again
+    let check = || notes_suggesting("check", "Lint quiet speech", "Add the lint rule.");
+    learn_again(&fixture, check());
+    assert!(suggested(&fixture).is_empty());
+
+    learn_again(&fixture, check());
+    let [one] = &suggested(&fixture)[..] else {
+        panic!("one suggestion");
+    };
+    assert_eq!(one.kind, memory::Kind::Check);
+    // nothing is done by itself
+    assert_eq!(fixture.store.tasks().unwrap().len(), 1);
+
+    let said = memory::accept(&fixture.store, "demo", one.id).unwrap();
+    assert_eq!(said, "Added the task \"Lint quiet speech\"");
+    let tasks = fixture.store.tasks().unwrap();
+    let task = tasks.iter().find(|task| task.id != fixture.task).unwrap();
+    assert_eq!(task.description, "Add the lint rule.");
+    assert!(
+        task.done_when
+            .iter()
+            .any(|item| item.contains("It was said quietly again.")),
+        "{:?}",
+        task.done_when
+    );
+    assert!(suggested(&fixture).is_empty());
+    assert!(memory::accept(&fixture.store, "demo", one.id).is_err());
+
+    // answered ones are remembered, and the writer is told of them
+    learn_again(&fixture, check());
+    assert!(suggested(&fixture).is_empty());
+    let prompts = fixture.agent.prompts.borrow();
+    let asked = prompts.last().unwrap();
+    assert!(
+        asked.contains("don't suggest these again:\n- Lint quiet speech"),
+        "{asked}"
+    );
+}
+
+#[test]
+fn a_mistake_no_tool_can_catch_becomes_a_rule_only_when_added() {
+    let fixture = Fixture::new(false, vec![]);
+    fixture
+        .store
+        .save_memory(
+            "demo",
+            &memory::Memory {
+                text: "- Say things loudly".into(),
+                updated: 0,
+            },
+        )
+        .unwrap();
+    learn_again(
+        &fixture,
+        notes_suggesting("rule", "Speak up", "Say every greeting loudly."),
+    );
+    learn_again(
+        &fixture,
+        notes_suggesting("rule", "Be heard", "Never whisper."),
+    );
+    let waiting = suggested(&fixture);
+    assert_eq!(waiting.len(), 2);
+    assert!(fixture.store.rules().unwrap().is_empty());
+
+    memory::dismiss(&fixture.store, "demo", waiting[1].id).unwrap();
+    memory::accept(&fixture.store, "demo", waiting[0].id).unwrap();
+    assert!(suggested(&fixture).is_empty());
+    let [rule] = &fixture.store.rules().unwrap()[..] else {
+        panic!("one rule");
+    };
+    assert_eq!(rule.name, "Speak up");
+    assert_eq!(rule.text, "Say every greeting loudly.");
+    assert_eq!(rule.projects, ["demo"]);
+    assert!(rule.on && rule.when == rules::When::Always);
+}
+
 #[test]
 fn what_somebody_else_wrote_never_gets_into_the_notes() {
     let fixture = Fixture::new(false, vec![]);

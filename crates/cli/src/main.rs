@@ -192,6 +192,16 @@ enum ProjectCommand {
         #[arg(long)]
         off: bool,
     },
+    /// Ways to stop a mistake that happened again although the notes warned of it
+    Suggestions {
+        name: String,
+        /// Do this one: add its rule, or the task that makes its check
+        #[arg(long, value_name = "NUMBER", conflicts_with = "dismiss")]
+        add: Option<u64>,
+        /// Drop this one, so that it isn't suggested again
+        #[arg(long, value_name = "NUMBER")]
+        dismiss: Option<u64>,
+    },
     /// How agents use the project's app on screen: the command that starts it, and where it then
     /// answers
     Screen {
@@ -987,6 +997,29 @@ fn project(store: &Store, command: ProjectCommand) -> Result<()> {
                 match store.notes_of(&name)? {
                     Some(notes) => println!("{notes}"),
                     None => println!("Nothing is kept about {name} yet."),
+                }
+            }
+        }
+        ProjectCommand::Suggestions { name, add, dismiss } => {
+            store.project(&name)?;
+            if let Some(id) = add {
+                println!("{}.", memory::accept(store, &name, id)?);
+            } else if let Some(id) = dismiss {
+                memory::dismiss(store, &name, id)?;
+                println!("Dismissed.");
+            } else {
+                let waiting = memory::suggestions(store, &name)?;
+                if waiting.is_empty() {
+                    println!("Nothing is suggested for {name}.");
+                }
+                for one in waiting {
+                    let kind = match one.kind {
+                        memory::Kind::Check => "a check, as a task",
+                        memory::Kind::Rule => "a rule",
+                    };
+                    println!("{}. {} ({kind})", one.id, one.title);
+                    println!("   Again: {}", one.mistake);
+                    println!("   {}\n", one.text.replace('\n', "\n   "));
                 }
             }
         }

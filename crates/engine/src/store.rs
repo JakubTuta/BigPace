@@ -14,7 +14,7 @@ use crate::billing::Billing;
 use crate::chat::{self, Chat};
 use crate::claude::PlanReading;
 use crate::marks::{self, PartId, TabId};
-use crate::memory::Memory;
+use crate::memory::{Memory, Suggestion};
 use crate::newproject;
 use crate::queue::Queue;
 use crate::reviews::Draft;
@@ -190,7 +190,9 @@ impl Store {
                  project TEXT NOT NULL, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS memory (project TEXT PRIMARY KEY, data TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 data TEXT NOT NULL);",
+                 data TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 project TEXT NOT NULL, data TEXT NOT NULL);",
         )?;
         let store = Self {
             db,
@@ -426,6 +428,49 @@ impl Store {
             .execute("DELETE FROM chats WHERE project = ?1", [name])?;
         self.db
             .execute("DELETE FROM memory WHERE project = ?1", [name])?;
+        self.db
+            .execute("DELETE FROM suggestions WHERE project = ?1", [name])?;
+        Ok(())
+    }
+
+    /// Every suggestion kept about a project, the oldest first, the answered ones too.
+    pub fn suggestions(&self, project: &str) -> Result<Vec<Suggestion>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT id, data FROM suggestions WHERE project = ?1 ORDER BY id")?;
+        let rows = statement.query_map([project], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, data) = row?;
+            let mut suggestion: Suggestion = serde_json::from_str(&data)?;
+            suggestion.id = id as u64;
+            Ok(suggestion)
+        })
+        .collect()
+    }
+
+    /// Saves it, and gives a new one its number.
+    pub fn save_suggestion(&self, project: &str, suggestion: &mut Suggestion) -> Result<()> {
+        let data = serde_json::to_string(suggestion)?;
+        if suggestion.id == 0 {
+            self.db.execute(
+                "INSERT INTO suggestions (project, data) VALUES (?1, ?2)",
+                params![project, data],
+            )?;
+            suggestion.id = self.db.last_insert_rowid() as u64;
+        } else {
+            self.db.execute(
+                "UPDATE suggestions SET data = ?2 WHERE id = ?1",
+                params![suggestion.id as i64, data],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_suggestion(&self, id: u64) -> Result<()> {
+        self.db
+            .execute("DELETE FROM suggestions WHERE id = ?1", [id as i64])?;
         Ok(())
     }
 
