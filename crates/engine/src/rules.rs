@@ -183,6 +183,37 @@ pub fn save(store: &Store, mut rule: Rule) -> Result<Rule> {
     Ok(rule)
 }
 
+/// What the Rules and skills page shows.
+#[derive(Debug, Serialize)]
+pub struct Page {
+    pub rules: Vec<Rule>,
+    /// The ones to add that aren't there yet.
+    pub suggestions: Vec<Rule>,
+    /// How much the rules that are always read take, of `always_limit` characters.
+    pub always_length: usize,
+    pub always_limit: usize,
+    /// The names of the projects a rule can be for.
+    pub projects: Vec<String>,
+}
+
+pub fn page(store: &Store) -> Result<Page> {
+    let rules = store.rules()?;
+    let mut suggestions = suggestions();
+    suggestions.retain(|suggested| {
+        !rules.iter().any(|rule| {
+            rule.name.eq_ignore_ascii_case(&suggested.name)
+                || (suggested.source.is_some() && rule.source == suggested.source)
+        })
+    });
+    Ok(Page {
+        always_length: always_length(&rules),
+        always_limit: ALWAYS_LIMIT,
+        projects: store.projects()?.into_iter().map(|one| one.name).collect(),
+        rules,
+        suggestions,
+    })
+}
+
 /// A few that have been useful, to add with a press. A link is read when it is chosen.
 pub fn suggestions() -> Vec<Rule> {
     let rule = |name: &str, description: &str, text: &str, steps: &[Step]| Rule {
@@ -193,7 +224,7 @@ pub fn suggestions() -> Vec<Rule> {
         steps: steps.to_vec(),
         ..Rule::default()
     };
-    use Step::{Chat, ClaudeCode, Planning, Writing};
+    use Step::{Chat, ClaudeCode, Planning, Review, Writing};
     vec![
         rule(
             "Find the cause before fixing a bug",
@@ -216,7 +247,7 @@ pub fn suggestions() -> Vec<Rule> {
             description: "Anthropic's skill for screens that don't look templated".into(),
             when: When::Fits,
             on: true,
-            steps: vec![Planning, Writing, Chat, ClaudeCode],
+            steps: vec![Planning, Writing, Review, Chat, ClaudeCode],
             source: Some(
                 "https://github.com/anthropics/skills/tree/main/skills/frontend-design".into(),
             ),
@@ -670,5 +701,28 @@ mod tests {
         let skill = read_skill(&suggested).unwrap();
         assert_eq!(skill.rule.name, "frontend-design");
         assert!(!skill.rule.text.is_empty());
+    }
+
+    #[test]
+    fn a_suggestion_already_added_is_not_offered_again() {
+        let (_folder, store) = store();
+        let offered = |store: &Store| -> Vec<String> {
+            let suggested = page(store).unwrap().suggestions;
+            suggested.into_iter().map(|rule| rule.name).collect()
+        };
+        let [cause, short, design] = <[Rule; 3]>::try_from(suggestions()).unwrap();
+        assert_eq!(offered(&store).len(), 3);
+
+        save(&store, cause).unwrap();
+        // a skill that was read takes its own name: it is known by where it came from
+        let read = Rule {
+            name: "frontend-design".into(),
+            description: "screens".into(),
+            text: "do it well".into(),
+            ..design
+        };
+        save(&store, read).unwrap();
+        assert_eq!(offered(&store), [short.name]);
+        assert!(page(&store).unwrap().always_length > 0);
     }
 }

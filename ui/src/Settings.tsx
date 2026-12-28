@@ -23,6 +23,7 @@ import { effortNames } from './effort';
 import { autoMergeHint, finishes } from './finish';
 import { Icon } from './Icon';
 import { Instructions } from './Instructions';
+import { Rules } from './Rules';
 import { Servers } from './Servers';
 import { Switch } from './Switch';
 
@@ -30,6 +31,7 @@ const sections = [
   'Billing',
   'Task defaults',
   'Your instructions',
+  'Rules and skills',
   'Starting point',
   'Models',
   'Risky areas',
@@ -707,6 +709,7 @@ export function Settings({ shown, fixing, onShown }: Props) {
             />
           </>
         )}
+        {section === 'Rules and skills' && <Rules />}
         {page && section === 'Starting point' && (
           <>
             <div className="panel-head">

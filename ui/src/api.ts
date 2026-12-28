@@ -655,6 +655,51 @@ export function finishSetup(): Promise<void> {
   return invoke('finish_setup');
 }
 
+export type RuleStep = 'planning' | 'writing' | 'review' | 'chat' | 'claude_code';
+
+/** A rule or a skill kept in the app. */
+export interface Rule {
+  /** 0 until it is saved. */
+  id: number;
+  name: string;
+  description: string;
+  text: string;
+  on: boolean;
+  /** Whether it is read every time, or opened by an agent where it fits. */
+  when: 'always' | 'fits';
+  steps: RuleStep[];
+  /** None means every project. */
+  projects: string[];
+  /** The other files of an imported skill. */
+  files: Record<string, string>;
+  source: string | null;
+}
+
+export interface RulesPage {
+  rules: Rule[];
+  suggestions: Rule[];
+  always_length: number;
+  always_limit: number;
+  projects: string[];
+}
+
+export function readRules(): Promise<RulesPage> {
+  return invoke<RulesPage>('read_rules');
+}
+
+export function saveRule(rule: Rule): Promise<RulesPage> {
+  return invoke<RulesPage>('save_rule', { rule });
+}
+
+export function removeRule(id: number): Promise<RulesPage> {
+  return invoke<RulesPage>('remove_rule', { id });
+}
+
+/** A skill from a folder or a GitHub link, not saved yet. */
+export function readSkill(from: string): Promise<{ rule: Rule; left_out: string[] }> {
+  return invoke('read_skill', { from });
+}
+
 export function readSettings(): Promise<SettingsPage> {
   return invoke<SettingsPage>('read_settings');
 }

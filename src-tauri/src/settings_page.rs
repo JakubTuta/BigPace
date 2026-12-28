@@ -8,6 +8,7 @@ use bigpace_engine::claude::{self, ClaudeCli};
 use bigpace_engine::mcp::{self, RemoteTool};
 use bigpace_engine::models::{self, ModelRow};
 use bigpace_engine::notes;
+use bigpace_engine::rules::{self, Imported, Rule};
 use bigpace_engine::settings::{self, McpServer, Settings};
 use bigpace_engine::store::Spend;
 use bigpace_engine::system::{self, Tool};
@@ -41,6 +42,36 @@ pub fn read_settings(app: AppHandle) -> Result<Page, String> {
             documents_notes: notes::folder(&Default::default(), &documents),
         })
     })())
+}
+
+#[tauri::command(async)]
+pub fn read_rules() -> Result<rules::Page, String> {
+    said(open_store().and_then(|store| rules::page(&store)))
+}
+
+/// Returns the page as it then is, as removing one does.
+#[tauri::command(async)]
+pub fn save_rule(rule: Rule) -> Result<rules::Page, String> {
+    said((|| {
+        let store = open_store()?;
+        rules::save(&store, rule)?;
+        rules::page(&store)
+    })())
+}
+
+#[tauri::command(async)]
+pub fn remove_rule(id: u64) -> Result<rules::Page, String> {
+    said((|| {
+        let store = open_store()?;
+        store.delete_rule(id)?;
+        rules::page(&store)
+    })())
+}
+
+/// A skill from a folder or a link, to be read before it is saved.
+#[tauri::command(async)]
+pub fn read_skill(from: String) -> Result<Imported, String> {
+    said(rules::read_skill(&from))
 }
 
 /// What a connected server offers, for its tools to be ticked.

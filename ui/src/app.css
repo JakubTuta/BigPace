@@ -760,18 +760,21 @@ code {
   font-family: var(--font-display);
 }
 
-.quit {
+.quit,
+.confirm {
   width: 480px;
 }
 
-.quit[open] {
+.quit[open],
+.confirm[open] {
   display: flex;
   flex-direction: column;
   gap: var(--space-16);
   padding: var(--space-28) var(--space-32);
 }
 
-.quit p {
+.quit p,
+.confirm p {
   color: var(--text-secondary);
   font: var(--type-body);
 }
@@ -1538,7 +1541,8 @@ code {
 
 /* questions about a project */
 .instructions textarea,
-.new-project textarea {
+.new-project textarea,
+.rule-editor textarea {
   width: 100%;
   padding: var(--space-12) 14px;
   border: 1px solid var(--line-field);
@@ -1550,7 +1554,8 @@ code {
 }
 
 .instructions textarea:focus-visible,
-.new-project textarea:focus-visible {
+.new-project textarea:focus-visible,
+.rule-editor textarea:focus-visible {
   outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
@@ -2873,3 +2878,63 @@ code {
   flex: 1;
   min-width: 200px;
 }
+
+/* rules and skills */
+.rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rules li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-8) 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.rule-about {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-field);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.rule-switch {
+  display: flex;
+  flex: 0 0 auto;
+  border-radius: 12px;
+}
+
+.settings .rules-ready {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.settings .rule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+.rule-editor > .back {
+  align-self: flex-start;
+}
+
+.rule-editor textarea {
+  height: 320px;
+}
+
+.ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12) var(--space-24);
+}
+

@@ -5,6 +5,8 @@ import type {
   Detail,
   Overview,
   Project,
+  Rule,
+  RulesPage,
   Waits,
   SettingsPage,
   TaskOptions,
@@ -312,7 +314,60 @@ function newProject() {
   };
 }
 
+const rule = (part: Partial<Rule>): Rule => ({
+  id: 0,
+  name: '',
+  description: '',
+  text: '',
+  on: true,
+  when: 'always',
+  steps: ['planning', 'writing', 'review', 'chat', 'claude_code'],
+  projects: [],
+  files: {},
+  source: null,
+  ...part,
+});
+
+const design = 'https://github.com/anthropics/skills/tree/main/skills/frontend-design';
+
+const rulesPage: RulesPage = {
+  rules: [
+    rule({
+      id: 1,
+      name: 'Find the cause before fixing a bug',
+      description: 'For bug fixes: reproduce it, name the cause, then fix',
+      text: 'When the task fixes something broken: reproduce it first.',
+      steps: ['planning', 'writing', 'claude_code'],
+    }),
+    rule({
+      id: 2,
+      name: 'frontend-design',
+      description: 'Visual design when building or reshaping a screen',
+      text: 'Choose a direction before writing any markup.',
+      when: 'fits',
+      projects: ['shop'],
+      files: { 'LICENSE.txt': 'the licence' },
+      source: design,
+    }),
+  ],
+  suggestions: [
+    rule({
+      name: 'Short answers',
+      description: 'Answers without preamble or recap',
+      text: 'Answer in as few words as carry the meaning.',
+      steps: ['chat', 'claude_code'],
+    }),
+  ],
+  always_length: 640,
+  always_limit: 8000,
+  projects: ['shop', 'blog'],
+};
+
 export const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
+  read_rules: () => rulesPage,
+  save_rule: () => rulesPage,
+  remove_rule: () => rulesPage,
+  read_skill: () => ({ rule: { ...rulesPage.rules[1], id: 0 }, left_out: ['scripts/check.py'] }),
   setup_needed: () => false,
   refresh_usage: () => null,
   overview: () => overview,

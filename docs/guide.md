@@ -72,6 +72,18 @@ What you want of agents, without committing it anywhere:
 
 Agents follow them along with the repository's files. Where they disagree, your project's list goes first, then the repository, then your list for every project. Nothing is remembered unless you tick it. From the command line: `bigpace instructions`, and `--remember` on `task changes`, `task answer` and `task run --note`.
 
+## Rules and skills
+
+**Settings > Rules and skills** holds more that agents are told, each entry for the steps and projects you choose:
+
+- **When:** **Always** puts it in the instructions of those steps. **When it fits** lists it by name and description, and an agent opens it if its work calls for it.
+- **For:** planning, writing (the tests and the code), review, chat, and the message of **Copy for Claude Code**.
+- **Projects:** all of them, or the ones you tick.
+
+**Write one**, read a skill from a folder or a GitHub link, or add one of the suggestions. You see the text before it is saved, and the app keeps its own copy, so a later change by its author doesn't reach your agents. A skill's Markdown and data files come with it; scripts don't.
+
+Every rule that is always read costs every run, so together they can hold 8,000 characters. An entry with a switch off is kept and not read. You don't need a rule for documentation: see [Looking things up](#looking-things-up).
+
 ## What agents remember
 
 The app keeps notes about each project: how the code is laid out, its conventions and traps, and what agents got wrong before. Every agent of the project reads them.
@@ -242,6 +254,7 @@ Today lists open pull requests in your projects that ask for your review, direct
 | Billing | claude.ai plan or API credits, see below |
 | Task defaults | Plan approval, fix rounds, when it's done, tasks at once |
 | Your instructions | What you want of the agents of every project |
+| Rules and skills | More for chosen steps and projects, written or read from a skill, see [above](#rules-and-skills) |
 | Starting point | How you like to start a project: rules, tools and commands, read by **New project** |
 | Models | Which model each role gets, by task size. Choose one to always use it for a step; you can still change it on a task |
 | Risky areas | Topics that make a plan wait for you, such as payments or sign-in |
