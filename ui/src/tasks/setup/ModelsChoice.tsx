@@ -1,5 +1,5 @@
 import type { Effort, Model, Models, SetupForm } from '../../api';
-import { effortNames } from '../../shared/effort';
+import { effortNames } from '../../shared/models';
 import { Choice } from './Choice';
 import { usual, type ChoiceProps } from './values';
 

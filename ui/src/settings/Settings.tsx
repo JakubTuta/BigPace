@@ -20,7 +20,7 @@ import {
 import { ErrorLine } from '../shared/ErrorLine';
 import { ApiKey } from '../shared/ApiKey';
 import { BillingChoice } from '../shared/BillingChoice';
-import { effortNames } from '../shared/effort';
+import { effortNames } from '../shared/models';
 import { autoMergeHint, finishes } from '../shared/finish';
 import { Icon } from '../shared/Icon';
 import { Instructions } from '../shared/Instructions';

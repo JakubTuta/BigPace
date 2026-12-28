@@ -19,10 +19,9 @@ import {
   type NewProjectView,
   type Planned,
 } from '../../api';
-import { modelNames } from '../../chat/Chat';
-import { effortNames } from '../../shared/effort';
 import { ErrorLine } from '../../shared/ErrorLine';
 import { Icon } from '../../shared/Icon';
+import { effortNames, modelNames } from '../../shared/models';
 import { usePoll } from '../../shared/usePoll';
 
 const WORKING_MS = 1500;
