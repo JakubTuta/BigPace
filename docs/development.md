@@ -26,7 +26,7 @@ cargo clippy --all-targets
 cargo test
 ```
 
-None of these needs the sandbox or uses your Claude plan: agents, the sandbox and GitHub are replaced by stand-ins (`FakeAgent`, `LocalSandbox`, `FakeForge`). GitHub Actions runs the same on Windows, for every pull request and every push to `main`.
+None of these needs the sandbox or uses your Claude plan: agents, the sandbox and GitHub are replaced by stand-ins (`FakeAgent`, `LocalSandbox`, `FakeForge`). GitHub Actions runs the same on Windows, for every pull request and every push to `main`, and there a clippy warning fails the run.
 
 After changing `scripts/sandbox/`, rebuild the sandbox and check that it still holds. This restarts the `bigpace` distribution, so let running tasks finish first.
 
@@ -35,6 +35,8 @@ bash scripts/sandbox/provision.sh
 wsl.exe -d bigpace --exec bash -s < scripts/sandbox/verify.sh
 cargo test -- --ignored
 ```
+
+The last line runs the tests that need the real thing. One of them runs an agent, which uses a little of your Claude plan, and one needs `gh` signed in.
 
 See [sandbox.md](sandbox.md) for what the check covers.
 

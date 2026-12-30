@@ -1,7 +1,7 @@
 # Big Pace: architecture and decisions
 
 **Status:** the desktop app is built, with GitHub follow-up, review drafts and meeting notes. Next: about five real tasks, tune, then daily use.
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-31
 
 ## 1. Purpose
 
@@ -11,7 +11,7 @@ A personal Windows app that takes coding tasks from boards, puts Claude agents t
 
 **Later:** Jira or Linear, light theme.
 
-**Out:** client presentations, local app runner, secrets vault, calendar integration, local models, parallel peer agents on one task.
+**Out:** client presentations, running your apps for you (agents do start a web app to try a change), secrets vault, calendar integration, local models, parallel peer agents on one task.
 
 ## 2. How a task runs
 
@@ -32,7 +32,7 @@ Each agent step is its own `claude -p` process. Code decides what comes next.
 
 - **What one step hands the next.** The plan names the files and lines that matter, which the app puts into the later prompts, and each agent's report goes to the next. The reviewer gets the files, not the planner's opinion of them ([0046](decisions/0046-agents-hand-on-what-they-read.md)). Its diff names every changed file, with whole patches up to 120,000 bytes.
 - **A later round** of the implementer or the reviewer goes on with its conversation where that is recent and the model is the same ([0055](decisions/0055-a-later-round-goes-on-with-the-conversation.md)).
-- **Projects without tests** run either with no test gate (a warning on every task, so nothing merges by itself) or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
+- **Projects without tests** run either with no test gate (a warning on every task, which holds back "Merge when checks pass") or with a first task that sets tests up and waits for me to allow the command ([0025](decisions/0025-project-tests-and-scout.md)).
 - **Queues and scheduled start** hold a task back until the one before it has merged, or until a time ([0023](decisions/0023-queues-and-schedules.md)).
 - **Changes to an open PR** go through steps 6 to 8 again. With **Tests need to change too**, the tester goes first, and its tests may pass or fail at the start ([0033](decisions/0033-tests-in-change-requests.md)). Without it, a change that only touched tests stops at *Needs you*.
 - **Task types.** Tests-first suits features and bug fixes. For refactors, styling, docs and dependency updates no new tests are asked for, unless the planner says so. Existing tests must keep passing.
@@ -64,7 +64,7 @@ The usual choice. Setup suggests a model for each phase, going by this, and I ca
 
 Setup and the scout run at medium. `max` is never suggested.
 
-Six agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), and the **chat** agent (the model and effort you choose) talks with you about a project and proposes tasks ([0063](decisions/0063-chats-that-end-in-tasks.md)), and the **new-project** agent (yours to choose too) turns an idea into a project's rules and first tasks ([0064](decisions/0064-new-projects-from-an-idea.md)).
+Six agents are no step of a task. The **memory** agent (Sonnet) rewrites a project's notes by itself. The others run once and on request: the **scout** (Haiku) suggests a project's check commands, the **notes** agent (Haiku) words a meeting note ([section 7](#7-meeting-notes)), the **review** agent (Opus, high effort) drafts your review of a teammate's pull request ([section 6](#6-reviews-you-owe)), the **chat** agent (the model and effort you choose) talks with you about a project and proposes tasks ([0063](decisions/0063-chats-that-end-in-tasks.md)), and the **new-project** agent (yours to choose too) turns an idea into a project's rules and first tasks ([0064](decisions/0064-new-projects-from-an-idea.md)).
 
 ## 3. Code layout
 
@@ -78,7 +78,7 @@ crates/engine/      all logic, no UI
   takeover.rs       brings the unfinished work of a task to your repository
   handoff.rs        writes a task out as one message to paste into Claude Code
   lookover.rs       the copy of a change that is read in VS Code, and the edits sent back
-  worker.rs         runs up to two tasks, waits out limits, passes on stop and pause
+  worker.rs         runs tasks (two at once unless set), waits out limits, passes on stop and pause
   commands.rs       what a person can do to a task; changes the database only
   actions.rs        the app's buttons, turned into commands
   overview.rs detail.rs tabs.rs   what the app shows: the list, and one task's card and tabs
@@ -95,6 +95,13 @@ crates/engine/      all logic, no UI
   today.rs          what waits for you, across projects
   notes.rs          meeting notes: the facts, the files and when they are due (notes/)
   errand.rs         one agent run outside any task (scout, notes, review)
+  newproject.rs     a new project from an idea
+  rules.rs skills.rs  rules and skills kept in the app, and the project's own skills
+  format.rs         the project's formatter, run on what agents write
+  screen.rs         using a project's app on screen
+  envfile.rs tools.rs  the test env file, and the toolchains a project asks for
+  stats.rs          what each agent run used
+  runtime.rs        puts the engine together for the app and the command line
   github.rs         everything that reaches GitHub, through `gh` and `git`; tests fake it (github/)
   billing.rs settings.rs system.rs   what pays, the app's settings, the system check
   claude.rs         runs Claude and checks each run; agent.rs is the interface tests fake
@@ -145,8 +152,8 @@ claude -p --output-format stream-json --verbose
   --tools <by role>
   --permission-prompts none
   --append-system-prompt-file <role prompt + project instructions>
-  --settings <opens this task's folders>   planner, tester, implementer, reviewer
-  --permission-mode auto                   planner, tester, implementer, reviewer
+  --settings <opens this task's folders>   planner, tester, implementer, reviewer, chat
+  --permission-mode auto                   planner, tester, implementer, reviewer, chat
   --json-schema <schema>                   every role
   --resume <session-id>                    when continuing
   --input-format stream-json               where the app serves tools
@@ -155,7 +162,7 @@ claude -p --output-format stream-json --verbose
 
 | Role | Tools |
 |---|---|
-| Setup, scout, review, memory | `Read,Grep,Glob` |
+| Setup, scout, review, memory, new-project | `Read,Grep,Glob` |
 | Planner, reviewer, chat | `Read,Grep,Glob,Bash` ([0056](decisions/0056-the-planner-and-the-reviewer-run-commands.md)) |
 | Tester, implementer | `Read,Grep,Glob,Edit,Write,Bash` |
 | Notes | none |
@@ -168,13 +175,15 @@ claude -p --output-format stream-json --verbose
 
 **The person's own instructions**, for all projects and for one, are kept by the app and passed the same way. Only the person adds to them ([0050](decisions/0050-your-own-instructions.md)).
 
+**Rules and skills** the person keeps in the app go to the steps and projects each is for: one read always is part of the instructions, the others are listed and opened like a project's skills ([0070](decisions/0070-rules-and-skills-are-kept-in-the-app.md)).
+
 **Notes about a project** are the app's: a Sonnet run with read-only tools rewrites them after a task ends, never from text others wrote, and every agent is given them ([0062](decisions/0062-the-app-keeps-notes-about-a-project.md)).
 
 **Trusted projects.** Their agents' commands may reach the sites they name, checked by auto mode. No flag above changes: `bigpace-task` mounts a second managed settings file for those runs ([0059](decisions/0059-trusted-projects.md)).
 
 **Dependencies.** The implementer's commands have no network unless the project is trusted. Where the project has a setup command, the app serves a tool that runs it, with package registries only ([0057](decisions/0057-the-implementer-installs-what-it-adds.md)).
 
-**Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer, review and question also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)).
+**Looking things up** is off unless a project turns it on. Then planner, tester, implementer, reviewer, review and chat also get `WebSearch` and three documentation tools. The app serves those itself over the run's own input, so nothing in the sandbox needs network and no flag above changes. Only sites listed in Settings can be read ([0045](decisions/0045-the-app-looks-things-up-for-agents.md)). After planning, the app also asks Context7 itself about the libraries the planner names, and gives the answers to the tester, the implementer and the reviewer ([0071](decisions/0071-the-app-looks-up-the-documentation-a-plan-needs.md)).
 
 **Connected servers** are remote MCP servers the person added in Settings. The app is their client and serves the ticked tools of those a project turns on the same way, never one the server says changes something, and none to the review of a teammate's pull request ([0048](decisions/0048-connected-servers.md)).
 
@@ -184,7 +193,7 @@ claude -p --output-format stream-json --verbose
 
 | From | Rule | If not |
 |---|---|---|
-| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; no MCP servers, or only the ones the app itself serves to this run | Kill, task *Blocked* |
+| Start event | `apiKeySource` is `none` on the plan, `ANTHROPIC_API_KEY` on API credits; tools match the role; the sandbox is on; no MCP servers, or only the ones the app itself serves to this run | Kill, task *Blocked* |
 | Rate limit event | `isUsingOverage` is `false`; store usage and reset times | Kill, task *Blocked* |
 | Result event | Read `is_error`; `subtype` says `success` even on failure | Treat as failed step |
 
@@ -236,12 +245,11 @@ Agents **and** the app's check runs happen only inside a dedicated WSL2 distribu
 | Option | Rule |
 |---|---|
 | **Open PR, I merge** (default) | Always available |
-| Merge when checks pass | `gh pr merge --auto` where the repo allows it and has required checks; otherwise the app merges once CI passes. Not where the checks can't be relied on: no tests, a missed test, checks that already failed on my own branch, or a change to how checks run ([0040](decisions/0040-what-you-chose-is-what-happens.md)) |
-| Merge into `dev/<me>` | PR targets that branch; the app merges once checks pass |
+| Merge when checks pass | `gh pr merge --auto` where the repo allows it and has required checks; otherwise the app merges once CI passes. Not where the checks can't be relied on: no tests, a missed test, checks that already failed on my own branch, or a change to how checks run ([0040](decisions/0040-what-you-chose-is-what-happens.md)). A risky path holds it back only where the app confirmed the setup ([0059](decisions/0059-trusted-projects.md)) |
+| Merge into `dev/<me>` | PR targets that branch; the app merges once checks pass, whatever the task's warnings ([0075](decisions/0075-warnings-do-not-hold-the-integration-branch.md)) |
 | Keep branch, no PR | Always available |
 
 - The app pushes from Windows with my `git` and `gh` logins. It never forces a push.
-- Auto-merge is also withheld when the change edits how checks run.
 - When the app merges, into the base or into `dev/<me>`, it merges only the commit it pushed after review, only if the PR still targets that branch, and never over a reviewer's request for changes. It has to be running.
 - Text that agents or issues wrote can't mention anyone or close an issue: such references are shown as code.
 - A PR task starts from GitHub's copy of the base branch, not the local one. One that starts from a branch of mine takes that branch as it is on this PC, and never writes to it.
@@ -262,13 +270,13 @@ GitHub's free plan has no protected branches or required reviewers on private re
 
 ## 6. Reviews you owe
 
-Open PRs in my projects that request my review are listed with the new issues ([0034](decisions/0034-review-drafts.md)).
+Open PRs in my projects that request my review are listed on the Today page, under **Reviews for you** ([0034](decisions/0034-review-drafts.md)).
 
 | | |
 |---|---|
 | Reading | The PR's commits are fetched and copied into a sandbox folder. Nothing of them is run |
 | Agent | Read-only tools. Title, description and diff are passed as a quote |
-| Instructions | The project's `CLAUDE.md` as it was where the PR left the base branch, never the PR's own |
+| Instructions | The project's instructions as they were where the PR left the base branch, never the PR's own. Also my instructions, the rules for review and the notes about the project |
 | Result | Summary, findings by file, questions. Kept in the database, marked when the PR has changed |
 | Posting | None. I copy what I agree with |
 
@@ -286,8 +294,6 @@ Daily, weekly and monthly notes on what was done, what is left and what holds wo
 ## 8. What's next
 
 Built in order: a sandbox, one task from the command line, waiting and resume, GitHub, then the desktop app. Now: about five real tasks and tuning models, rounds and the parallel limit, then daily use on company repositories.
-
-**Planned**, as [GitHub issues](https://github.com/JakubTuta/BigPace/issues) that Big Pace works on itself ([0035](decisions/0035-big-pace-works-on-itself.md)): a "Today" page.
 
 **Ideas, not decided:**
 - Recurring tasks, such as weekly dependency updates (put off).

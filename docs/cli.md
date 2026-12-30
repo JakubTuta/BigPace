@@ -1,6 +1,8 @@
 # Command line
 
-Everything the app does with projects and tasks can also be done from a terminal. The app and the command line share their data.
+Projects and tasks can also be worked with from a terminal. The app and the command line share their data.
+
+Some things only the app does, among them: removing a project; its risky paths, test environment file, own choices and connected tools; a new project from an idea; editing or duplicating a task; changing what setup suggests; queues and schedules; rules, settings and meeting notes.
 
 Build it once, in the Big Pace folder:
 

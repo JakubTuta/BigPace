@@ -27,7 +27,7 @@ It also helps with the rest of the day:
 
 - Windows 11 or 10 with WSL2 (`wsl --install`, then restart)
 - [Git for Windows](https://git-scm.com/download/win), which includes Git Bash
-- To build the app: [Rust](https://rustup.rs) (let it install the Microsoft C++ Build Tools when it asks) and [Node.js](https://nodejs.org) 22 or newer
+- To build the app: [Rust](https://rustup.rs) (let it install the Microsoft C++ Build Tools when it asks) and [Node.js](https://nodejs.org) 22.12 or newer
 - A claude.ai plan (Pro or Max), or API credits
 - For projects on GitHub: the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`
 
@@ -87,6 +87,6 @@ Run these in the Big Pace folder.
 ## More
 
 - [Guide](docs/guide.md): projects, tasks, pull requests, reviews, queues, notes and settings
-- [Command line](docs/cli.md): everything from a terminal
+- [Command line](docs/cli.md): working from a terminal
 - [Working on Big Pace](docs/development.md): building and testing
 - [How it works](docs/architecture.md), the [sandbox](docs/sandbox.md) and the [decisions](docs/decisions/)

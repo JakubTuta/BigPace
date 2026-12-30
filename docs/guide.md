@@ -19,10 +19,10 @@ GitHub is read every five minutes and when you come back to the window. The comm
 
 A project is a git repository on your computer. On **Projects**, **Add project** takes its folder and shows the commands it found to set it up, test it and check it. You confirm them. **Run once** tries one in the sandbox.
 
-- **No test command?** Either the first task sets tests up and asks you to allow the command before it is used, or tasks run with no test gate. Those carry a warning and the app never merges them by itself.
+- **No test command?** Either the first task sets tests up and asks you to allow the command before it is used, or tasks run with no test gate. Those carry a warning: **Merge when checks pass** leaves the merge to you, but **Merge into my integration branch** still merges them.
 - **Not sure of the commands?** **Ask scout** has an agent read the project and suggest them. You still confirm.
 - **Branches:** which branch tasks start from, and your integration branch if you use one.
-- **Risky paths:** a change there is pointed out to you, and is never merged by itself.
+- **Risky paths:** a change there is pointed out to you. It holds back **Merge when checks pass** only where the app confirmed the setup itself, as in a [trusted project](#trusted-projects).
 - **Only for this project:** what happens when a task is done, plan approval and fix rounds, where they differ from Settings.
 - **Test environment file:** if tests read a file git ignores, such as `.env.test`, name it here. Each task gets a copy that is never committed. Agents can read it, so **test values only, never real secrets**.
 - **Remove project** leaves the folder and its branches alone.
@@ -178,13 +178,13 @@ The task's Timeline shows each call. Add only servers you trust: the app can't c
 |---|---|
 | **Run setup** | An agent suggests size, plan or not, whether new tests are needed, and a model for each phase. The **Setup** tab shows it, with every choice open to change: effort, fix rounds, **When it's done**, or when to start (now, in a queue, at a time, or after your usage limit resets). Normal and Critical tasks are planned by Opus unless you switch the plan off. Press **Confirm and start** when it suits you |
 | **Approve plan** | Or ask for another one. A task that setup finds obvious can do without a plan |
-| **Needs you** | The task says why: a question, failing tests after all rounds, a test two agents disagree about, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and the app won't merge it by itself |
+| **Needs you** | The task says why: a question, failing tests after all rounds, a test two agents disagree about, and so on. Answer, or try again with a note on what to do differently. Where the tester wrote no tests it says why, and you can **Skip tests**: the checks and the review still run. If it had meant to write one, or the project has none, the pull request says so and **Merge when checks pass** leaves the merge to you |
 
 While a task works:
 
 - The agents that plan and review may run commands in the sandbox. Only the ones that write tests and code change anything.
 - The implementer can install a dependency it adds. It runs the project's setup command, which reaches package registries only.
-- For a Small or Normal task, one agent writes the change and its tests. The app then puts the old code back under the new tests, which must fail there, and runs changed tests as they were. What it can't prove is a warning starting with **tests:**, and such a change isn't merged by itself.
+- For a Small or Normal task, one agent writes the change and its tests. The app then puts the old code back under the new tests, which must fail there, and runs changed tests as they were. What it can't prove is a warning starting with **tests:**, and **Merge when checks pass** leaves such a change to you.
 - A Critical task has a tester of its own, which writes the tests first. The implementer may not change them. A test it disputes, or a review finding about a test, goes back to the tester.
 - A review that passes may still name small things. Those in code are fixed once before the task ends. If that goes wrong, you get the change that passed, and the **Timeline** says so.
 - A second round goes on where the first left off, so it doesn't read everything again.
@@ -227,8 +227,8 @@ The card on top says where the task is and holds what you can do about it. It is
 | Choice | What happens |
 |---|---|
 | Open a pull request (the usual one on GitHub) | You merge |
-| Merge when checks pass | Merged into the base branch once CI passes. GitHub does it where auto-merge is allowed and the branch has required checks; otherwise Big Pace does, while it is running. Size and risky areas don't stop it. It is left to you where the checks can't be relied on: no tests, a missed test, or a change to how checks run |
-| Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. The branch is kept up to date: before each such task, GitHub merges the base branch into it. On a conflict, or if GitHub refuses, the task starts from the branch as it is and says so. You bring that branch to `main` when you like |
+| Merge when checks pass | Merged into the base branch once CI passes. GitHub does it where auto-merge is allowed and the branch has required checks; otherwise Big Pace does, while it is running. Size and risky areas don't stop it. It is left to you where the checks can't be relied on (no tests, a missed test, a change to how checks run), where a reviewer asked for changes, and, if the app confirmed the setup, where a risky path changed |
+| Merge into my integration branch | The pull request goes into `dev/<you>`, and the app merges it once CI passes. The branch is kept up to date: before each such task, GitHub merges the base branch into it. On a conflict, or if GitHub refuses, the task starts from the branch as it is and says so. Warnings don't hold this merge back: a change with no tests, a missed test, edited check configuration or a risky path is merged too. It is left to you only where the pull request was changed on GitHub or a reviewer asked for changes. You bring that branch to `main` when you like |
 | Keep the branch, no PR | The branch is in your repository |
 
 ### Queues and schedules
