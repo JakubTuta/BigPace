@@ -1,17 +1,20 @@
 import { useState } from 'react';
 
-import { setStartAtLogin } from '../api';
+import { setDesktopShortcut, setStartAtLogin } from '../api';
 import { ErrorLine } from '../shared/ErrorLine';
 import { Switch } from '../shared/Switch';
 import { Page, type StepProps } from './Page';
 
 interface StartupProps extends StepProps {
   atLogin: boolean;
-  onChoose: (atLogin: boolean) => void;
+  onAtLogin: (atLogin: boolean) => void;
+  shortcut: boolean;
+  onShortcut: (shortcut: boolean) => void;
 }
 
-/** On to begin with, and nothing is changed before Continue. */
-export function StartupStep({ step, atLogin, onChoose, onBack, onNext }: StartupProps) {
+/** Both on to begin with, and nothing is changed before Continue. */
+export function StartupStep(props: StartupProps) {
+  const { step, atLogin, onAtLogin, shortcut, onShortcut, onBack, onNext } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const apply = async () => {
@@ -19,6 +22,7 @@ export function StartupStep({ step, atLogin, onChoose, onBack, onNext }: Startup
     setError(null);
     try {
       await setStartAtLogin(atLogin);
+      await setDesktopShortcut(shortcut);
       onNext();
     } catch (reason) {
       setError(String(reason));
@@ -39,7 +43,13 @@ export function StartupStep({ step, atLogin, onChoose, onBack, onNext }: Startup
           name="Start at login"
           hint="So queued tasks keep moving"
           on={atLogin}
-          onChange={onChoose}
+          onChange={onAtLogin}
+        />
+        <Switch
+          name="Desktop shortcut"
+          hint="To open the app from your desktop"
+          on={shortcut}
+          onChange={onShortcut}
         />
         <ErrorLine error={error} />
       </div>

@@ -14,6 +14,7 @@ import { ToolsStep } from './ToolsStep';
 export function Setup({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [atLogin, setAtLogin] = useState(true);
+  const [shortcut, setShortcut] = useState(true);
   const [added, setAdded] = useState<Found | null>(null);
   const [error, setError] = useState<string | null>(null);
   const back = () => setStep(step - 1);
@@ -42,7 +43,15 @@ export function Setup({ onDone }: { onDone: () => void }) {
       {step === 0 && <ToolsStep step={step} onNext={next} />}
       {step === 1 && <SignInStep step={step} onBack={back} onNext={next} />}
       {step === 2 && (
-        <StartupStep step={step} atLogin={atLogin} onChoose={setAtLogin} onBack={back} onNext={next} />
+        <StartupStep
+          step={step}
+          atLogin={atLogin}
+          onAtLogin={setAtLogin}
+          shortcut={shortcut}
+          onShortcut={setShortcut}
+          onBack={back}
+          onNext={next}
+        />
       )}
       {step === 3 && (
         <FirstProjectStep

@@ -15,3 +15,6 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-winrt-notification = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

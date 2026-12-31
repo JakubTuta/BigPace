@@ -11,6 +11,7 @@ mod notify;
 mod project_page;
 mod reviews_page;
 mod settings_page;
+mod shortcut;
 mod startup;
 mod today_page;
 mod tray;
@@ -460,6 +461,7 @@ fn main() {
             settings_page::read_skill,
             settings_page::server_tools,
             settings_page::set_start_at_login,
+            settings_page::set_desktop_shortcut,
             settings_page::check_sign_in,
             settings_page::api_key_saved,
             settings_page::save_api_key,

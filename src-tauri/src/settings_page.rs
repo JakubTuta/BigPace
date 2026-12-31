@@ -14,9 +14,9 @@ use bigpace_engine::store::Spend;
 use bigpace_engine::system::{self, Tool};
 use bigpace_engine::worker::now;
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
-use crate::{attempt, notes_page, open_store, said, startup};
+use crate::{attempt, notes_page, open_store, said, shortcut, startup};
 
 #[derive(Serialize)]
 pub struct Page {
@@ -107,6 +107,11 @@ pub fn finish_setup() -> Result<(), String> {
 #[tauri::command(async)]
 pub fn set_start_at_login(on: bool) -> Result<bool, String> {
     said(startup::set(on).map(|()| startup::enabled()))
+}
+
+#[tauri::command(async)]
+pub fn set_desktop_shortcut(app: AppHandle, on: bool) -> Result<(), String> {
+    attempt(|| shortcut::set(&app.path().desktop_dir()?, &std::env::current_exe()?, on))
 }
 
 /// Whether Claude in the sandbox is signed in with a claude.ai plan.

@@ -165,6 +165,10 @@ export function setStartAtLogin(on: boolean): Promise<boolean> {
   return invoke<boolean>('set_start_at_login', { on });
 }
 
+export function setDesktopShortcut(on: boolean): Promise<void> {
+  return invoke('set_desktop_shortcut', { on });
+}
+
 export function checkSignIn(): Promise<void> {
   return invoke('check_sign_in');
 }

@@ -291,6 +291,8 @@ Today lists open pull requests in your projects that ask for your review, direct
 
 ## The window and the tray
 
+First-run setup offers to start the app at login and to put a shortcut on your desktop; both are on unless you switch them off.
+
 Closing the window hides it and work goes on. The tray icon shows whether a task needs you, waits for a usage limit or is running. Quit from its menu.
 
 ## Languages and tools
